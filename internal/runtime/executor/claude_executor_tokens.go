@@ -7,19 +7,147 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/thinking"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
+	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
+	responsesclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/responses"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	apiKey, baseURL := claudeCreds(auth)
+	if baseURL == "" {
+		baseURL = "https://api.anthropic.com"
+	}
+	// Only Anthropic's first-party origin has the measured native count_tokens
+	// contract. Every custom/third-party base URL keeps local estimation,
+	// regardless of whether the credential is OAuth or an API key.
+	if shouldUseClaudeUpstreamTokenCount(apiKey, baseURL) {
+		return e.countTokensUpstream(ctx, auth, req, opts)
+	}
+
+	baseModel := thinking.ParseSuffix(req.Model).ModelName
+	upstreamModel := e.upstreamModel(baseModel)
+	from := opts.SourceFormat
+	ctx, req, opts = e.applyNativeToolSearchFallback(ctx, auth, from, upstreamModel, req, opts)
+	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
+	to := sdktranslator.FromString("claude")
+	// Local estimation sends nothing upstream, so in-place system turns gain no
+	// cache benefit; keep the top-level shape its request validation accepts.
+	if from == sdktranslator.FormatOpenAIResponse {
+		ctx = responsesclaude.WithTopLevelSystemItems(ctx, true)
+	}
+
+	originalPayload := req.Payload
+	if len(opts.OriginalRequest) > 0 {
+		originalPayload = opts.OriginalRequest
+	}
+	webSearchSessionKey, webSearchTTL, _ := e.claudeWebSearchResultCacheScope(ctx, auth, from, req, opts, originalPayload)
+	ctx = helps.WithClaudeWebSearchResultRestore(ctx, webSearchSessionKey, webSearchTTL)
+
+	// Use streaming translation to preserve function calling, except for claude.
+	stream := from != to
+	body, err := helps.TranslateRequestReturningError(ctx, opts.Headers, e.cfg, from, to, baseModel, req.Payload, stream, helps.APIKeyModelIsCompat(req))
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
+	}
+	originalTranslatedForPayload := append([]byte(nil), body...)
+	if len(opts.OriginalRequest) > 0 {
+		originalTranslatedForPayload = helps.TranslateRequestWithAPIKeyModelCompatibility(ctx, opts.Headers, e.cfg, from, to, baseModel, opts.OriginalRequest, stream, helps.APIKeyModelIsCompat(req))
+	}
+	doc := ojson.NewDoc(body)
+	helps.SetStringIfDifferentDoc(doc, "model", upstreamModel)
+	helps.NormalizeClaudeToolChoiceDoc(e.upstreamRequestLogProvider(), upstreamModel, doc)
+	if errThinking := helps.ApplyRequestThinkingDoc(doc, req, opts, from.String(), to.String(), e.Identifier()); errThinking != nil {
+		return cliproxyexecutor.Response{}, errThinking
+	}
+	helps.RestoreClaudeWebSearchResultsContextDoc(ctx, doc, webSearchSessionKey, webSearchTTL)
+	if rebuildMidSystemMessageEnabled(e.cfg, auth) {
+		rebuildMidSystemMessagesToTopLevelDoc(doc)
+	}
+	helps.NormalizeClaudeToolPropertyNamesDoc(doc)
+	sanitizeClaudeMessagesForClaudeUpstreamWithDebugDoc(ctx, doc, baseModel, helps.APIKeyModelIsCompat(req))
+	applyClaudePreservedThinkingBindingDoc(doc)
+	stripPromptCacheOptionsDoc(doc)
+	finalize := helps.NewPayloadFinalizer(e.cfg, e.Identifier(), baseModel, to.String(), "", originalTranslatedForPayload, req, opts)
+	ctx = helps.WithPayloadFinalizer(ctx, finalize)
+	helps.FinalizePayloadDoc(ctx, doc)
+	body = doc.Bytes()
+	if errValidate := validateClaudeTokenCountRequest(body); errValidate != nil {
+		return cliproxyexecutor.Response{}, errValidate
+	}
+
+	// Custom API-key gateways without a native count_tokens contract continue to
+	// use the local estimator without injecting generation-only CLI instructions.
+	count, err := helps.CountClaudeInputTokens(body)
+	if err != nil {
+		return cliproxyexecutor.Response{}, fmt.Errorf("claude executor: token counting failed: %w", err)
+	}
+
+	usageJSON := []byte(fmt.Sprintf(`{"input_tokens":%d}`, count))
+	out := sdktranslator.TranslateTokenCount(ctx, to, responseFormat, count, usageJSON)
+	return cliproxyexecutor.Response{Payload: out}, nil
+}
+
+type claudeTokenCountValidationError struct {
+	statusErr
+}
+
+func (claudeTokenCountValidationError) IsRequestScoped() bool {
+	return true
+}
+
+func newClaudeTokenCountValidationError(message string) error {
+	return claudeTokenCountValidationError{statusErr{code: http.StatusBadRequest, msg: message}}
+}
+
+func validateClaudeTokenCountRequest(body []byte) error {
+	if !ojson.ValidBytes(body) {
+		return newClaudeTokenCountValidationError("invalid Claude token count request JSON")
+	}
+	root := util.ParseGJSONBytesNoCopy(body)
+	if !root.IsObject() {
+		return newClaudeTokenCountValidationError("Claude token count request must be a JSON object")
+	}
+	messages := root.Get("messages")
+	if !messages.IsArray() || len(messages.Array()) == 0 {
+		return newClaudeTokenCountValidationError("Claude token count request messages must be a non-empty array")
+	}
+	for _, message := range messages.Array() {
+		if !message.IsObject() {
+			return newClaudeTokenCountValidationError("Claude token count request messages must contain objects")
+		}
+		role := message.Get("role").String()
+		if role != "user" && role != "assistant" {
+			return newClaudeTokenCountValidationError("Claude token count request message role must be user or assistant")
+		}
+		content := message.Get("content")
+		if content.Type == ojson.String {
+			continue
+		}
+		if !content.IsArray() {
+			return newClaudeTokenCountValidationError("Claude token count request message content must be a string or array")
+		}
+		for _, block := range content.Array() {
+			if !block.IsObject() || block.Get("type").Type != ojson.String || block.Get("type").String() == "" {
+				return newClaudeTokenCountValidationError("Claude token count request content blocks must be typed objects")
+			}
+		}
+	}
+	return nil
+}
+
+func shouldUseClaudeUpstreamTokenCount(apiKey, baseURL string) bool {
+	return strings.TrimSpace(apiKey) != "" && isAnthropicUpstreamBase(baseURL)
+}
+
+// countTokensUpstream preserves Anthropic's native token-counting contract.
+func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	ctx = contextWithClaudeInboundHeaders(ctx, opts.Headers)
 	baseModel := thinking.ParseSuffix(req.Model).ModelName
 	upstreamModel := e.upstreamModel(baseModel)
@@ -28,85 +156,135 @@ func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Aut
 	if baseURL == "" {
 		baseURL = "https://api.anthropic.com"
 	}
+	url := fmt.Sprintf("%s/v1/messages/count_tokens?beta=true", baseURL)
+	fp := resolveClaudeFingerprintPolicy(e.cfg, auth, apiKey)
 
 	from := opts.SourceFormat
+	ctx, req, opts = e.applyNativeToolSearchFallback(ctx, auth, from, upstreamModel, req, opts)
+	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
 	to := sdktranslator.FromString("claude")
+	originalPayload := req.Payload
+	if len(opts.OriginalRequest) > 0 {
+		originalPayload = opts.OriginalRequest
+	}
+	incomingHeaders, claudeCodeDetection := detectIncomingClaudeCodeRequest(ctx, opts.Headers, originalPayload, true, e.cfg)
+	initialPolicy, initialSettings := resolveClaudeWirePolicy(e.cfg, auth, apiKey, claudeCodeDetection.Confirmed)
+	confirmedClaudeCode := isEffectiveConfirmedClaudeCode(claudeCodeDetection, initialPolicy)
+	ctx = e.pinResponsesSystemItemPlacement(ctx, auth, from, upstreamModel, initialPolicy, initialSettings)
+	claudeSessionID := ""
+	if fp.ProfileClaudeCodeCLI {
+		claudeSessionID = helps.ClaudeAgentSessionUUIDForRequest(incomingHeaders, originalPayload, req.Payload, confirmedClaudeCode, opts.Metadata, req.Metadata)
+	}
+	webSearchSessionKey, webSearchTTL, _ := e.claudeWebSearchResultCacheScope(ctx, auth, from, req, opts, originalPayload)
+	ctx = helps.WithClaudeWebSearchResultRestore(ctx, webSearchSessionKey, webSearchTTL)
 	// Use streaming translation to preserve function calling, except for claude.
 	stream := from != to
-	body := sdktranslator.TranslateRequest(from, to, baseModel, req.Payload, stream)
-	body, _ = sjson.SetBytes(body, "model", upstreamModel)
-	if rebuildMidSystemMessageEnabled(e.cfg, auth) {
-		body = rebuildMidSystemMessagesToTopLevel(body)
+	body, err := helps.TranslateRequestReturningError(ctx, opts.Headers, e.cfg, from, to, baseModel, req.Payload, stream, helps.APIKeyModelIsCompat(req))
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
 	}
+	originalTranslatedForPayload := append([]byte(nil), body...)
+	if len(opts.OriginalRequest) > 0 {
+		originalTranslatedForPayload = helps.TranslateRequestWithAPIKeyModelCompatibility(ctx, opts.Headers, e.cfg, from, to, baseModel, opts.OriginalRequest, stream, helps.APIKeyModelIsCompat(req))
+	}
+	doc := ojson.NewDoc(body)
+	helps.SetStringIfDifferentDoc(doc, "model", upstreamModel)
+	helps.NormalizeClaudeToolChoiceDoc(e.upstreamRequestLogProvider(), upstreamModel, doc)
+	if errThinking := helps.ApplyRequestThinkingDoc(doc, req, opts, from.String(), to.String(), e.Identifier()); errThinking != nil {
+		return cliproxyexecutor.Response{}, errThinking
+	}
+	helps.RestoreClaudeWebSearchResultsContextDoc(ctx, doc, webSearchSessionKey, webSearchTTL)
+	if rebuildMidSystemMessageEnabled(e.cfg, auth) {
+		rebuildMidSystemMessagesToTopLevelDoc(doc)
+	}
+	_ = e.stripForeignClaudeAdvisorBlocksDoc(ctx, auth, apiKey, doc)
 
-	// 反关联修复 A（C1）：count_tokens 必须与 messages 走同一套 cch 签名路径。
-	// 真实 claude-cli 的 count_tokens 与 messages 共用同一个 SDK client，billing-header
-	// 用"cch=00000 占位再 xxHash64 回填"模式，两端点同一套 cch。此前 count_tokens 硬钉
-	// 非签名模式（generateBillingHeader 走 sha256[:5]）且从不调用 signAnthropicMessagesBody，
-	// 导致同一 OAuth 账号 messages=xxHash64 / count_tokens=sha256，成为跨端点分辨信号。
-	// 这里对 OAuth / experimentalCCHSigning 启用与 messages 完全一致的条件与参数：
-	//   - 签名模式占位 cch=00000（与 messages 的 applyCloaking 路径一致）
-	//   - 使用与 messages 相同的 entrypoint（从 UA 解析）/ workload（从 ctx 取）
-	// 真正的 xxHash64 回填在 body 全部规范化（device_id ⑦ env）之后进行（见下方）。
-	oauthToken := isClaudeOAuthToken(apiKey)
-	useCCHSigning := oauthToken || experimentalCCHSigningEnabled(e.cfg, auth)
-	if !strings.HasPrefix(baseModel, "claude-3-5-haiku") {
-		billingVersion := resolveClaudeBillingVersion(ctx, e.cfg, auth, apiKey)
-		if useCCHSigning {
-			clientUserAgent := getClientUserAgent(ctx)
-			entrypoint := parseEntrypointFromUA(e.cfg, clientUserAgent)
-			workload := getWorkloadFromContext(ctx)
-			body = checkSystemInstructionsWithSigningMode(body, false, useCCHSigning, oauthToken, billingVersion, entrypoint, workload)
-		} else {
-			// 非签名（纯 API key）路径保持原状：messages 本来也是非签名 sha256，
-			// count_tokens 维持 sha256 即与 messages 一致，行为零变化。
-			body = checkSystemInstructionsWithVersion(body, false, billingVersion)
+	// MERGE-REVIEW: fork=count_tokens C1 cch signing (checkSystemInstructionsWithSigningMode cch=00000 placeholder + signAnthropicMessagesBody xxHash64 backfill, so count_tokens cch == messages cch for the same OAuth account/logical request).
+	// upstream count_tokens Doc path below does NOT re-sign the billing-header cch. Verify messages-vs-count_tokens cch parity against docs/fingerprint before prod (cross-endpoint OAuth fingerprint tell).
+	directAnthropic := isAnthropicUpstreamBase(baseURL)
+	// Claude Code's count_tokens carries only model, messages and tools, so the
+	// full Messages cloaking must not run here for any origin. Apply the parts
+	// that still have to hold: relocate the caller's system prompt into messages
+	// so its tokens stay counted, and obfuscate sensitive words exactly like the
+	// Messages path. Kimi opt-in uses the same contract.
+	policy, settings := resolveClaudeWirePolicy(e.cfg, auth, apiKey, confirmedClaudeCode)
+	cloaked := policy.Cloak
+	explicitCacheMode := isExplicitPromptCacheModeDoc(doc, originalPayload, req.Payload)
+	if cloaked {
+		if !settings.strictMode {
+			if errSystem := validateClaudeCallerSystemBlocks(doc.Get("system")); errSystem != nil {
+				return cliproxyexecutor.Response{}, errSystem
+			}
 		}
+		relocateClaudeSystemPromptForCountTokensWithPolicyDoc(doc, settings.strictMode, explicitCacheMode, !policy.OAuth)
+		if matcher := settings.buildSensitiveWordMatcher(); matcher != nil {
+			helps.ObfuscateSensitiveWordsDoc(doc, matcher)
+		}
+	} else if policy.Uncloak {
+		uncloakClaudeCodePayloadDoc(doc, confirmedClaudeCode)
 	}
 
 	// Keep count_tokens requests compatible with Anthropic cache-control constraints too.
-	body = enforceCacheControlLimit(body, 4)
-	body = normalizeCacheControlTTL(body)
-
-	// Extract betas from body and convert to header (for count_tokens too)
-	var extraBetas []string
-	extraBetas, body = extractAndRemoveBetas(body)
-	if oauthToken {
-		body, _ = prepareClaudeOAuthToolNamesForUpstream(body, claudeToolPrefix, auth.ToolPrefixDisabled())
-	}
-	body = sanitizeClaudeMessagesForClaudeUpstreamWithDebug(ctx, body, baseModel)
-
-	// Account-scoped device_id normalization for the count_tokens path. Unlike the
-	// main messages path (applyCloaking), this only rewrites an existing
-	// metadata.user_id.device_id and never fabricates the field when it is absent:
-	// the real claude-cli count_tokens fingerprint is not yet captured, so emitting
-	// an extra metadata.user_id we are not sure the client sends could itself become
-	// a detection signal. Existing user_id objects still get their device_id swapped
-	// to the same account-derived value used by Execute; a parse failure is a safe
-	// pass-through (never a 400).
-	countTokensAuthDir := ""
-	if e.cfg != nil {
-		countTokensAuthDir = e.cfg.AuthDir
-	}
-	body = helps.InjectAccountDeviceIDWithOptions(body, countTokensAuthDir, auth, apiKey, false)
-
-	// 反关联修复 A（C1）续：在 body 完成全部规范化（sanitize / device_id ⑦ / env）之后，
-	// 与 messages 路径（Execute / ExecuteStream）完全相同地回填 cch。
-	// signAnthropicMessagesBody 会先把 billing-header 的 cch 归一为 00000 再做 xxHash64，
-	// 因此只要上面用签名模式注入了 cch=00000 占位且其余 billing 字段（cc_version /
-	// build / entrypoint / workload）与 messages 一致，同一逻辑请求两端点得到同一 cch。
-	if useCCHSigning {
-		body = signAnthropicMessagesBody(body)
+	enforceCacheControlLimitDoc(doc, 4)
+	if !explicitCacheMode {
+		normalizeCacheControlTTLDoc(doc)
 	}
 
-	url := fmt.Sprintf("%s/v1/messages/count_tokens?beta=true", baseURL)
+	// MERGE-REVIEW: fork=count_tokens account-scoped device_id normalization (helps.InjectAccountDeviceIDWithOptions, rewrites existing metadata.user_id.device_id only) + cch backfill (signAnthropicMessagesBody).
+	// upstream Doc path deletes metadata on the anthropic/CLI count_tokens shape (see doc.Delete("metadata") below) and does not backfill cch. Verify device_id/cch behavior for non-anthropic gateways against docs/fingerprint before prod.
+	if fp.MCPAlias && cloaked {
+		mcpAliases := resolveClaudeMCPAliasOptions(ctx, opts.Metadata, req.Metadata)
+		prepareClaudeOAuthToolNamesForUpstreamDoc(doc, mcpAliases)
+	}
+	helps.NormalizeClaudeToolPropertyNamesDoc(doc)
+	sanitizeClaudeMessagesForClaudeUpstreamWithDebugDoc(ctx, doc, baseModel, helps.APIKeyModelIsCompat(req))
+	applyClaudePreservedThinkingBindingDoc(doc)
+	// Two different reasons converge on the same deletions, and they must stay
+	// separable.
+	//
+	// api.anthropic.com rejects these fields on count_tokens outright ("metadata:
+	// Extra inputs are not permitted"), so they have to go for every credential
+	// that lands there, opted in or not. That is upstream compatibility, not
+	// fingerprinting.
+	//
+	// Elsewhere (Kimi, delegated Anthropic Messages providers) the caller owns its
+	// body by default: a caller that deliberately sends context_management expects
+	// the token count to reflect it, so CPA must not silently rewrite the request.
+	// Only an explicit claude-code-cli profile aligns the shape, and then it aligns
+	// to the measured one: Claude Code 2.1.220 count_tokens carries exactly model,
+	// messages and tools, never a system block.
+	alignCLICountTokensShape := fp.ProfileClaudeCodeCLI
+	if directAnthropic || alignCLICountTokensShape {
+		_ = doc.Delete("metadata")
+		_ = doc.Delete("context_management")
+		_ = doc.Delete("diagnostics")
+	}
+	if alignCLICountTokensShape {
+		stripClaudeCodeAttributionSystemDoc(doc)
+	}
+	stripPromptCacheOptionsDoc(doc)
+	// Runs on the finished body: payload rules can rewrite model and messages
+	// long after translation, so an earlier check would not describe the request
+	// that is about to be sent.
+	finalize := helps.NewPayloadFinalizer(e.cfg, e.Identifier(), baseModel, to.String(), "", originalTranslatedForPayload, req, opts)
+	ctx = helps.WithPayloadFinalizer(ctx, finalize)
+	helps.FinalizePayloadDoc(ctx, doc)
+	// Convert final configured betas to headers without changing business semantics.
+	extraBetas, _ := extractAndRemoveBetasDoc(doc)
+	// Claude Code 2.1.220's beta.messages.countTokens() always appends this beta.
+	extraBetas = append(extraBetas, claudeTokenCountingBeta)
+	body = doc.Bytes()
+	if errMidSystem := validateClaudeMidSystemMessageModel(body, confirmedClaudeCode, directAnthropic); errMidSystem != nil {
+		return cliproxyexecutor.Response{}, errMidSystem
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
-	applyClaudeHeaders(httpReq, auth, apiKey, false, extraBetas, e.cfg)
-	// claude 版本高水位持久化（真实 serving count_tokens 路径）：count_tokens 也经 applyClaudeHeaders
-	// 记入内存观测，接上写回更全且单调抬升幂等无害（稳态零写盘）。
+	if errHeaders := applyClaudeHeaders(httpReq, auth, apiKey, false, extraBetas, body, e.cfg, incomingHeaders, confirmedClaudeCode && !cloaked, claudeSessionID); errHeaders != nil {
+		return cliproxyexecutor.Response{}, errHeaders
+	}
+	// fork(anticorr): claude 版本高水位持久化（真实 serving count_tokens 路径）——单调抬升幂等写盘。
 	e.persistClaudeDeviceHighWater(auth, apiKey)
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
@@ -128,7 +306,7 @@ func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Aut
 
 	ctx = helps.WithRuntimeTransportHostFromRequest(ctx, httpReq)
 	httpClient := newProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
-	resp, err := doClaudeHTTPWithTransportRetry(ctx, httpClient, httpReq)
+	resp, err := doClaudeUpstreamRequest(httpClient, httpReq)
 	if err != nil {
 		recordAPIResponseError(ctx, e.cfg, err)
 		if cliproxyexecutor.IsHTTPAttemptGateError(err) {
@@ -143,28 +321,30 @@ func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Aut
 		// Decompress error responses — pass the Content-Encoding value (may be empty)
 		// and let decodeResponseBody handle both header-declared and magic-byte-detected
 		// compression.  This keeps error-path behaviour consistent with the success path.
-		errBody, decErr := decodeResponseBody(resp.Body, resp.Header.Get("Content-Encoding"))
+		errBody, decErr := decodeResponseBody(resp.Body, claudeResponseContentEncoding(resp.Header))
 		if decErr != nil {
 			helps.RecordAPIResponseError(ctx, e.cfg, decErr)
 			msg := fmt.Sprintf("failed to decode error response body: %v", decErr)
-			logWithRequestID(ctx).Warn(msg)
-			return cliproxyexecutor.Response{}, newClaudeStatusErr(resp.StatusCode, []byte(msg), resp.Header, time.Now())
+			helps.LogWithRequestID(ctx).Warn(msg)
+			return cliproxyexecutor.Response{}, classifyClaudeUpstreamErrorWithCooling(resp.StatusCode, resp.Header, []byte(msg), e.modelLevelCooling())
 		}
 		errBody = attempt.ObserveDecoded(errBody)
 		b, readErr := io.ReadAll(errBody)
+		helps.AppendAPIResponseChunk(ctx, e.cfg, b)
 		if readErr != nil {
 			helps.RecordAPIResponseError(ctx, e.cfg, readErr)
 			msg := fmt.Sprintf("failed to read error response body: %v", readErr)
 			helps.LogWithRequestID(ctx).Warn(msg)
-			b = []byte(msg)
+			if len(b) == 0 {
+				b = []byte(msg)
+			}
 		}
-		helps.AppendAPIResponseChunk(ctx, e.cfg, b)
 		if errClose := errBody.Close(); errClose != nil {
 			log.Errorf("response body close error: %v", errClose)
 		}
-		return cliproxyexecutor.Response{}, newClaudeStatusErr(resp.StatusCode, b, resp.Header, time.Now())
+		return cliproxyexecutor.Response{}, classifyClaudeUpstreamErrorWithCooling(resp.StatusCode, resp.Header, b, e.modelLevelCooling())
 	}
-	decodedBody, err := decodeResponseBody(resp.Body, resp.Header.Get("Content-Encoding"))
+	decodedBody, err := decodeResponseBody(resp.Body, claudeResponseContentEncoding(resp.Header))
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		if errClose := resp.Body.Close(); errClose != nil {
@@ -179,12 +359,12 @@ func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Aut
 		}
 	}()
 	data, err := io.ReadAll(decodedBody)
+	helps.AppendAPIResponseChunk(ctx, e.cfg, data)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return cliproxyexecutor.Response{}, err
 	}
-	helps.AppendAPIResponseChunk(ctx, e.cfg, data)
-	count := gjson.GetBytes(data, "input_tokens").Int()
-	out := sdktranslator.TranslateTokenCount(ctx, to, from, count, data)
+	count := ojson.GetBytesNoCopy(data, "input_tokens").Int()
+	out := sdktranslator.TranslateTokenCount(ctx, to, responseFormat, count, data)
 	return cliproxyexecutor.Response{Payload: out, Headers: resp.Header.Clone()}, nil
 }

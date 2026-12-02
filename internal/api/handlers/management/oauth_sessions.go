@@ -2,14 +2,17 @@ package management
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 )
 
 const (
@@ -34,20 +37,52 @@ var (
 	errOAuthSessionExists     = errors.New("oauth session already exists")
 )
 
+// ErrSIWCCallbackRequiresV8 prevents legacy callback sinks from accepting SIWC codes.
+var ErrSIWCCallbackRequiresV8 = fmt.Errorf("%w: SIWC callbacks require /v8/management/oauth/callback", errOAuthSessionNotPending)
+
+type oauthRecoveryTarget struct {
+	AuthID           string
+	FileName         string
+	Path             string
+	Provider         string
+	Email            string
+	AccountID        string
+	OrganizationID   string
+	VerifyAfterLogin bool
+	VerifyModel      string
+}
+
 type oauthSession struct {
-	Provider    string
-	Status      string
-	Source      string
-	Metadata    map[string]any
-	Completed   bool
+	Provider  string
+	Status    string
+	Source    string
+	Metadata  map[string]any
+	ProxyURL  string
+	Completed bool
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	// fork-only session bookkeeping (result-bearing completion + cancel tombstone)
 	SavedPath   string
 	AuthName    string
 	Note        string
-	ProxyURL    string
 	CompletedAt time.Time
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
 	cancel      context.CancelFunc
+	// upstream SIWC / recovery-target / adoption bookkeeping
+	SIWC            *siwcBindSession
+	Target          *oauthRecoveryTarget
+	AuthID          string
+	SavedGrantHash  string
+	Saved           bool
+	Adopted         bool
+	BaselineExisted bool
+	BaselineVersion uint64
+	BaselineEpoch   uint64
+	AdoptedVersion  uint64
+	AdoptedEpoch    uint64
+	AdoptError      string
+	VerifyError     string
+	Committing      bool
+	SIWCCommitting  bool
 }
 
 type oauthSessionStore struct {
@@ -74,15 +109,23 @@ func newOAuthSessionStore(ttl time.Duration) *oauthSessionStore {
 
 func (s *oauthSessionStore) purgeExpiredLocked(now time.Time) {
 	for state, session := range s.sessions {
-		if !session.ExpiresAt.IsZero() && now.After(session.ExpiresAt) {
+		if (session.Completed || (!session.Committing && !session.SIWCCommitting)) && !session.ExpiresAt.IsZero() && now.After(session.ExpiresAt) {
+			if session.SIWC != nil {
+				session.SIWC.cancel()
+			}
 			delete(s.sessions, state)
 		}
 	}
 }
 
 func (s *oauthSessionStore) Register(state, provider string) {
+	s.RegisterWithProxy(state, provider, "")
+}
+
+func (s *oauthSessionStore) RegisterWithProxy(state, provider, proxyURL string) {
 	state = strings.TrimSpace(state)
 	provider = strings.ToLower(strings.TrimSpace(provider))
+	proxyURL = strings.TrimSpace(proxyURL)
 	if state == "" || provider == "" {
 		return
 	}
@@ -96,14 +139,20 @@ func (s *oauthSessionStore) Register(state, provider string) {
 		Provider:  provider,
 		Status:    "",
 		Source:    oauthSessionSourceBuiltin,
+		ProxyURL:  proxyURL,
 		CreatedAt: now,
 		ExpiresAt: now.Add(s.ttl),
 	}
 }
 
 func (s *oauthSessionStore) RegisterPlugin(state, provider string, metadata map[string]any) error {
+	return s.RegisterPluginWithProxy(state, provider, metadata, "")
+}
+
+func (s *oauthSessionStore) RegisterPluginWithProxy(state, provider string, metadata map[string]any, proxyURL string) error {
 	state = strings.TrimSpace(state)
 	provider = strings.ToLower(strings.TrimSpace(provider))
+	proxyURL = strings.TrimSpace(proxyURL)
 	if state == "" || provider == "" {
 		return fmt.Errorf("%w: empty state or provider", errInvalidOAuthState)
 	}
@@ -123,6 +172,7 @@ func (s *oauthSessionStore) RegisterPlugin(state, provider string, metadata map[
 		Provider:  provider,
 		Status:    "",
 		Source:    oauthSessionSourcePlugin,
+		ProxyURL:  proxyURL,
 		Metadata:  cloneOAuthSessionMetadata(metadata),
 		CreatedAt: now,
 		ExpiresAt: now.Add(s.ttl),
@@ -146,19 +196,94 @@ func (s *oauthSessionStore) SetError(state, message string) {
 
 	s.purgeExpiredLocked(now)
 	session, ok := s.sessions[state]
-	if !ok || session.Completed {
+	if !ok || session.Completed || session.Committing {
 		return
 	}
 	if isOAuthSessionCancelledStatus(session.Status) || isOAuthSessionCompleteStatus(session.Status) {
 		return
 	}
-	session.Status = message
+	// fork guard above preserves terminal tombstones; upstream redaction below strips any
+	// proxy URL from the status message and clears per-session proxy / SIWC-commit state.
+	session.Status = redactSessionProxyInString(message, session.ProxyURL)
+	session.ProxyURL = ""
+	session.SIWCCommitting = false
 	session.ExpiresAt = now.Add(s.ttl)
 	s.sessions[state] = session
 }
 
-func (s *oauthSessionStore) Complete(state string) {
+func (s *oauthSessionStore) FailCommit(state, message string) {
 	state = strings.TrimSpace(state)
+	message = strings.TrimSpace(message)
+	if state == "" {
+		return
+	}
+	if message == "" {
+		message = "Authentication failed"
+	}
+	now := time.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.purgeExpiredLocked(now)
+	session, ok := s.sessions[state]
+	if !ok || session.Completed {
+		return
+	}
+	session.Status = redactSessionProxyInString(message, session.ProxyURL)
+	session.ProxyURL = ""
+	session.Committing = false
+	session.SIWCCommitting = false
+	session.ExpiresAt = now.Add(s.ttl)
+	s.sessions[state] = session
+}
+
+func (s *oauthSessionStore) FailPendingPoll(state, message string) (errStatus string, completed bool, committing bool, ok bool) {
+	state = strings.TrimSpace(state)
+	message = strings.TrimSpace(message)
+	if state == "" {
+		return "", false, false, false
+	}
+	if message == "" {
+		message = "Authentication failed"
+	}
+	now := time.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.purgeExpiredLocked(now)
+	session, exists := s.sessions[state]
+	if !exists {
+		return "", false, false, false
+	}
+	if session.Completed {
+		return "", true, false, true
+	}
+	if session.Committing || session.SIWCCommitting {
+		return "", false, true, true
+	}
+	if session.Status != "" {
+		return session.Status, false, false, true
+	}
+	session.Status = redactSessionProxyInString(message, session.ProxyURL)
+	session.ProxyURL = ""
+	session.ExpiresAt = now.Add(s.ttl)
+	s.sessions[state] = session
+	return session.Status, false, false, true
+}
+
+func (s *oauthSessionStore) Complete(state string) {
+	s.CompleteWithAuth(state, "")
+}
+
+func (s *oauthSessionStore) CompleteWithAuth(state, authID string) {
+	s.CompleteWithOutcome(state, authID, "", strings.TrimSpace(authID) != "", strings.TrimSpace(authID) != "", false, 0, 0, 0, 0, "", "")
+}
+
+func (s *oauthSessionStore) CompleteWithOutcome(state, authID, savedGrantHash string, saved, adopted, baselineExisted bool, baselineVersion, baselineEpoch, adoptedVersion, adoptedEpoch uint64, adoptErr, verifyErr string) {
+	state = strings.TrimSpace(state)
+	authID = strings.TrimSpace(authID)
 	if state == "" {
 		return
 	}
@@ -173,7 +298,21 @@ func (s *oauthSessionStore) Complete(state string) {
 		return
 	}
 	session.Status = ""
+	session.ProxyURL = ""
 	session.Metadata = nil
+	session.AuthID = authID
+	session.SavedGrantHash = strings.TrimSpace(savedGrantHash)
+	session.Saved = saved
+	session.Adopted = adopted
+	session.BaselineExisted = baselineExisted
+	session.BaselineVersion = baselineVersion
+	session.BaselineEpoch = baselineEpoch
+	session.AdoptedVersion = adoptedVersion
+	session.AdoptedEpoch = adoptedEpoch
+	session.AdoptError = strings.TrimSpace(adoptErr)
+	session.VerifyError = strings.TrimSpace(verifyErr)
+	session.Committing = false
+	session.SIWCCommitting = false
 	session.Completed = true
 	session.ExpiresAt = now.Add(s.completedTTL)
 	s.sessions[state] = session
@@ -208,6 +347,52 @@ func (s *oauthSessionStore) CompleteWithResult(state string, result oauthSession
 	s.sessions[state] = session
 }
 
+func (s *oauthSessionStore) SetTarget(state string, target oauthRecoveryTarget) {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sessions[state]
+	if !ok || session.Completed {
+		return
+	}
+	copyTarget := target
+	session.Target = &copyTarget
+	s.sessions[state] = session
+}
+
+func (s *oauthSessionStore) MarkAdopted(state string, adoptedVersion, adoptedEpoch uint64) {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sessions[state]
+	if !ok || !session.Completed {
+		return
+	}
+	session.Adopted = true
+	session.AdoptedVersion = adoptedVersion
+	session.AdoptedEpoch = adoptedEpoch
+	session.AdoptError = ""
+	s.sessions[state] = session
+}
+
+func (s *oauthSessionStore) GetTarget(state string) (oauthRecoveryTarget, bool) {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		return oauthRecoveryTarget{}, false
+	}
+	session, ok := s.Get(state)
+	if !ok || session.Target == nil {
+		return oauthRecoveryTarget{}, false
+	}
+	return *session.Target, true
+}
+
 func (s *oauthSessionStore) CompleteProvider(provider string, source string) int {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if provider == "" {
@@ -222,6 +407,11 @@ func (s *oauthSessionStore) CompleteProvider(provider string, source string) int
 	s.purgeExpiredLocked(now)
 	removed := 0
 	for state, session := range s.sessions {
+		// MERGE-REVIEW: upstream guard — never clobber a SIWC or in-flight-commit session;
+		// fork's result-preserving completion logic follows below.
+		if session.SIWC != nil || session.Committing || session.SIWCCommitting {
+			continue
+		}
 		if session.Completed || !strings.EqualFold(session.Provider, provider) {
 			continue
 		}
@@ -314,6 +504,30 @@ func (s *oauthSessionStore) IsPending(state, provider string) bool {
 	return strings.EqualFold(session.Provider, provider)
 }
 
+func (s *oauthSessionStore) claimCommit(state, provider string) bool {
+	state = strings.TrimSpace(state)
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if state == "" {
+		return false
+	}
+	now := time.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.purgeExpiredLocked(now)
+	session, ok := s.sessions[state]
+	if !ok || session.Completed || session.Status != "" || session.Committing || session.SIWCCommitting {
+		return false
+	}
+	if provider != "" && !strings.EqualFold(session.Provider, provider) {
+		return false
+	}
+	session.Committing = true
+	s.sessions[state] = session
+	return true
+}
+
 // Cancel marks a pending OAuth session cancelled so background waiters exit without saving
 // credentials. Returns true when a pending session was cancelled. Any registered cancel func
 // (from SetCancel) is invoked after unlock to interrupt an in-flight token exchange or metadata
@@ -325,6 +539,11 @@ func (s *oauthSessionStore) IsPending(state, provider string) bool {
 // waiters still exit because IsPending treats a non-empty terminal Status as not-pending. The
 // upstream guard is preserved so an already completed/errored/status-bearing session is left
 // untouched (a completed "ok" tombstone must not be clobbered into "cancelled").
+//
+// MERGE-REVIEW: upstream's Cancel (85225381d) additionally gated on Committing/SIWCCommitting
+// and interrupted an in-flight SIWC bind (session.SIWC.cancel(); delete session). This fork
+// tombstone preserves cancelled-status reporting but does NOT interrupt a SIWC commit or clear
+// SIWC state; verify whether SIWC cancellation must be ported into this tombstone path.
 func (s *oauthSessionStore) Cancel(state string) bool {
 	state = strings.TrimSpace(state)
 	if state == "" {
@@ -368,11 +587,49 @@ var oauthSessions = newOAuthSessionStore(oauthSessionTTL)
 
 func RegisterOAuthSession(state, provider string) { oauthSessions.Register(state, provider) }
 
+func RegisterOAuthSessionWithProxy(state, provider, proxyURL string) {
+	oauthSessions.RegisterWithProxy(state, provider, proxyURL)
+}
+
 func RegisterPluginOAuthSession(state, provider string, metadata map[string]any) error {
 	return oauthSessions.RegisterPlugin(state, provider, metadata)
 }
 
+func RegisterPluginOAuthSessionWithProxy(state, provider string, metadata map[string]any, proxyURL string) error {
+	return oauthSessions.RegisterPluginWithProxy(state, provider, metadata, proxyURL)
+}
+
+func GetOAuthSessionProxyURL(state string) string {
+	session, ok := oauthSessions.Get(state)
+	if !ok || session.Completed || session.Status != "" {
+		return ""
+	}
+	return strings.TrimSpace(session.ProxyURL)
+}
+
+func redactSessionProxyInString(text, proxyURL string) string {
+	proxyURL = strings.TrimSpace(proxyURL)
+	if text == "" || proxyURL == "" {
+		return text
+	}
+	redacted := proxyutil.Redact(proxyURL)
+	if redacted != "" && redacted != proxyURL {
+		text = strings.ReplaceAll(text, proxyURL, redacted)
+	}
+	if parsed, errParse := url.Parse(proxyURL); errParse == nil && parsed != nil && parsed.User != nil {
+		if userInfo := parsed.User.String(); userInfo != "" {
+			text = strings.ReplaceAll(text, userInfo, "redacted")
+		}
+		if password, hasPass := parsed.User.Password(); hasPass && password != "" {
+			text = strings.ReplaceAll(text, password, "redacted")
+		}
+	}
+	return text
+}
+
 func SetOAuthSessionError(state, message string) { oauthSessions.SetError(state, message) }
+
+func FailOAuthSessionCommit(state, message string) { oauthSessions.FailCommit(state, message) }
 
 func CompleteOAuthSession(state string) { oauthSessions.Complete(state) }
 
@@ -381,6 +638,22 @@ func CompleteOAuthSessionWithResult(state string, result oauthSessionResult) {
 }
 
 func CancelOAuthSessionState(state string) bool { return oauthSessions.Cancel(state) }
+
+func CompleteOAuthSessionWithAuth(state, authID string) {
+	oauthSessions.CompleteWithAuth(state, authID)
+}
+
+func CompleteOAuthSessionWithOutcome(state, authID, savedGrantHash string, saved, adopted, baselineExisted bool, baselineVersion, baselineEpoch, adoptedVersion, adoptedEpoch uint64, adoptErr, verifyErr string) {
+	oauthSessions.CompleteWithOutcome(state, authID, savedGrantHash, saved, adopted, baselineExisted, baselineVersion, baselineEpoch, adoptedVersion, adoptedEpoch, adoptErr, verifyErr)
+}
+
+func SetOAuthSessionTarget(state string, target oauthRecoveryTarget) {
+	oauthSessions.SetTarget(state, target)
+}
+
+func GetOAuthSessionTarget(state string) (oauthRecoveryTarget, bool) {
+	return oauthSessions.GetTarget(state)
+}
 
 func CompleteOAuthSessionsByProvider(provider string) int {
 	return oauthSessions.CompleteProvider(provider, oauthSessionSourceBuiltin)
@@ -428,6 +701,16 @@ func isOAuthSessionCompleteStatus(status string) bool {
 // exchange or metadata fetch cannot save credentials for a cancelled flow.
 func guardOAuthSessionPendingForSave(state, provider string) error {
 	if IsOAuthSessionPending(state, provider) {
+		return nil
+	}
+	return errOAuthSessionNotPending
+}
+
+// claimOAuthSessionCommit atomically verifies that the session is still pending
+// and transitions it into the committing state so a concurrent CancelOAuthSession
+// cannot report true while credentials are being persisted.
+func claimOAuthSessionCommit(state, provider string) error {
+	if oauthSessions.claimCommit(state, provider) {
 		return nil
 	}
 	return errOAuthSessionNotPending
@@ -499,6 +782,10 @@ func NormalizeOAuthProvider(provider string) (string, error) {
 		return "github", nil
 	case "xai", "x-ai", "x.ai", "grok":
 		return "xai", nil
+	case "devin", "cognition":
+		return "devin", nil
+	case "meta", "muse":
+		return "meta", nil
 	default:
 		return "", errUnsupportedOAuthFlow
 	}
@@ -636,6 +923,9 @@ func WriteOAuthCallbackFileForPendingSession(authDir, provider, state, code, err
 	canonicalProvider, err := normalizeOAuthCallbackProviderForPendingSession(provider, state)
 	if err != nil {
 		return "", err
+	}
+	if session, ok := oauthSessions.Get(state); ok && session.SIWC != nil {
+		return "", ErrSIWCCallbackRequiresV8
 	}
 	if !IsOAuthSessionPending(state, canonicalProvider) {
 		return "", errOAuthSessionNotPending

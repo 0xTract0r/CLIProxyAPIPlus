@@ -9,7 +9,7 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,17 +18,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
 )
 
 // OAuth configuration constants for OpenAI Codex
 const (
+	// MERGE-DECISION: keep fork codex OAuth endpoints + codexOAuthUserAgent; merge
+	// upstream's additive codexRefreshTimeout (used by the agreed RefreshTokens).
 	AuthURL     = "https://auth.openai.com/oauth/authorize"
 	TokenURL    = "https://auth.openai.com/oauth/token"
 	ClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -40,19 +43,27 @@ const (
 	// identity. Kept as a local copy because that constant is unexported and
 	// importing the executor package here would create an import cycle.
 	codexOAuthUserAgent = "codex-tui/0.135.0 (Mac OS 26.5.0; arm64) iTerm.app/3.6.10 (codex-tui; 0.135.0)"
+
+	// codexRefreshTimeout bounds the codex OAuth refresh HTTP call (absorbed from
+	// upstream; additive).
+	codexRefreshTimeout = 30 * time.Second
 )
 
 // CodexAuth handles the OpenAI OAuth2 authentication flow.
 // It manages the HTTP client and provides methods for generating authorization URLs,
 // exchanging authorization codes for tokens, and refreshing access tokens.
 type CodexAuth struct {
+	// MERGE-DECISION: keep fork userAgent (uTLS/serving identity) + merge upstream
+	// additive siwcAgentNameHint / refreshJournal fields.
 	httpClient *http.Client
 	// userAgent, when non-empty, is set on OAuth token exchange/refresh requests.
 	// Only the bare-client constructors (NewCodexAuthWithProxyURL) populate it so
 	// background token refresh presents the serving identity; the management-bound
 	// client (NewCodexAuthWithHTTPClient) leaves it empty and relies on its own
 	// managed-header transport.
-	userAgent string
+	userAgent         string
+	siwcAgentNameHint string
+	refreshJournal    RefreshJournal
 }
 
 var codexRefreshGroup singleflight.Group
@@ -68,13 +79,21 @@ func NewCodexAuth(cfg *config.Config) *CodexAuth {
 func NewCodexAuthWithProxyURL(cfg *config.Config, proxyURL string) *CodexAuth {
 	effectiveProxyURL := strings.TrimSpace(proxyURL)
 	var sdkCfg config.SDKConfig
+	agentNameHint := SIWCAgentNameHint
 	if cfg != nil {
 		sdkCfg = cfg.SDKConfig
 		if effectiveProxyURL == "" {
 			effectiveProxyURL = strings.TrimSpace(cfg.ProxyURL)
 		}
+		agentNameHint = cfg.Codex.EffectiveSignInWithChatGPTIdentifier()
 	}
 	sdkCfg.ProxyURL = effectiveProxyURL
+	// MERGE-DECISION: keep fork uTLS refresh client + merge upstream additive
+	// refreshJournal / siwcAgentNameHint fields.
+	var journal RefreshJournal
+	if cfg != nil && strings.TrimSpace(cfg.AuthDir) != "" {
+		journal = &FileRefreshJournal{Dir: cfg.AuthDir}
+	}
 	// Anti-correlation (leak 03117a8e): OAuth token exchange/refresh must present
 	// the SAME replicated codex-rs (Rust/rustls) ClientHello that serving uses for
 	// the codex outbound path, not a Go-default TLS fingerprint. util.SetProxy is
@@ -84,8 +103,10 @@ func NewCodexAuthWithProxyURL(cfg *config.Config, proxyURL string) *CodexAuth {
 	// per-account proxy. timeout=0 preserves the prior context-governed behavior
 	// (the bare client had no http.Client.Timeout).
 	return &CodexAuth{
-		httpClient: helps.NewOAuthRefreshUtlsHTTPClient(effectiveProxyURL, helps.CodexRustlsClientHelloProfileID, 0),
-		userAgent:  codexOAuthUserAgent,
+		httpClient:        helps.NewOAuthRefreshUtlsHTTPClient(effectiveProxyURL, helps.CodexRustlsClientHelloProfileID, 0),
+		userAgent:         codexOAuthUserAgent,
+		siwcAgentNameHint: agentNameHint,
+		refreshJournal:    journal,
 	}
 }
 
@@ -201,9 +222,11 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 
 	accountID := ""
 	email := ""
+	planType := DefaultPlanType
 	if claims != nil {
 		accountID = claims.GetAccountID()
 		email = claims.GetUserEmail()
+		planType = claims.GetPlanType()
 	}
 
 	// Create token data
@@ -213,6 +236,7 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 		RefreshToken: tokenResp.RefreshToken,
 		AccountID:    accountID,
 		Email:        email,
+		PlanType:     planType,
 		Expire:       time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
 
@@ -237,7 +261,14 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 	}
 
 	result, err, _ := codexRefreshGroup.Do(refreshToken, func() (interface{}, error) {
-		return o.refreshTokensSingleFlight(context.WithoutCancel(ctx), refreshToken)
+		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
+		defer cancelRefresh()
+		if errReadiness := codexRefreshReadiness(refreshCtx, "Codex"); errReadiness != nil {
+			return nil, errReadiness
+		}
+		return journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
+			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
+		}, decodeRefreshReceipt)
 	})
 	if err != nil {
 		return nil, err
@@ -259,7 +290,7 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 
 	req, errReq := http.NewRequestWithContext(ctx, "POST", TokenURL, strings.NewReader(data.Encode()))
 	if errReq != nil {
-		return nil, fmt.Errorf("failed to create refresh request: %w", errReq)
+		return nil, &RefreshPreSendError{Stage: "request-create", Cause: errReq}
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -268,9 +299,9 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 		req.Header.Set("User-Agent", o.userAgent)
 	}
 
-	resp, errDo := o.httpClient.Do(req)
+	resp, errDo := o.doRefreshRequest(req)
 	if errDo != nil {
-		return nil, fmt.Errorf("token refresh request failed: %w", errDo)
+		return nil, errDo
 	}
 	defer func() {
 		if errClose := resp.Body.Close(); errClose != nil {
@@ -278,6 +309,8 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 		}
 	}()
 
+	// MERGE-DECISION: keep fork cooling-aware refresh error handling
+	// (readTokenResponseBody + summarizeTokenHTTPResponse).
 	body, err := readTokenResponseBody(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read refresh response: %w", err)
@@ -295,6 +328,7 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 		ExpiresIn    int    `json:"expires_in"`
 	}
 
+	// MERGE-DECISION: keep fork json.Unmarshal decode (+ summarizeTokenHTTPResponse on error).
 	if err = json.Unmarshal(body, &tokenResp); err != nil {
 		return nil, fmt.Errorf("failed to parse refresh response: %w; %s", err, summarizeTokenHTTPResponse(resp, body))
 	}
@@ -307,9 +341,11 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 
 	accountID := ""
 	email := ""
+	planType := DefaultPlanType
 	if claims != nil {
 		accountID = claims.GetAccountID()
 		email = claims.Email
+		planType = claims.GetPlanType()
 	}
 
 	return &CodexTokenData{
@@ -318,6 +354,7 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 		RefreshToken: tokenResp.RefreshToken,
 		AccountID:    accountID,
 		Email:        email,
+		PlanType:     planType,
 		Expire:       time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}, nil
 }
@@ -325,6 +362,10 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 // CreateTokenStorage creates a new CodexTokenStorage from a CodexAuthBundle.
 // It populates the storage struct with token data, user information, and timestamps.
 func (o *CodexAuth) CreateTokenStorage(bundle *CodexAuthBundle) *CodexTokenStorage {
+	planType := DefaultPlanType
+	if bundle != nil && strings.TrimSpace(bundle.TokenData.PlanType) != "" {
+		planType = strings.TrimSpace(bundle.TokenData.PlanType)
+	}
 	storage := &CodexTokenStorage{
 		IDToken:      bundle.TokenData.IDToken,
 		AccessToken:  bundle.TokenData.AccessToken,
@@ -333,6 +374,7 @@ func (o *CodexAuth) CreateTokenStorage(bundle *CodexAuthBundle) *CodexTokenStora
 		LastRefresh:  bundle.LastRefresh,
 		Email:        bundle.TokenData.Email,
 		Expire:       bundle.TokenData.Expire,
+		PlanType:     planType,
 	}
 
 	return storage
@@ -342,6 +384,9 @@ func (o *CodexAuth) CreateTokenStorage(bundle *CodexAuthBundle) *CodexTokenStora
 // It attempts to refresh the tokens up to a specified maximum number of retries,
 // with an exponential backoff strategy to handle transient network errors.
 func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken string, maxRetries int) (*CodexTokenData, error) {
+	if maxRetries <= 0 {
+		maxRetries = 1
+	}
 	var lastErr error
 
 	for attempt := 0; attempt < maxRetries; attempt++ {
@@ -357,6 +402,9 @@ func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken str
 		tokenData, err := o.RefreshTokens(ctx, refreshToken)
 		if err == nil {
 			return tokenData, nil
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, ErrSIWCRefreshDeferred) {
+			return nil, err
 		}
 		if isNonRetryableRefreshErr(err) {
 			log.Errorf("Token refresh attempt %d failed with non-retryable error: %v", attempt+1, err)
@@ -375,10 +423,18 @@ func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken str
 }
 
 func isNonRetryableRefreshErr(err error) bool {
-	if err == nil {
+	if err == nil || IsRefreshPreSendError(err) {
 		return false
 	}
+	if IsRefreshOutcomeUnknown(err) {
+		return true
+	}
 	raw := strings.ToLower(err.Error())
+	// MERGE-DECISION: keep fork cooling-aware isNonRetryableRefreshErr (normalized
+	// refresh-token reuse detection) + fork token-response helpers defined below.
+	// MERGE-REVIEW: fork=reuse-only non-retryable detection upstream=broader list
+	// (expired / revoked / invalid_grant / invalid_client / 401). Kept fork to avoid
+	// changing codex refresh retry/cooling classification behavior.
 	if raw == "" {
 		return false
 	}
@@ -495,6 +551,9 @@ func decodeTokenResponseBody(body []byte, encoding string) ([]byte, error) {
 // UpdateTokenStorage updates an existing CodexTokenStorage with new token data.
 // This is typically called after a successful token refresh to persist the new credentials.
 func (o *CodexAuth) UpdateTokenStorage(storage *CodexTokenStorage, tokenData *CodexTokenData) {
+	if storage == nil || tokenData == nil {
+		return
+	}
 	storage.IDToken = tokenData.IDToken
 	storage.AccessToken = tokenData.AccessToken
 	storage.RefreshToken = tokenData.RefreshToken
@@ -502,4 +561,9 @@ func (o *CodexAuth) UpdateTokenStorage(storage *CodexTokenStorage, tokenData *Co
 	storage.LastRefresh = time.Now().Format(time.RFC3339)
 	storage.Email = tokenData.Email
 	storage.Expire = tokenData.Expire
+	planType := DefaultPlanType
+	if strings.TrimSpace(tokenData.PlanType) != "" {
+		planType = strings.TrimSpace(tokenData.PlanType)
+	}
+	storage.PlanType = planType
 }

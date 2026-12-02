@@ -4,8 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	// MERGE-DECISION: 丢上游 home-KV 测试后，context/errors/net/http/MoeForge-json/homekv 不再使用，移除以保编译。
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // TestResolveClaudeDeviceProfile_OnlineRegistryNeverExceedsRealObservation
@@ -85,6 +86,13 @@ func TestResolveClaudeDeviceProfile_OnlineRegistryNeverExceedsRealObservation(t 
 	}
 }
 
+// MERGE-DECISION: 取 fork 侧测试；丢上游侧新增（claudeDeviceHeaders 辅助 + resolveClaudeDeviceProfileLocal 测试
+// + home-KV 测试），因为它们依赖已丢弃的 home-KV 后端与合并树中未定义的符号
+// （resolveClaudeDeviceProfileLocal / fakeClaudeDeviceProfileKVClient / claudeDeviceProfileKVValue /
+// claudeDeviceProfileLockTTL / mustClaudeDeviceProfileJSON），无法编译。
+// MERGE-REVIEW: 本文件版本 fixture 仍为 2.1.2xx floor 时代（floor 曾为 2.1.211）；版本三元组已改取上游 2.1.321。
+// 配合 fork 的 floor-up 逻辑，低于 2.1.321 的观测会被 floor-up，故多处断言运行时会失败，需用
+// `go test ./internal/runtime/executor/helps/ -run TestResolveClaudeDeviceProfile` 驱动做 fixture rebase 到 2.1.32x+。
 func TestResolveClaudeDeviceProfile_PrefersObservedClaudeCLIOverNewerOnlineFallback(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	resetManagedHeaderOnlineProfileCacheForTests()
@@ -460,6 +468,8 @@ func TestResolveClaudeDeviceProfile_OnlineUpdateDisabledByDefaultBehavior(t *tes
 	// online-update left unset (nil) => disabled, matching the new loader default.
 	cfg := &config.Config{}
 
+	// MERGE-DECISION: 取 fork（用 ResolveClaudeDeviceProfile + consulted 断言），与下方共享尾部 profile.VersionString() 一致；
+	// 丢上游 home-KV 变体（ResolveClaudeDeviceProfileRequired + claudeDeviceHeaders，依赖已丢弃的 home-KV 后端）。
 	profile := ResolveClaudeDeviceProfile(&cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-default-auth", Provider: "claude"}, "", nil, cfg)
 	if consulted {
 		t.Fatalf("online registry must not be consulted when online-update is disabled")
