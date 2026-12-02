@@ -79,13 +79,17 @@ func TestApplyCodexServiceTierPolicy(t *testing.T) {
 		{"disabled preserves missing", `{}`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := applyCodexServiceTierPolicy([]byte(tc.input), tc.enabled)
+			var auth *cliproxyauth.Auth
+			if tc.enabled {
+				auth = &cliproxyauth.Auth{Attributes: map[string]string{"fast_models": "*"}}
+			}
+			out := applyCodexServiceTierPolicy([]byte(tc.input), []byte(tc.input), auth, "gpt-5.6")
 			if got := gjson.GetBytes(out, "service_tier").String(); got != tc.want {
 				t.Fatalf("service_tier = %q, want %q; payload=%s", got, tc.want, out)
 			}
 		})
 	}
-	if applyCodexServiceTierPolicy(nil, true) != nil {
+	if applyCodexServiceTierPolicy(nil, nil, nil, "") != nil {
 		t.Fatal("nil body should stay nil")
 	}
 }
