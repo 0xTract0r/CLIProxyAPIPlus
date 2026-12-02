@@ -122,7 +122,18 @@ func (h *OpenAIAPIHandler) ChatCompletions(c *gin.Context) {
 		if shouldTreatAsResponsesFormat(rawJSON) {
 			// Already responses-style payload; no conversion needed.
 		} else {
-			rawJSON = codexconverter.ConvertOpenAIRequestToCodex(modelName, rawJSON, stream)
+			// v8: ConvertOpenAIRequestToCodex 现返回 ([]byte, error)，按本 handler 既有错误口径处理。
+			converted, errConv := codexconverter.ConvertOpenAIRequestToCodex(modelName, rawJSON, stream)
+			if errConv != nil {
+				c.JSON(clienterror.HTTPStatusFromErrorOr(errConv, http.StatusBadRequest), handlers.ErrorResponse{
+					Error: handlers.ErrorDetail{
+						Message: fmt.Sprintf("Invalid request: %v", errConv),
+						Type:    "invalid_request_error",
+					},
+				})
+				return
+			}
+			rawJSON = converted
 		}
 		stream = gjson.GetBytes(rawJSON, "stream").Bool()
 		if stream {

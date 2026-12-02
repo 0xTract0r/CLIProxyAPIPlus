@@ -4822,6 +4822,19 @@ func isRequestInvalidError(err error) bool {
 	return false
 }
 
+// isRequestScopedNotFoundMessage detects the upstream "item with id ... not found"
+// 404 that is request-scoped (store=false) and must be treated as a request fault,
+// not an account-level failure. Fork helper restored after the v8 merge dropped it.
+func isRequestScopedNotFoundMessage(message string) bool {
+	if message == "" {
+		return false
+	}
+	lower := strings.ToLower(message)
+	return strings.Contains(lower, "item with id") &&
+		strings.Contains(lower, "not found") &&
+		strings.Contains(lower, "items are not persisted when `store` is set to false")
+}
+
 func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Duration, now time.Time, disableCooling bool) (time.Time, time.Time) {
 	if auth == nil {
 		return time.Time{}, time.Time{}

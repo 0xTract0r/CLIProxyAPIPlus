@@ -3,6 +3,7 @@ package helps
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/regexp"
@@ -67,6 +68,7 @@ func GenerateFakeUserIDWithSessionID(sessionID string) string {
 func IsValidUserID(userID string) bool {
 	return isValidUserID(userID)
 }
+
 // MERGE-DECISION: 保 fork 的 ShouldCloak / isClaudeCodeClient / IsClaudeCodeClient（本处为唯一定义，被多处引用），
 // 丢上游空侧。
 

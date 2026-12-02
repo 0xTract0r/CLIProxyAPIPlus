@@ -1012,7 +1012,7 @@ func appendAPIWebsocketTimeline(ginCtx *gin.Context, chunk []byte) {
 			// Never mix a recovered disk suffix with memory events after an error.
 			// Keep any readable prefix, and explicitly report unavailable bytes.
 			var prefix bytes.Buffer
-			if errRead := source.WriteTo(&prefix); errRead != nil {
+			if _, errRead := source.WriteTo(&prefix); errRead != nil {
 				log.WithError(errRead).Warn("api websocket timeline coverage=partial_memory: unreadable prefix unavailable")
 			}
 			ginCtx.Set(apiWebsocketTimelineKey, prefix.Bytes())

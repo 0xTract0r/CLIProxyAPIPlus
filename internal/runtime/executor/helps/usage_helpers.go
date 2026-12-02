@@ -2818,7 +2818,7 @@ func ParseOpenAIStreamUsage(line []byte) (usage.Detail, bool) {
 // parseOpenAIResponsesUsageDetail and the ParseOpenAIResponses* helpers below are
 // fork-unique (upstream has no OpenAI Responses usage parsing); they are still
 // referenced via the helps exported surface and must be preserved.
-func parseOpenAIResponsesUsageDetail(usageNode gjson.Result) usage.Detail {
+func parseOpenAIResponsesUsageDetail(usageNode ojson.Result) usage.Detail {
 	detail := usage.Detail{
 		InputTokens:  usageNode.Get("input_tokens").Int(),
 		OutputTokens: usageNode.Get("output_tokens").Int(),
@@ -2838,7 +2838,7 @@ func parseOpenAIResponsesUsageDetail(usageNode gjson.Result) usage.Detail {
 }
 
 func parseOpenAIResponsesUsage(data []byte) usage.Detail {
-	usageNode := gjson.ParseBytes(data).Get("usage")
+	usageNode := ojson.ParseBytes(data).Get("usage")
 	if !usageNode.Exists() {
 		return usage.Detail{}
 	}
@@ -2847,10 +2847,10 @@ func parseOpenAIResponsesUsage(data []byte) usage.Detail {
 
 func parseOpenAIResponsesStreamUsage(line []byte) (usage.Detail, bool) {
 	payload := jsonPayload(line)
-	if len(payload) == 0 || !gjson.ValidBytes(payload) {
+	if len(payload) == 0 || !ojson.ValidBytes(payload) {
 		return usage.Detail{}, false
 	}
-	usageNode := gjson.GetBytes(payload, "usage")
+	usageNode := ojson.GetBytes(payload, "usage")
 	if !usageNode.Exists() {
 		return usage.Detail{}, false
 	}
@@ -3966,7 +3966,7 @@ func ParseInteractionsStreamUsage(line []byte) (usage.Detail, bool) {
 // hasGeminiFamilyUsageTokenFields reports whether a usageMetadata node carries any
 // Gemini-family token counters. Fork-unique helper used by the Gemini CLI usage
 // parsing below (upstream dropped the CLI variants during the split).
-func hasGeminiFamilyUsageTokenFields(node gjson.Result) bool {
+func hasGeminiFamilyUsageTokenFields(node ojson.Result) bool {
 	return node.Get("promptTokenCount").Exists() ||
 		node.Get("candidatesTokenCount").Exists() ||
 		node.Get("thoughtsTokenCount").Exists() ||
@@ -3978,7 +3978,7 @@ func hasGeminiFamilyUsageTokenFields(node gjson.Result) bool {
 // the Gemini CLI wraps usageMetadata under a top-level "response" object in
 // addition to the bare forms handled by ParseGeminiUsage.
 func ParseGeminiCLIUsage(data []byte) usage.Detail {
-	usageNode := gjson.ParseBytes(data)
+	usageNode := ojson.ParseBytes(data)
 	node := firstExistingUsageNode(usageNode,
 		"response.usageMetadata",
 		"response.usage_metadata",
@@ -3995,10 +3995,10 @@ func ParseGeminiCLIUsage(data []byte) usage.Detail {
 // counterpart to ParseGeminiCLIUsage for streaming responses.
 func ParseGeminiCLIStreamUsage(line []byte) (usage.Detail, bool) {
 	payload := jsonPayload(line)
-	if len(payload) == 0 || !gjson.ValidBytes(payload) {
+	if len(payload) == 0 || !ojson.ValidBytes(payload) {
 		return usage.Detail{}, false
 	}
-	root := gjson.ParseBytes(payload)
+	root := ojson.ParseBytes(payload)
 	node := firstExistingUsageNode(root,
 		"response.usageMetadata",
 		"response.usage_metadata",

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -242,7 +243,8 @@ func (w *FileStreamingLogWriter) Close() error {
 	}
 
 	// MERGE-DECISION: 保 fork 压缩日志路径 writeCompressedRequestLog（配合 fork 日志压缩/保留默认），丢上游 plain createUniqueLogFile 路径
-	writeErr := writeCompressedRequestLog(w.logFilePath, w.writeFinalLog)
+	// v8 struct 布局把 fork 的 logFilePath 字段拆成 logsDir+logFilename，按上游约定组装最终路径。
+	writeErr := writeCompressedRequestLog(filepath.Join(w.logsDir, w.logFilename), w.writeFinalLog)
 	w.cleanupTempFiles()
 	return writeErr
 }

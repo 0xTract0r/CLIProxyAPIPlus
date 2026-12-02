@@ -152,7 +152,7 @@ func countClaudeChatTokens(enc *TokenizerWrapper, payload []byte) (int64, error)
 		return 0, nil
 	}
 
-	root := gjson.ParseBytes(payload)
+	root := ojson.ParseBytes(payload)
 	segments := make([]string, 0, 32)
 
 	// Collect system prompt (can be string or array of content blocks)
@@ -223,22 +223,22 @@ func estimateImageTokens(width, height float64) int {
 
 // collectClaudeSystem extracts text from Claude's system field.
 // System can be a string or an array of content blocks.
-func collectClaudeSystem(system gjson.Result, segments *[]string) {
+func collectClaudeSystem(system ojson.Result, segments *[]string) {
 	if !system.Exists() {
 		return
 	}
-	if system.Type == gjson.String {
+	if system.Type == ojson.String {
 		addIfNotEmpty(segments, system.String())
 		return
 	}
 	if system.IsArray() {
-		system.ForEach(func(_, block gjson.Result) bool {
+		system.ForEach(func(_, block ojson.Result) bool {
 			blockType := block.Get("type").String()
 			if blockType == "text" || blockType == "" {
 				addIfNotEmpty(segments, block.Get("text").String())
 			}
 			// Also handle plain string blocks
-			if block.Type == gjson.String {
+			if block.Type == ojson.String {
 				addIfNotEmpty(segments, block.String())
 			}
 			return true
@@ -247,11 +247,11 @@ func collectClaudeSystem(system gjson.Result, segments *[]string) {
 }
 
 // collectClaudeMessages extracts text from Claude's messages array.
-func collectClaudeMessages(messages gjson.Result, segments *[]string) {
+func collectClaudeMessages(messages ojson.Result, segments *[]string) {
 	if !messages.Exists() || !messages.IsArray() {
 		return
 	}
-	messages.ForEach(func(_, message gjson.Result) bool {
+	messages.ForEach(func(_, message ojson.Result) bool {
 		addIfNotEmpty(segments, message.Get("role").String())
 		collectClaudeContent(message.Get("content"), segments)
 		return true
@@ -261,16 +261,16 @@ func collectClaudeMessages(messages gjson.Result, segments *[]string) {
 // collectClaudeContent extracts text from Claude's content field.
 // Content can be a string or an array of content blocks.
 // For images, estimates token count based on dimensions when available.
-func collectClaudeContent(content gjson.Result, segments *[]string) {
+func collectClaudeContent(content ojson.Result, segments *[]string) {
 	if !content.Exists() {
 		return
 	}
-	if content.Type == gjson.String {
+	if content.Type == ojson.String {
 		addIfNotEmpty(segments, content.String())
 		return
 	}
 	if content.IsArray() {
-		content.ForEach(func(_, part gjson.Result) bool {
+		content.ForEach(func(_, part ojson.Result) bool {
 			partType := part.Get("type").String()
 			switch partType {
 			case "text":
@@ -305,9 +305,9 @@ func collectClaudeContent(content gjson.Result, segments *[]string) {
 				addIfNotEmpty(segments, part.Get("thinking").String())
 			default:
 				// For unknown types, try to extract any text content
-				if part.Type == gjson.String {
+				if part.Type == ojson.String {
 					addIfNotEmpty(segments, part.String())
-				} else if part.Type == gjson.JSON {
+				} else if part.Type == ojson.JSON {
 					addIfNotEmpty(segments, part.Raw)
 				}
 			}
@@ -317,11 +317,11 @@ func collectClaudeContent(content gjson.Result, segments *[]string) {
 }
 
 // collectClaudeTools extracts text from Claude's tools array.
-func collectClaudeTools(tools gjson.Result, segments *[]string) {
+func collectClaudeTools(tools ojson.Result, segments *[]string) {
 	if !tools.Exists() || !tools.IsArray() {
 		return
 	}
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool ojson.Result) bool {
 		addIfNotEmpty(segments, tool.Get("name").String())
 		addIfNotEmpty(segments, tool.Get("description").String())
 		if inputSchema := tool.Get("input_schema"); inputSchema.Exists() {

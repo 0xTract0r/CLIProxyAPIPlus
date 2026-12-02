@@ -82,7 +82,9 @@ func renderConfigSave(data []byte, persistCfg *Config, migrating bool) ([]byte, 
 	// Keep obsolete roots until v8 migration can preserve them as comments.
 	if !migrating {
 		removeLegacyAuthBlock(original.Content[0])
-		removeRemovedIntegrationKeys(original.Content[0])
+		// ampcode 是 fork 的 live v8 配置键（config.go 的 AmpCode `yaml:"ampcode"`），所以
+		// 刻意不调用上游的 removeRemovedIntegrationKeys（它会删掉整个 ampcode 块）。改由下方
+		// fork 的 removeLegacyAmpKeys 只清理已废弃的 flat Amp 旧键，并保留 live ampcode 节点。
 		removeLegacyGenerativeLanguageKeys(original.Content[0])
 	}
 	removeLegacyOpenAICompatAPIKeys(original.Content[0])

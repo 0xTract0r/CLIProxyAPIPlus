@@ -1,4 +1,4 @@
-package helps
+package utlsclient
 
 import (
 	"context"
@@ -10,8 +10,6 @@ import (
 	"time"
 
 	tls "github.com/refraction-networking/utls"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/net/proxy"
@@ -713,21 +711,6 @@ func (f *fallbackRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	return f.fallback.RoundTrip(req)
 }
 
-// NewUtlsHTTPClient creates an HTTP client that replicates the real codex-rs
-// (rustls) ClientHello for protected API hosts. This is a project-managed
-// fingerprint, not an official provider-edge parity claim. Its only production
-// caller is the codex executor (chatgpt.com), so the default profile is the
-// codex-rs HelloCustom profile and runs in no-downgrade (strict) mode: a failed
-// handshake fails the request rather than downgrading to a Chrome133 ClientHello
-// that would mismatch the codex-rs UA. The claude->anthropic default outbound
-// path replicates the claude-cli ClientHello separately via the core-managed
-// runtime transport profile. Falls back to the standard transport for non-HTTPS
-// requests. A round tripper injected via the "cliproxy.roundtripper" context
-// value is honored when no explicit proxy is set.
-func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) *http.Client {
-	return NewUtlsHTTPClientForProfile(ctx, cfg, auth, timeout, utlsHTTPClientDefaultProfileID)
-}
-
 func NewUtlsRoundTripperForProfile(proxyURL string, profileID string) http.RoundTripper {
 	return NewUtlsRoundTripperForProfileWithHeaderOrder(proxyURL, profileID, false)
 }
@@ -817,34 +800,16 @@ func profileRequiresNoDowngrade(profileID string) bool {
 	return isClaudeStrictHelloCustomProfile(profileID) || isCodexNoDowngradeProfile(profileID)
 }
 
-func NewUtlsHTTPClientForProfile(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration, profileID string) *http.Client {
-	var proxyURL string
-	if auth != nil {
-		proxyURL = strings.TrimSpace(auth.ProxyURL)
-	}
-	if proxyURL == "" && cfg != nil {
-		proxyURL = strings.TrimSpace(cfg.ProxyURL)
-	}
-
-	// Account-level egress guard (codex serving path, which previously had NO
-	// empty-proxy guard). When an account-scoped request resolves to no proxy
-	// (empty) or a present-but-invalid proxy_url, refuse to build a direct/utls
-	// transport that would dial out under the account identity and expose the real
-	// server IP. An explicitly injected context RoundTripper is a deliberate
-	// caller-controlled egress path and is exempt; auth == nil is an infrastructure
-	// call, not account egress; explicit direct/none and valid proxies pass through
-	// (accountProxyBlockReason returns "").
-	if auth != nil && !hasContextRoundTripper(ctx) {
-		if reason := accountProxyBlockReason(proxyURL); reason != "" {
-			logEgressBlocked(reason, auth.ID, "")
-			client := &http.Client{Transport: proxyutil.BlockingRoundTripper()}
-			if timeout > 0 {
-				client.Timeout = timeout
-			}
-			return client
-		}
-	}
-
+// NewServingUtlsRoundTripper builds the base uTLS round tripper for the codex
+// serving HTTP client (helps.NewUtlsHTTPClientForProfile), with the EXACT
+// profile-resolution, customSpecID and no-downgrade (disableFallback) behavior
+// that path has always used. The unknown-profile fallback here is the codex-rs
+// default (utlsHTTPClientDefaultProfileID), NOT the claude fallback used by
+// NewUtlsRoundTripperForProfile; the two must stay distinct to avoid leaking the
+// wrong fingerprint. The returned round tripper is the raw uTLS round tripper
+// (not yet wrapped in a fallbackRoundTripper); the caller wraps it via
+// NewFallbackRoundTripper so account/context egress handling stays in helps.
+func NewServingUtlsRoundTripper(proxyURL string, profileID string) http.RoundTripper {
 	// effectiveProfileID is the profile actually used to resolve the
 	// ClientHelloID. When the requested profile is unknown it falls back to the
 	// codex-facing default, so the customSpecID must track that same fallback;
@@ -855,11 +820,6 @@ func NewUtlsHTTPClientForProfile(ctx context.Context, cfg *config.Config, auth *
 	if !ok {
 		effectiveProfileID = utlsHTTPClientDefaultProfileID
 		clientHello, _ = resolveClaudeClientHelloID(utlsHTTPClientDefaultProfileID)
-	}
-
-	var ctxRoundTripper http.RoundTripper
-	if ctx != nil {
-		ctxRoundTripper, _ = ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
 	}
 
 	baseUtlsRT := newUtlsRoundTripper(proxyURL, clientHello)
@@ -875,23 +835,41 @@ func NewUtlsHTTPClientForProfile(ctx context.Context, cfg *config.Config, auth *
 		// core-managed transport profile rather than this client.
 		baseUtlsRT.disableFallback = true
 	}
-	var utlsRT http.RoundTripper = baseUtlsRT
-	standardTransport := standardTransportForProxy(proxyURL)
-	if proxyURL == "" && ctxRoundTripper != nil {
-		utlsRT = ctxRoundTripper
-		standardTransport = ctxRoundTripper
-	}
+	return baseUtlsRT
+}
 
-	client := &http.Client{
-		Transport: &fallbackRoundTripper{
-			utls:     utlsRT,
-			fallback: standardTransport,
-		},
+// NewFallbackRoundTripper wraps a uTLS round tripper and a plain fallback
+// transport in the same fallbackRoundTripper used by the serving HTTP client, so
+// helps can assemble the final client while the round tripper type stays private
+// to this leaf package.
+func NewFallbackRoundTripper(utlsRT, fallback http.RoundTripper) http.RoundTripper {
+	return &fallbackRoundTripper{
+		utls:     utlsRT,
+		fallback: fallback,
 	}
-	if timeout > 0 {
-		client.Timeout = timeout
-	}
-	return client
+}
+
+// NewUtlsRoundTripper exposes newUtlsRoundTripper (connectivity-first, non-strict)
+// to the helps package via a thin shim; the concrete *utlsRoundTripper stays
+// private to this leaf package.
+func NewUtlsRoundTripper(proxyURL string, clientHello tls.ClientHelloID) http.RoundTripper {
+	return newUtlsRoundTripper(proxyURL, clientHello)
+}
+
+// NewDiagnosticUtlsRoundTripper exposes newDiagnosticUtlsRoundTripper (fixed
+// dialer, InsecureSkipVerify) for the TLS evidence capture path in helps.
+func NewDiagnosticUtlsRoundTripper(dialer proxy.Dialer, clientHello tls.ClientHelloID) http.RoundTripper {
+	return newDiagnosticUtlsRoundTripper(dialer, clientHello)
+}
+
+// StandardTransportForProxy exposes standardTransportForProxy for helps callers.
+func StandardTransportForProxy(proxyURL string) http.RoundTripper {
+	return standardTransportForProxy(proxyURL)
+}
+
+// ResolveClaudeClientHelloID exposes resolveClaudeClientHelloID for helps callers.
+func ResolveClaudeClientHelloID(profileID string) (tls.ClientHelloID, bool) {
+	return resolveClaudeClientHelloID(profileID)
 }
 
 func standardTransportForProxy(proxyURL string) http.RoundTripper {
@@ -907,6 +885,18 @@ func standardTransportForProxy(proxyURL string) http.RoundTripper {
 		}
 	}
 	return standardTransport
+}
+
+// buildProxyTransport creates an HTTP transport configured for the given proxy
+// URL. It mirrors the helps.buildProxyTransport helper; this leaf package keeps
+// its own copy so the uTLS round tripper never has to import package helps.
+func buildProxyTransport(proxyURL string) *http.Transport {
+	transport, _, errBuild := proxyutil.BuildHTTPTransport(proxyURL)
+	if errBuild != nil {
+		log.Errorf("%v", errBuild)
+		return nil
+	}
+	return transport
 }
 
 func resolveClaudeClientHelloID(profileID string) (tls.ClientHelloID, bool) {

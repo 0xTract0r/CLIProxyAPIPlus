@@ -1059,7 +1059,7 @@ func (s *authScheduler) upsertAuthRebuildLocked(auth *Auth, existingMetas map[st
 
 	providerState := s.ensureProviderLocked(providerKey)
 	regEpoch := registry.GetGlobalRegistry().ClientRegistrationEpoch(authID)
-	meta := buildScheduledAuthMetaWithModelSet(authToSchedule, supportedModelSetForAuth(authToSchedule.ID), regEpoch)
+	meta := buildScheduledAuthMetaWithModelSet(authToSchedule, supportedModelSetForAuth(authToSchedule), regEpoch)
 	s.authProviders[authID] = providerKey
 	providerState.upsertAuthForModelsLocked(meta, nil, true, now)
 }
@@ -1098,7 +1098,7 @@ func (s *authScheduler) upsertAuthLifecycleLocked(auth *Auth, now time.Time) {
 
 	providerState := s.ensureProviderLocked(providerKey)
 	regEpoch := registry.GetGlobalRegistry().ClientRegistrationEpoch(authID)
-	meta := buildScheduledAuthMetaWithModelSet(auth, supportedModelSetForAuth(auth.ID), regEpoch)
+	meta := buildScheduledAuthMetaWithModelSet(auth, supportedModelSetForAuth(auth), regEpoch)
 	s.authProviders[authID] = providerKey
 	providerState.upsertAuthForModelsLocked(meta, nil, true, now)
 }
@@ -1189,7 +1189,7 @@ func (s *authScheduler) upsertAuthResultLocked(auth *Auth, targetModels []string
 	if !modelSetChanged {
 		modelSet = existingMeta.supportedModelSet
 	} else {
-		modelSet = supportedModelSetForAuth(auth.ID)
+		modelSet = supportedModelSetForAuth(auth)
 	}
 
 	meta := buildScheduledAuthMetaWithModelSet(auth, modelSet, currentRegEpoch)
@@ -1268,7 +1268,7 @@ func buildScheduledAuthMeta(auth *Auth) *scheduledAuthMeta {
 		authID = auth.ID
 	}
 	regEpoch := registry.GetGlobalRegistry().ClientRegistrationEpoch(authID)
-	return buildScheduledAuthMetaWithModelSet(auth, supportedModelSetForAuth(authID), regEpoch)
+	return buildScheduledAuthMetaWithModelSet(auth, supportedModelSetForAuth(auth), regEpoch)
 }
 
 func buildScheduledAuthMetaWithModelSet(auth *Auth, modelSet map[string]struct{}, regEpoch uint64) *scheduledAuthMeta {
@@ -1278,11 +1278,11 @@ func buildScheduledAuthMetaWithModelSet(auth *Auth, modelSet map[string]struct{}
 		clonedAuth = auth.Clone()
 	}
 	return &scheduledAuthMeta{
-		auth:              clonedAuth,
-		providerKey:       providerKey,
-		priority:          authPriority(auth),
-		weight:            authWeight(auth),
-		websocketEnabled:  authWebsocketsEnabled(auth),
+		auth:             clonedAuth,
+		providerKey:      providerKey,
+		priority:         authPriority(auth),
+		weight:           authWeight(auth),
+		websocketEnabled: authWebsocketsEnabled(auth),
 		// MERGE-DECISION: 采上游 modelSet 参数 + registryEpoch（与 buildScheduledAuthMetaWithModelSet 签名一致，避免重算）
 		supportedModelSet: modelSet,
 		registryEpoch:     regEpoch,

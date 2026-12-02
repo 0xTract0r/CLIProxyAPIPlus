@@ -2629,6 +2629,23 @@ func extractConversationAlias(payload []byte) string {
 	return ""
 }
 
+// sessionHeaderValue returns the first non-empty value for a case-insensitive
+// header name. Fork helper used by serving/warmup session identity extraction;
+// restored verbatim after the v8 merge took upstream's selector.go without it.
+func sessionHeaderValue(headers http.Header, name string) string {
+	for key, values := range headers {
+		if !strings.EqualFold(key, name) {
+			continue
+		}
+		for _, value := range values {
+			if value = strings.TrimSpace(value); value != "" {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
 // extractExplicitSessionIDs returns only client- or execution-provided identities.
 // LCP fallback must run after this function so explicit harness sessions remain authoritative.
 func extractExplicitSessionIDs(headers http.Header, payload []byte, metadata map[string]any) (string, string) {

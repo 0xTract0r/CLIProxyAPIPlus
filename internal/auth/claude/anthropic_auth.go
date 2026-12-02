@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -21,7 +22,7 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps/utlsclient"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
 )
@@ -260,7 +261,7 @@ func NewClaudeAuthWithProxyURL(cfg *config.Config, proxyURL string) *ClaudeAuth 
 		proxyForUtls = strings.TrimSpace(sdkCfg.ProxyURL)
 	}
 	return &ClaudeAuth{
-		httpClient:     helps.NewOAuthRefreshUtlsHTTPClient(proxyForUtls, helps.ClaudeCLIClientHelloProfileID, anthropicHTTPClientTimeout),
+		httpClient:     utlsclient.NewOAuthRefreshUtlsHTTPClient(proxyForUtls, utlsclient.ClaudeCLIClientHelloProfileID, anthropicHTTPClientTimeout),
 		userAgent:      claudeOAuthUserAgent,
 		authorizeScope: resolveClaudeAuthorizeScope(cfg),
 	}

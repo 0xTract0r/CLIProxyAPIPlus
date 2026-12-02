@@ -805,13 +805,8 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 			errSend = markUpstreamExecutionAttemptFromContext(sendCtx, errSend)
 			return response, pacingExecutionError(errSend)
 		}
-		discard := func(ch <-chan cliproxyexecutor.StreamChunk) {
-			if target {
-				cancelCurrentAttempt()
-			} else {
-				discardStreamChunks(ch)
-			}
-		}
+		// v8: 上游新增的 abandonAttempt 已统一 cancelCurrentAttempt + discardStreamChunks 清理，
+		// 替换了 fork 旧的 discard 闭包所有调用点；此处旧闭包已成死代码，删除以保编译。
 		startStream := time.Now()
 		streamResult, errStream := send()
 		durationStream := time.Since(startStream)

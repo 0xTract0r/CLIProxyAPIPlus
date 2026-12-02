@@ -22,7 +22,7 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps/utlsclient"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
@@ -103,7 +103,7 @@ func NewCodexAuthWithProxyURL(cfg *config.Config, proxyURL string) *CodexAuth {
 	// per-account proxy. timeout=0 preserves the prior context-governed behavior
 	// (the bare client had no http.Client.Timeout).
 	return &CodexAuth{
-		httpClient:        helps.NewOAuthRefreshUtlsHTTPClient(effectiveProxyURL, helps.CodexRustlsClientHelloProfileID, 0),
+		httpClient:        utlsclient.NewOAuthRefreshUtlsHTTPClient(effectiveProxyURL, utlsclient.CodexRustlsClientHelloProfileID, 0),
 		userAgent:         codexOAuthUserAgent,
 		siwcAgentNameHint: agentNameHint,
 		refreshJournal:    journal,
