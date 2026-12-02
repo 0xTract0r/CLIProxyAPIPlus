@@ -1,7 +1,6 @@
-package helps
+package utlsclient
 
 import (
-	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
@@ -80,7 +79,7 @@ func TestNewUtlsHTTPClientDefaultDoesNotUseClaudeCLIClientHello(t *testing.T) {
 		t.Fatalf("codex-facing default ClientHello = %s, want HelloCustom (codex-rs)", got.Str())
 	}
 
-	client := NewUtlsHTTPClient(context.Background(), nil, nil, 0)
+	client := newDefaultServingHTTPClientForTest()
 	fallback, ok := client.Transport.(*fallbackRoundTripper)
 	if !ok {
 		t.Fatalf("NewUtlsHTTPClient transport = %T, want *fallbackRoundTripper", client.Transport)

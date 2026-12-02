@@ -9,61 +9,20 @@ import (
 	"strings"
 	"testing"
 
-	tls "github.com/refraction-networking/utls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 )
 
-// TestNewUtlsRoundTripperBlocksInvalidProxyDialer verifies that a present-but-invalid
-// proxy_url installs a fail-closed blocking dialer: the very first dial fails with
-// ErrProxyEgressBlocked and returns no connection (proving zero I/O / zero direct
-// dial). This is the anti-correlation guarantee: an invalid proxy must never fall
-// through to a direct connection that would expose the real server IP.
-func TestNewUtlsRoundTripperBlocksInvalidProxyDialer(t *testing.T) {
-	t.Parallel()
-
-	invalidProxies := []string{
-		"ftp://1.2.3.4:1080",  // unsupported scheme
-		"socks5://h:notaport", // malformed port
-		"garbage",             // no scheme/host
-		"http://ho%zzst:1080", // invalid percent-encoding
-	}
-	for _, proxyURL := range invalidProxies {
-		proxyURL := proxyURL
-		t.Run(proxyURL, func(t *testing.T) {
-			t.Parallel()
-			rt := newUtlsRoundTripper(proxyURL, tls.HelloChrome_133)
-			conn, err := rt.dialer.Dial("tcp", "api.anthropic.com:443")
-			if conn != nil {
-				_ = conn.Close()
-				t.Fatalf("expected nil conn (no dial) for invalid proxy %q", proxyURL)
-			}
-			if !errors.Is(err, proxyutil.ErrProxyEgressBlocked) {
-				t.Fatalf("err = %v, want ErrProxyEgressBlocked for invalid proxy %q", err, proxyURL)
-			}
-		})
-	}
-}
-
-// TestNewUtlsRoundTripperValidProxyDialerNotBlocked is the negative control: a valid
-// socks5 proxy URL must NOT be treated as blocked. Dialing an unbound local proxy
-// still fails, but with a real network error, never the fail-closed sentinel.
-func TestNewUtlsRoundTripperValidProxyDialerNotBlocked(t *testing.T) {
-	t.Parallel()
-
-	rt := newUtlsRoundTripper("socks5://127.0.0.1:1080", tls.HelloChrome_133)
-	conn, err := rt.dialer.Dial("tcp", "api.anthropic.com:443")
-	if conn != nil {
-		_ = conn.Close()
-	}
-	if err == nil {
-		t.Fatal("expected a network error dialing an unbound local socks5 proxy")
-	}
-	if errors.Is(err, proxyutil.ErrProxyEgressBlocked) {
-		t.Fatal("valid socks5 proxy must not be treated as fail-closed blocked")
-	}
-}
+// The low-level fail-closed dialer tests (TestNewUtlsRoundTripperBlocksInvalidProxyDialer /
+// TestNewUtlsRoundTripperValidProxyDialerNotBlocked) moved to the utlsclient package with the
+// now-unexported *utlsRoundTripper / .dialer. The account-level egress guard below stays in
+// package helps because it lives in the helps serving constructors (NewProxyAwareHTTPClient /
+// NewUtlsHTTPClientForProfile, which take *cliproxyauth.Auth). To distinguish a live transport
+// from a fail-closed blocking one without naming the unexported *fallbackRoundTripper, these
+// tests assert on the exported utlsclient.RuntimeHelloObserver interface: a live serving
+// fallbackRoundTripper implements it, the proxyutil blocking round tripper does not. The primary
+// anti-correlation guarantee (RoundTrip returns ErrProxyEgressBlocked, zero network I/O) is kept.
 
 // TestNewProxyAwareHTTPClientBlocksInvalidProxy verifies the account-level guard now
 // covers the invalid case too (previously only empty was blocked): a request with an
@@ -100,7 +59,7 @@ func TestNewProxyAwareHTTPClientBlocksInvalidProxy(t *testing.T) {
 // TestNewUtlsHTTPClientForProfileBlocksAccountWithoutUsableProxy verifies the codex
 // serving constructor now fails closed for BOTH empty and invalid account proxies
 // (it previously had no empty guard at all): the transport blocks and RoundTrip
-// returns ErrProxyEgressBlocked, and it is not a live fallbackRoundTripper.
+// returns ErrProxyEgressBlocked, and it is not a live serving transport.
 func TestNewUtlsHTTPClientForProfileBlocksAccountWithoutUsableProxy(t *testing.T) {
 	t.Parallel()
 
@@ -122,8 +81,10 @@ func TestNewUtlsHTTPClientForProfileBlocksAccountWithoutUsableProxy(t *testing.T
 				0,
 				ClaudeCLIClientHelloProfileID,
 			)
-			if _, ok := client.Transport.(*fallbackRoundTripper); ok {
-				t.Fatalf("blocked account must not get a live fallbackRoundTripper transport")
+			// A blocked account must get the proxyutil blocking round tripper, which does
+			// NOT implement RuntimeHelloObserver; only a live serving fallbackRoundTripper does.
+			if _, ok := client.Transport.(RuntimeHelloObserver); ok {
+				t.Fatalf("blocked account must not get a live (RuntimeHelloObserver) serving transport")
 			}
 			req, _ := http.NewRequest(http.MethodGet, "https://api.anthropic.com/v1/messages", nil)
 			resp, err := client.Transport.RoundTrip(req)
@@ -144,8 +105,10 @@ func TestNewUtlsHTTPClientForProfileAllowsInfraAndCtxRT(t *testing.T) {
 	t.Parallel()
 
 	infra := NewUtlsHTTPClientForProfile(context.Background(), &config.Config{}, nil, 0, ClaudeCLIClientHelloProfileID)
-	if _, ok := infra.Transport.(*fallbackRoundTripper); !ok {
-		t.Fatalf("infra call (auth == nil) transport = %T, want *fallbackRoundTripper", infra.Transport)
+	// An unblocked infra call gets a live serving fallbackRoundTripper, which implements
+	// RuntimeHelloObserver; the fail-closed blocking round tripper does not.
+	if _, ok := infra.Transport.(RuntimeHelloObserver); !ok {
+		t.Fatalf("infra call (auth == nil) transport = %T, want a live RuntimeHelloObserver serving transport", infra.Transport)
 	}
 
 	called := false

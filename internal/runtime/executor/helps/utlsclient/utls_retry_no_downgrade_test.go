@@ -1,4 +1,4 @@
-package helps
+package utlsclient
 
 import (
 	"context"
@@ -159,8 +159,8 @@ func TestCodexProfileWiredNoDowngrade(t *testing.T) {
 		name   string
 		client *http.Client
 	}{
-		{"default", NewUtlsHTTPClient(context.Background(), nil, nil, 0)},
-		{"explicit-profile", NewUtlsHTTPClientForProfile(context.Background(), nil, nil, 0, CodexRustlsClientHelloProfileID)},
+		{"default", newDefaultServingHTTPClientForTest()},
+		{"explicit-profile", newServingHTTPClientForTest(CodexRustlsClientHelloProfileID)},
 	} {
 		fb, ok := tc.client.Transport.(*fallbackRoundTripper)
 		if !ok {
@@ -196,7 +196,7 @@ func TestDialTLSContextCodexNeverDowngradesAfterRetriesExhausted(t *testing.T) {
 
 	// Build the codex round tripper the same way the production codex path does,
 	// then force every dial to fail so all retries are exhausted.
-	client := NewUtlsHTTPClientForProfile(context.Background(), nil, nil, 0, CodexRustlsClientHelloProfileID)
+	client := newServingHTTPClientForTest(CodexRustlsClientHelloProfileID)
 	fb, ok := client.Transport.(*fallbackRoundTripper)
 	if !ok {
 		t.Fatalf("expected *fallbackRoundTripper, got %T", client.Transport)

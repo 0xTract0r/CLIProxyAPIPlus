@@ -1,7 +1,6 @@
-package helps
+package utlsclient
 
 import (
-	"context"
 	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
@@ -125,7 +124,7 @@ func TestCodexDefaultClientUsesCodexRustlsNotChromeOrClaude(t *testing.T) {
 	}
 
 	// 显式 profile 路径（4 个 codex call sites 用的就是这个）。
-	codexClient := NewUtlsHTTPClientForProfile(context.Background(), nil, nil, 0, CodexRustlsClientHelloProfileID)
+	codexClient := newServingHTTPClientForTest(CodexRustlsClientHelloProfileID)
 	codexRT := utlsRTFromClient(t, codexClient)
 	if codexRT.clientHello.Str() != tls.HelloCustom.Str() {
 		t.Fatalf("codex client ClientHello = %s, want HelloCustom", codexRT.clientHello.Str())
@@ -140,7 +139,7 @@ func TestCodexDefaultClientUsesCodexRustlsNotChromeOrClaude(t *testing.T) {
 	assertSpecJA3(t, spec, "chatgpt.com", expectedCodexRustlsJA3, expectedCodexRustlsJA3MD5)
 
 	// 默认无 profile 路径（NewUtlsHTTPClient）也应解析到 codex spec。
-	defaultClient := NewUtlsHTTPClient(context.Background(), nil, nil, 0)
+	defaultClient := newDefaultServingHTTPClientForTest()
 	defaultRT := utlsRTFromClient(t, defaultClient)
 	if defaultRT.customSpecID != codexRustlsClientHelloProfileID {
 		t.Fatalf("default codex client customSpecID = %q, want codex", defaultRT.customSpecID)
