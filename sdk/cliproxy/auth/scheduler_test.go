@@ -2999,11 +2999,14 @@ func TestManager_StreamChunkUsageLimitMarksPlanQuota(t *testing.T) {
 		auth.Clone(),
 		"codex",
 		"gpt-5.5",
+		"gpt-5.5",
 		nil,
 		[]cliproxyexecutor.StreamChunk{{Payload: []byte("data: first\n\n")}},
 		remaining,
 		OAuthModelAliasResult{},
 		false,
+		cliproxyexecutor.Options{},
+		0,
 	)
 	for range result.Chunks {
 	}
@@ -3063,11 +3066,14 @@ func TestManager_StreamSuccessCodexExhaustedHeaderCoolsAuth(t *testing.T) {
 		plusAuth.Clone(),
 		"codex",
 		model,
+		model,
 		headers,
 		[]cliproxyexecutor.StreamChunk{{Payload: []byte("data: done\n\n")}},
 		remaining,
 		OAuthModelAliasResult{},
 		false,
+		cliproxyexecutor.Options{},
+		0,
 	)
 	for range result.Chunks {
 	}

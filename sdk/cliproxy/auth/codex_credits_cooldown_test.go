@@ -187,11 +187,14 @@ func TestManager_StreamSuccessCodexExhaustedHeaderWithCreditsDoesNotCool(t *test
 		auth.Clone(),
 		"codex",
 		model,
+		model,
 		headers,
 		[]cliproxyexecutor.StreamChunk{{Payload: []byte("data: done\n\n")}},
 		remaining,
 		OAuthModelAliasResult{},
 		false,
+		cliproxyexecutor.Options{},
+		0,
 	)
 	for range result.Chunks {
 	}
