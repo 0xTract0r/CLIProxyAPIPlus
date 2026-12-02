@@ -20,12 +20,12 @@ func (r *UsageReporter) SetCodexFastContext(client, outbound []byte, enabled boo
 	}
 	source := "unknown"
 	switch upstreamTier {
-	case "priority":
-		if enabled && clientTier == "priority" {
+	case "priority", "ultrafast":
+		if enabled && clientTier == upstreamTier {
 			source = "both"
 		} else if enabled {
 			source = "account"
-		} else if clientTier == "priority" {
+		} else if clientTier == upstreamTier {
 			source = "client"
 		}
 	case "default", "auto":
