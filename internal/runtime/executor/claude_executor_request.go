@@ -2,8 +2,6 @@ package executor
 
 import (
 	"bytes"
-	"compress/flate"
-	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -16,7 +14,6 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
-	"github.com/klauspost/compress/zstd"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -1474,6 +1471,18 @@ func applyClaudeHeadersWithNativeProfile(
 	if r == nil {
 		return nil
 	}
+	hdrDefault := func(cfgVal, fallback string) string {
+		if cfgVal != "" {
+			return cfgVal
+		}
+		return fallback
+	}
+
+	var hd config.ClaudeHeaderDefaults
+	if cfg != nil {
+		hd = cfg.ClaudeHeaderDefaults
+	}
+
 	// Authentication and wire fingerprint are separate authorities. File-backed
 	// delegated providers still use Bearer auth, but only real Claude OAuth and
 	// explicit fingerprint-profile opt-ins receive the CLI wire profile.
@@ -1504,7 +1513,11 @@ func applyClaudeHeadersWithNativeProfile(
 	}
 	r.Header.Set("Content-Type", "application/json")
 
-	ginHeaders := ginHeadersFromContext(r.Context())
+	if incomingHeaders == nil {
+		if ginCtx, ok := r.Context().Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
+			incomingHeaders = ginCtx.Request.Header
+		}
+	}
 	stabilizeDeviceProfile := helps.ClaudeDeviceProfileStabilizationEnabled(cfg)
 	var deviceProfile helps.ClaudeDeviceProfile
 
@@ -1923,6 +1936,7 @@ func applyClaudeHeadersWithNativeProfile(
 		// silently disable event negotiation.
 		applyTransportNegotiation()
 	}
+	return nil
 }
 
 // doClaudeUpstreamRequest is the single send boundary for every Claude upstream

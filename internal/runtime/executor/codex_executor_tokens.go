@@ -88,7 +88,15 @@ func tokenizerForCodexModel(model string) (tokenizer.Codec, error) {
 	}
 }
 
-func countCodexInputTokens(enc tokenizer.Codec, body []byte) (int64, error) {
+// codexTokenCounter is the minimal tokenizer surface countCodexInputTokens needs.
+// Both tiktoken's tokenizer.Codec and the helps.TokenizerWrapper returned by
+// helps.TokenizerForModel satisfy it, so the copilot and meta executors (which hold
+// a *helps.TokenizerWrapper) share the same counter as the native codex path.
+type codexTokenCounter interface {
+	Count(string) (int, error)
+}
+
+func countCodexInputTokens(enc codexTokenCounter, body []byte) (int64, error) {
 	if enc == nil {
 		return 0, fmt.Errorf("encoder is nil")
 	}

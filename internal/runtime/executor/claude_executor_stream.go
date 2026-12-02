@@ -19,7 +19,6 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
-	"github.com/tidwall/gjson"
 )
 
 func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
@@ -377,44 +376,6 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	out := make(chan cliproxyexecutor.StreamChunk, 1)
 	go func() {
 		defer close(out)
-		var streamUsage helps.StreamUsageBuffer
-		var streamErr error
-		terminalSeen, usageFlushed := false, false
-		flushUsage := func(errFinal error) {
-			if usageFlushed {
-				return
-			}
-			usageFlushed = true
-			if detail, ok := streamUsage.Detail(); ok {
-				if errFinal != nil {
-					reporter.PublishFailureWithDetail(ctx, detail, errFinal)
-				} else {
-					reporter.Publish(ctx, detail)
-				}
-			} else if errFinal != nil {
-				reporter.PublishFailure(ctx, errFinal)
-			}
-		}
-		observeLine := func(line []byte) {
-			payload := helps.JSONPayload(line)
-			reporter.ObserveContentEvent(payload)
-			if detail, ok := helps.ParseClaudeStreamUsage(line); ok {
-				streamUsage.Observe(detail, true)
-			}
-			if gjson.GetBytes(payload, "type").String() == "message_stop" {
-				terminalSeen = true
-				flushUsage(nil)
-			}
-		}
-		defer func() {
-			if streamErr == nil {
-				streamErr = ctx.Err()
-			}
-			if streamErr == nil && !terminalSeen {
-				streamErr = io.ErrUnexpectedEOF
-			}
-			flushUsage(streamErr)
-		}()
 		defer func() {
 			if errClose := decodedBody.Close(); errClose != nil {
 				log.Errorf("response body close error: %v", errClose)
@@ -483,7 +444,6 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 			for scanner.Scan() {
 				line := scanner.Bytes()
-				observeLine(line)
 				helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 				reporter.ObserveResponseModel(line)
 				streamUsage.ObserveClaudeStream(line)

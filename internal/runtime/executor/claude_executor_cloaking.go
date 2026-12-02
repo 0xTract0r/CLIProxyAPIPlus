@@ -355,20 +355,20 @@ func isSystemReminderText(text string) bool {
 // block1, and single-clean-message title-generation captures are unchanged (see
 // the golden-vector tests).
 func firstNonMetaUserMessageText(payload []byte) (string, bool) {
-	messages := gjson.GetBytes(payload, "messages")
+	messages := ojson.GetBytesNoCopy(payload, "messages")
 	if !messages.IsArray() {
 		return "", false
 	}
 	text := ""
 	found := false
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg ojson.Result) bool {
 		if msg.Get("role").String() != "user" {
 			return true // skip non-user messages
 		}
 		found = true
 		content := msg.Get("content")
 		switch {
-		case content.Type == gjson.String:
+		case content.Type == ojson.String:
 			if s := content.String(); !isSystemReminderText(s) {
 				text = s
 				return false // genuine string content of this user message
@@ -376,7 +376,7 @@ func firstNonMetaUserMessageText(payload []byte) (string, bool) {
 			// A <system-reminder>-only string is a folded meta block: keep scanning.
 		case content.IsArray():
 			picked := false
-			content.ForEach(func(_, block gjson.Result) bool {
+			content.ForEach(func(_, block ojson.Result) bool {
 				if block.Get("type").String() != "text" {
 					return true // only text blocks carry the hashed field
 				}

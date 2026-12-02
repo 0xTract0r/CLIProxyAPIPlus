@@ -392,6 +392,13 @@ func (c ResponseCompressionConfig) EffectiveMinBytes() int {
 
 // CodexConfig configures provider-wide Codex request behavior.
 type CodexConfig struct {
+	// IdentityConfuse gates the fork anti-correlation identity-confuse branch
+	// (prompt_cache_key / window_id confusion). Lost from this struct during the
+	// v8 upstream reintegration merge while its executor callers and the
+	// TestLoadConfigOptional_CodexIdentityConfuse test survived; restored from fork
+	// production a8ac0c20 so internal/runtime/executor/codexIdentityConfuseEnabled
+	// keeps its original gate (identity normalization stays unconditional).
+	IdentityConfuse bool `yaml:"identity-confuse" json:"identity-confuse"`
 	// WebsocketCompression controls upstream and downstream permessage-deflate; unset means enabled.
 	WebsocketCompression *bool `yaml:"websocket-compression,omitempty" json:"websocket-compression,omitempty"`
 	// UpstreamRequestCompression enables zstd request bodies for the ChatGPT Codex backend.

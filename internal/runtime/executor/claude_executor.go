@@ -39,8 +39,8 @@ type ClaudeExecutor struct {
 	// device-profile high-water can be persisted into the auth record
 	// (auth.Metadata[claude_device_high_water]). Without a manager the high-water
 	// write-back degrades to a no-op.
-	authManager *cliproxyauth.Manager
-	oauthProfileFetcher     claudeOAuthProfileFetcher
+	authManager         *cliproxyauth.Manager
+	oauthProfileFetcher claudeOAuthProfileFetcher
 	// oauthToolAliases is shared by every ForAPIKey copy of this executor;
 	// constructors allocate it so copies made per request reuse one store.
 	oauthToolAliases *claudeOAuthToolAliasStore
@@ -954,7 +954,7 @@ func (e *ClaudeExecutor) ManagedIdentityHeaders(target *url.URL, auth *cliproxya
 		return nil
 	}
 	if !helps.ClaudeDeviceProfileStabilizationEnabled(e.cfg) {
-		helps.ApplyClaudeLegacyDeviceHeaders(probe, nil, e.cfg)
+		helps.ApplyClaudeLegacyDeviceHeaders(probe, nil, e.cfg, false)
 	}
 	return helps.ManagementIdentityHeaders(probe.Header)
 }

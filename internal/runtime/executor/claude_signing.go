@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -667,7 +668,7 @@ func normalizeClaudeBillingEntrypoint(cfg *config.Config, body []byte) ([]byte, 
 	if !config.NormalizeSdkCliEntrypointEnabled(cfg) {
 		return body, false
 	}
-	billingHeader := gjson.GetBytes(body, "system.0.text").String()
+	billingHeader := ojson.GetBytesNoCopy(body, "system.0.text").String()
 	if !strings.HasPrefix(billingHeader, "x-anthropic-billing-header:") {
 		return body, false
 	}
@@ -681,7 +682,7 @@ func normalizeClaudeBillingEntrypoint(cfg *config.Config, body []byte) ([]byte, 
 	if folded == billingHeader {
 		return body, false
 	}
-	updated, err := sjson.SetBytes(body, "system.0.text", folded)
+	updated, err := ojson.SetBytes(body, "system.0.text", folded)
 	if err != nil {
 		return body, false
 	}
@@ -737,7 +738,7 @@ func alignRealPathBillingVersion(cfg *config.Config, body []byte, billingVersion
 	if billingVersion == "" {
 		return body, false
 	}
-	firstText := gjson.GetBytes(body, "system.0.text").String()
+	firstText := ojson.GetBytesNoCopy(body, "system.0.text").String()
 	if !strings.HasPrefix(firstText, "x-anthropic-billing-header:") {
 		return body, false
 	}
@@ -759,7 +760,7 @@ func alignRealPathBillingVersion(cfg *config.Config, body []byte, billingVersion
 	if !rewritten || updatedText == firstText {
 		return body, false
 	}
-	updated, err := sjson.SetBytes(body, "system.0.text", updatedText)
+	updated, err := ojson.SetBytes(body, "system.0.text", updatedText)
 	if err != nil {
 		return body, false
 	}

@@ -190,6 +190,11 @@ type codexIdentityConfuseState struct {
 	turnIDs        []codexIdentityReplacement
 }
 
+type codexIdentityReplacement struct {
+	original string
+	confused string
+}
+
 func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, rawJSON []byte, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
 	doc := ojson.NewDoc(rawJSON)
 	return e.cacheHelperDoc(ctx, from, url, req, doc, auth, headerSets...)
@@ -303,7 +308,7 @@ func applyCodexIdentityConfuseBody(cfg *config.Config, auth *cliproxyauth.Auth, 
 
 	// prompt_cache_key（受 identity-confuse 门控，保持开关语义）。
 	if state.enabled {
-		if promptCacheKey := strings.TrimSpace(gjson.GetBytes(userPayload, "prompt_cache_key").String()); promptCacheKey != "" {
+		if promptCacheKey := strings.TrimSpace(ojson.GetBytesNoCopy(userPayload, "prompt_cache_key").String()); promptCacheKey != "" {
 			state.originalPromptCacheKey = promptCacheKey
 			state.promptCacheKey = codexIdentityConfuseUUID(auth.ID, "prompt-cache", promptCacheKey)
 			rawJSON = helps.SetStringIfDifferent(rawJSON, "prompt_cache_key", state.promptCacheKey)
@@ -316,23 +321,23 @@ func applyCodexIdentityConfuseBody(cfg *config.Config, auth *cliproxyauth.Auth, 
 	// 出站缺这个字段（与真实 codex 客户端不一致，且无法做到每账号稳定）。现在缺失/空时
 	// 用固定种子 "default" 按 auth.ID 派生兜底注入，保证同账号跨请求稳定、跨账号不同；
 	// 客户端有传时仍按原值派生，行为不变。
-	if installationID := strings.TrimSpace(gjson.GetBytes(userPayload, "client_metadata.x-codex-installation-id").String()); installationID != "" {
+	if installationID := strings.TrimSpace(ojson.GetBytesNoCopy(userPayload, "client_metadata.x-codex-installation-id").String()); installationID != "" {
 		state.installationID = codexIdentityConfuseUUID(auth.ID, "installation", installationID)
 	} else {
 		state.installationID = codexIdentityConfuseUUID(auth.ID, "installation", "default")
 	}
-	rawJSON, _ = sjson.SetBytes(rawJSON, "client_metadata.x-codex-installation-id", state.installationID)
+	rawJSON, _ = ojson.SetBytes(rawJSON, "client_metadata.x-codex-installation-id", state.installationID)
 
 	// turn-metadata（body client_metadata 副本）：installation_id / turn_id /
 	// session_id / thread_id 无条件归一；prompt_cache_key / window_id 仅在门控开时。
-	if turnMetadata := strings.TrimSpace(gjson.GetBytes(rawJSON, "client_metadata.x-codex-turn-metadata").String()); turnMetadata != "" {
-		rawJSON, _ = sjson.SetBytes(rawJSON, "client_metadata.x-codex-turn-metadata", applyCodexTurnMetadataIdentityConfuse(turnMetadata, &state))
+	if turnMetadata := strings.TrimSpace(ojson.GetBytesNoCopy(rawJSON, "client_metadata.x-codex-turn-metadata").String()); turnMetadata != "" {
+		rawJSON, _ = ojson.SetBytes(rawJSON, "client_metadata.x-codex-turn-metadata", applyCodexTurnMetadataIdentityConfuse(turnMetadata, &state))
 	}
 
 	// window_id（受 identity-confuse 门控，保持开关语义）。
 	if state.enabled && state.promptCacheKey != "" {
-		if windowID := strings.TrimSpace(gjson.GetBytes(rawJSON, "client_metadata.x-codex-window-id").String()); windowID != "" {
-			rawJSON, _ = sjson.SetBytes(rawJSON, "client_metadata.x-codex-window-id", state.promptCacheKey+":0")
+		if windowID := strings.TrimSpace(ojson.GetBytesNoCopy(rawJSON, "client_metadata.x-codex-window-id").String()); windowID != "" {
+			rawJSON, _ = ojson.SetBytes(rawJSON, "client_metadata.x-codex-window-id", state.promptCacheKey+":0")
 		}
 	}
 	return rawJSON, state
@@ -498,19 +503,19 @@ func applyCodexTurnMetadataIdentityConfuse(rawTurnMetadata string, state *codexI
 		// installation_id 与 client_metadata.x-codex-installation-id 用同一个派生值改写，
 		// 避免 turn-metadata（header + body 副本）里残留真机 installation_id 或与
 		// client_metadata 那个混淆值发散。
-		if state.installationID != "" && gjson.Get(updatedTurnMetadata, "installation_id").Exists() {
-			updatedTurnMetadata, _ = sjson.Set(updatedTurnMetadata, "installation_id", state.installationID)
+		if state.installationID != "" && ojson.Get(updatedTurnMetadata, "installation_id").Exists() {
+			updatedTurnMetadata, _ = ojson.Set(updatedTurnMetadata, "installation_id", state.installationID)
 		}
 		// turn_id 存在才改写（缺失不注入），并登记到 turnIDs 供上游 SSE 回换真值。
-		if turnID := strings.TrimSpace(gjson.Get(rawTurnMetadata, "turn_id").String()); turnID != "" {
-			updatedTurnMetadata, _ = sjson.Set(updatedTurnMetadata, "turn_id", state.confuseTurnID(turnID))
+		if turnID := strings.TrimSpace(ojson.Get(rawTurnMetadata, "turn_id").String()); turnID != "" {
+			updatedTurnMetadata, _ = ojson.Set(updatedTurnMetadata, "turn_id", state.confuseTurnID(turnID))
 		}
 		// session_id / thread_id：request 单向、不回显 → 只改写、不回换。存在才改、缺失不注入。
-		if sessionID := strings.TrimSpace(gjson.Get(rawTurnMetadata, "session_id").String()); sessionID != "" {
-			updatedTurnMetadata, _ = sjson.Set(updatedTurnMetadata, "session_id", codexIdentityConfuseUUID(state.authID, "session", sessionID))
+		if sessionID := strings.TrimSpace(ojson.Get(rawTurnMetadata, "session_id").String()); sessionID != "" {
+			updatedTurnMetadata, _ = ojson.Set(updatedTurnMetadata, "session_id", codexIdentityConfuseUUID(state.authID, "session", sessionID))
 		}
-		if threadID := strings.TrimSpace(gjson.Get(rawTurnMetadata, "thread_id").String()); threadID != "" {
-			updatedTurnMetadata, _ = sjson.Set(updatedTurnMetadata, "thread_id", codexIdentityConfuseUUID(state.authID, "thread", threadID))
+		if threadID := strings.TrimSpace(ojson.Get(rawTurnMetadata, "thread_id").String()); threadID != "" {
+			updatedTurnMetadata, _ = ojson.Set(updatedTurnMetadata, "thread_id", codexIdentityConfuseUUID(state.authID, "thread", threadID))
 		}
 	}
 
@@ -518,13 +523,13 @@ func applyCodexTurnMetadataIdentityConfuse(rawTurnMetadata string, state *codexI
 	if !state.enabled {
 		return updatedTurnMetadata
 	}
-	if state.promptCacheKey != "" && gjson.Get(rawTurnMetadata, "prompt_cache_key").Exists() {
-		updatedTurnMetadata, _ = sjson.Set(updatedTurnMetadata, "prompt_cache_key", state.promptCacheKey)
+	if state.promptCacheKey != "" && ojson.Get(rawTurnMetadata, "prompt_cache_key").Exists() {
+		updatedTurnMetadata, _ = ojson.Set(updatedTurnMetadata, "prompt_cache_key", state.promptCacheKey)
 	} else if state.promptCacheKey != "" && state.originalPromptCacheKey != "" {
 		updatedTurnMetadata = strings.ReplaceAll(updatedTurnMetadata, state.originalPromptCacheKey, state.promptCacheKey)
 	}
-	if state.promptCacheKey != "" && gjson.Get(rawTurnMetadata, "window_id").Exists() {
-		updatedTurnMetadata, _ = sjson.Set(updatedTurnMetadata, "window_id", state.promptCacheKey+":0")
+	if state.promptCacheKey != "" && ojson.Get(rawTurnMetadata, "window_id").Exists() {
+		updatedTurnMetadata, _ = ojson.Set(updatedTurnMetadata, "window_id", state.promptCacheKey+":0")
 	}
 	return updatedTurnMetadata
 }
@@ -563,6 +568,28 @@ func (state *codexIdentityConfuseState) confuseTurnID(turnID string) string {
 	confused := codexIdentityConfuseUUID(state.authID, "turn", turnID)
 	state.turnIDs = append(state.turnIDs, codexIdentityReplacement{original: turnID, confused: confused})
 	return confused
+}
+
+func replaceCodexIdentityResponsePayload(payload []byte, from string, to string) []byte {
+	from = strings.TrimSpace(from)
+	to = strings.TrimSpace(to)
+	if len(payload) == 0 || from == "" || to == "" || from == to || !bytes.Contains(payload, []byte(from)) {
+		return payload
+	}
+	return bytes.ReplaceAll(payload, []byte(from), []byte(to))
+}
+
+func codexIdentityConfuseEnabled(cfg *config.Config) bool {
+	if cfg == nil || !cfg.Codex.IdentityConfuse {
+		return false
+	}
+	strategy := strings.ToLower(strings.TrimSpace(cfg.Routing.Strategy))
+	return cfg.Routing.SessionAffinity || strategy == "fill-first" || strategy == "fillfirst" || strategy == "ff"
+}
+
+func codexIdentityConfuseUUID(authID string, kind string, value string) string {
+	name := strings.Join([]string{"cli-proxy-api", "codex", "identity-confuse", kind, strings.TrimSpace(authID), strings.TrimSpace(value)}, ":")
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String()
 }
 
 func decodeCodexUpstreamResponse(resp *http.Response) error {
@@ -1331,7 +1358,7 @@ func normalizeCodexImageGenerationToolsDoc(doc *ojson.Doc) bool {
 // 数组，则删除整个 tools 字段，避免空 tools + tool_choice 触发上游报错。无 tools
 // 字段时原样返回。
 func stripImageGenerationTool(body []byte) []byte {
-	tools := gjson.GetBytes(body, "tools")
+	tools := ojson.GetBytesNoCopy(body, "tools")
 	if !tools.Exists() || !tools.IsArray() {
 		return body
 	}
@@ -1339,12 +1366,12 @@ func stripImageGenerationTool(body []byte) []byte {
 	// 从后往前删，避免下标在删除过程中漂移。
 	for i := len(arr) - 1; i >= 0; i-- {
 		if arr[i].Get("type").String() == "image_generation" {
-			body, _ = sjson.DeleteBytes(body, "tools."+strconv.Itoa(i))
+			body, _ = ojson.DeleteBytes(body, "tools."+strconv.Itoa(i))
 		}
 	}
 	// 重新读取，若 tools 已为空数组则删除整个字段。
-	if remaining := gjson.GetBytes(body, "tools"); remaining.IsArray() && len(remaining.Array()) == 0 {
-		body, _ = sjson.DeleteBytes(body, "tools")
+	if remaining := ojson.GetBytesNoCopy(body, "tools"); remaining.IsArray() && len(remaining.Array()) == 0 {
+		body, _ = ojson.DeleteBytes(body, "tools")
 	}
 	return body
 }
