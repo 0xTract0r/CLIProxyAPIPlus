@@ -1734,7 +1734,7 @@ func (h *Handler) GetCopilotQuota(c *gin.Context) {
 		return
 	}
 
-	token, tokenErr := h.resolveTokenForAuth(c.Request.Context(), auth)
+	token, tokenErr := h.resolveTokenForAuth(c.Request.Context(), auth, "")
 	if tokenErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to refresh copilot token"})
 		return
@@ -1859,7 +1859,7 @@ func (h *Handler) enrichCopilotTokenResponse(ctx context.Context, response apiCa
 	}
 
 	// Get the GitHub token to call the copilot_internal/user endpoint
-	token, tokenErr := h.resolveTokenForAuth(ctx, auth)
+	token, tokenErr := h.resolveTokenForAuth(ctx, auth, "")
 	if tokenErr != nil {
 		log.WithError(tokenErr).Debug("enrichCopilotTokenResponse: failed to resolve token")
 		return response

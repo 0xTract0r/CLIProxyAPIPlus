@@ -89,6 +89,7 @@ func (a routingRuntimeState) selectorShapeEqual(b routingRuntimeState) bool {
 		a.sessionAffinityTTL == b.sessionAffinityTTL &&
 		a.sessionAffinitySubagents == b.sessionAffinitySubagents &&
 		a.sessionAffinityRebindOn == b.sessionAffinityRebindOn
+}
 
 func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 	state := routingRuntimeState{
@@ -177,11 +178,11 @@ func newRoutingSelectorWithLiveScheduling(state routingRuntimeState, live func()
 	var selector coreauth.Selector
 	switch state.strategy {
 	case "weighted-round-robin":
-		if existingWeighted := coreauth.UnwrapWeightedRoundRobinSelector(existing); existingWeighted != nil {
-			selector = existingWeighted
-		} else {
-			selector = &coreauth.WeightedRoundRobinSelector{}
-		}
+		// The fork drops upstream's newRoutingSelectorWithExisting variant, so
+		// this function is never handed a prior selector to reuse (both callers
+		// pass only state/live). Cursor continuity is preserved instead by
+		// selectorShapeEqual avoiding a rebuild when the strategy is unchanged.
+		selector = &coreauth.WeightedRoundRobinSelector{}
 	case "fill-first":
 		selector = &coreauth.FillFirstSelector{}
 	default:

@@ -485,24 +485,20 @@ func applyAuthFileFieldsPatch(targetAuth *coreauth.Auth, req map[string]json.Raw
 			// persisted. An invalid account proxy forces a direct egress that
 			// exposes the real server IP. Empty is allowed (clears the override).
 			if errValidate := validateAuthFileProxyURLPatch(value); errValidate != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": errValidate.Error()})
-				return
+				return &authFileFieldPatchError{message: errValidate.Error()}
 			}
 			if errSet := setAuthFileMetadataValue(targetAuth.Metadata, fieldPath, value); errSet != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": errSet.Error()})
-				return
+				return &authFileFieldPatchError{message: errSet.Error()}
 			}
 		} else if fieldPath == "claude_device_id" {
 			// Fork anti-corr: the per-account synthetic Claude device_id is
 			// operator-editable but must stay a well-formed UUID so it keeps
 			// masking the real machine device_id across accounts.
 			if errValidate := validateAuthFileClaudeDeviceIDPatch(value); errValidate != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": errValidate.Error()})
-				return
+				return &authFileFieldPatchError{message: errValidate.Error()}
 			}
 			if errSet := setAuthFileMetadataValue(targetAuth.Metadata, fieldPath, value); errSet != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": errSet.Error()})
-				return
+				return &authFileFieldPatchError{message: errSet.Error()}
 			}
 		} else if fieldPath == "farm_container_alive_at" {
 			// Fork farm container-liveness gate: the heartbeat written by the
@@ -510,12 +506,10 @@ func applyAuthFileFieldsPatch(targetAuth *coreauth.Auth, req map[string]json.Raw
 			// string to clear it) so a malformed value can never be persisted and
 			// later mis-read as a fresh heartbeat by the gate.
 			if errValidate := validateFarmAliveAtPatch(value); errValidate != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": errValidate.Error()})
-				return
+				return &authFileFieldPatchError{message: errValidate.Error()}
 			}
 			if errSet := setAuthFileMetadataValue(targetAuth.Metadata, fieldPath, value); errSet != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": errSet.Error()})
-				return
+				return &authFileFieldPatchError{message: errSet.Error()}
 			}
 		} else if errSet := setAuthFileMetadataValue(targetAuth.Metadata, fieldPath, value); errSet != nil {
 			return &authFileFieldPatchError{message: errSet.Error()}

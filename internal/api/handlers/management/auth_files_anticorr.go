@@ -2000,7 +2000,14 @@ func (h *Handler) RefreshAuthFileStatus(c *gin.Context) {
 		updated = targetAuth
 	}
 	after := authStatusHistorySnapshotFromAuth(updated)
-	entry := h.buildAuthFileEntry(updated)
+	h.mu.Lock()
+	host := h.pluginHost
+	h.mu.Unlock()
+	quota := authFileQuotaContext{v8: c.GetBool(ConfigV8ContextKey)}
+	if host != nil {
+		quota.pluginIDs = host.QuotaProviderPluginIDs(c.Request.Context())
+	}
+	entry := h.buildAuthFileEntry(updated, quota)
 	if entry == nil {
 		entry = gin.H{
 			"name":     name,

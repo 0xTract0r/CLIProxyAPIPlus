@@ -529,6 +529,13 @@ func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP s
 	return true, 0, ""
 }
 
+// persist acquires h.mu and saves the current in-memory config to disk.
+func (h *Handler) persist(c *gin.Context) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.persistLocked(c)
+}
+
 // persistLocked saves the current in-memory config to disk.
 // It expects the caller to hold h.mu.
 func (h *Handler) persistLocked(c *gin.Context) bool {
