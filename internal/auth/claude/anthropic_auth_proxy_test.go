@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"golang.org/x/net/proxy"
 )
 
 // TestNewClaudeAuthWithProxyURL_UsesUtlsRefreshTransport asserts the bare claude

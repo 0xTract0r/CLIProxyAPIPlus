@@ -7,33 +7,32 @@ import (
 	"testing"
 
 	tls "github.com/refraction-networking/utls"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps/utlsclient"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // assertClaudeCLIClientHelloRoundTripper verifies that the given round tripper
-// is the uTLS replicated claude-cli ClientHello transport: a fallback round
-// tripper whose protected-host path uses a utlsRoundTripper pinned to
-// HelloCustom (newClaudeCLIClientHelloSpec) with ALPN http/1.1.
+// is the uTLS replicated claude-cli ClientHello transport: a serving round
+// tripper whose protected-host leg presents the claude-cli HelloCustom
+// ClientHello (newClaudeCLIClientHelloSpec, JA3 d871d02c...) with ALPN http/1.1 —
+// NOT the codex-rs HelloCustom spec and NOT a Chrome-like preset. It introspects
+// via the read-only utlsclient.SelectedServingClientHello accessor because the
+// *utlsRoundTripper / *fallbackRoundTripper internals are private to the
+// utlsclient leaf package.
 func assertClaudeCLIClientHelloRoundTripper(t *testing.T, rt http.RoundTripper) {
 	t.Helper()
-	fallback, ok := rt.(*fallbackRoundTripper)
+	sel, ok := utlsclient.SelectedServingClientHello(rt)
 	if !ok {
-		t.Fatalf("claude default round tripper = %T, want *fallbackRoundTripper (uTLS claude-cli ClientHello)", rt)
+		t.Fatalf("claude default round tripper = %T, want uTLS serving round tripper (claude-cli ClientHello)", rt)
 	}
-	utlsRT, ok := fallback.utls.(*utlsRoundTripper)
-	if !ok {
-		t.Fatalf("claude default protected transport = %T, want *utlsRoundTripper", fallback.utls)
+	if sel.HelloID != tls.HelloCustom.Str() {
+		t.Fatalf("claude default ClientHello = %s, want HelloCustom", sel.HelloID)
 	}
-	if utlsRT.clientHello.Str() != tls.HelloCustom.Str() {
-		t.Fatalf("claude default ClientHello = %s, want HelloCustom", utlsRT.clientHello.Str())
+	if !sel.IsClaudeCLI() {
+		t.Fatalf("claude default selection = %#v, want claude-cli HelloCustom (not codex-rs rustls)", sel)
 	}
-	spec, err := utlsRT.clientHelloSpec(utlsRT.clientHello)
-	if err != nil {
-		t.Fatalf("claude default clientHelloSpec: %v", err)
-	}
-	alpn := alpnProtocols(spec)
-	if len(alpn) != 1 || alpn[0] != "http/1.1" {
-		t.Fatalf("claude default ALPN = %v, want [http/1.1]", alpn)
+	if len(sel.ALPN) != 1 || sel.ALPN[0] != "http/1.1" {
+		t.Fatalf("claude default ALPN = %v, want [http/1.1]", sel.ALPN)
 	}
 }
 
@@ -97,8 +96,8 @@ func TestIsRuntimeTLSProfileEnforced_ClaudePreset(t *testing.T) {
 	if client == nil || client.Transport == nil {
 		t.Fatal("expected tls-profile client to be created")
 	}
-	if _, ok := client.Transport.(*fallbackRoundTripper); !ok {
-		t.Fatalf("transport type = %T, want *fallbackRoundTripper", client.Transport)
+	if _, ok := utlsclient.SelectedServingClientHello(client.Transport); !ok {
+		t.Fatalf("transport type = %T, want uTLS serving round tripper", client.Transport)
 	}
 }
 
@@ -333,16 +332,12 @@ func TestRuntimeTransportProfile_ClaudePerAccountTLSProfileOverridesDefault(t *t
 	if !ok || transport == nil {
 		t.Fatalf("expected executable transport for explicit tls_profile, got %T ok=%v", transport, ok)
 	}
-	fallback, ok := transport.(*fallbackRoundTripper)
+	sel, ok := utlsclient.SelectedServingClientHello(transport)
 	if !ok {
-		t.Fatalf("explicit chrome tls_profile transport = %T, want *fallbackRoundTripper", transport)
+		t.Fatalf("explicit chrome tls_profile transport = %T, want uTLS serving round tripper", transport)
 	}
-	utlsRT, ok := fallback.utls.(*utlsRoundTripper)
-	if !ok {
-		t.Fatalf("explicit chrome tls_profile protected transport = %T, want *utlsRoundTripper", fallback.utls)
-	}
-	if utlsRT.clientHello.Str() != tls.HelloChrome_133.Str() {
-		t.Fatalf("explicit chrome tls_profile ClientHello = %s, want HelloChrome_133", utlsRT.clientHello.Str())
+	if sel.HelloID != tls.HelloChrome_133.Str() {
+		t.Fatalf("explicit chrome tls_profile ClientHello = %s, want HelloChrome_133", sel.HelloID)
 	}
 }
 
@@ -827,8 +822,8 @@ func TestNewProxyAwareHTTPClient_UsesProfileScopedTransportCache(t *testing.T) {
 	if clientA1 == nil || clientA1.Transport == nil {
 		t.Fatal("expected transport-profile client to be created")
 	}
-	if _, ok := clientA1.Transport.(*fallbackRoundTripper); !ok {
-		t.Fatalf("transport type = %T, want *fallbackRoundTripper", clientA1.Transport)
+	if _, ok := utlsclient.SelectedServingClientHello(clientA1.Transport); !ok {
+		t.Fatalf("transport type = %T, want uTLS serving round tripper", clientA1.Transport)
 	}
 	if clientA1.Transport != clientA2.Transport {
 		t.Fatal("expected same auth/profile to reuse cached transport")
