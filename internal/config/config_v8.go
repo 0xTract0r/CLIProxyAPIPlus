@@ -719,8 +719,12 @@ func IsV8ConfigLayout(root *yaml.Node) bool {
 	}
 	root = expandConfigAliases(root)
 	sections := v8AllowedRoots()
-	for _, shared := range []string{"api-keys", "plugins", "quota-exceeded", "routing", "client"} {
-		delete(sections, shared)
+	// Fork production roots are shared with the legacy runtime schema (they sit at
+	// the same document root in both layouts), so — like the upstream shared roots
+	// below — their presence alone must not misidentify a legacy v7 file as v8.
+	shared := append([]string{"api-keys", "plugins", "quota-exceeded", "routing", "client"}, v8ForkProductionRoots...)
+	for _, name := range shared {
+		delete(sections, name)
 	}
 	for i := 0; i < len(root.Content); i += 2 {
 		if root.Content[i].Value == "server" {
@@ -754,6 +758,26 @@ func IsV8ConfigLayout(root *yaml.Node) bool {
 	return false
 }
 
+// v8ForkProductionRoots are additional fork-only configuration sections that live
+// at the document root in BOTH the legacy and v8 layouts because they are not
+// remapped through v8Paths (the adaptive account-scheduling / warm-up subsystem,
+// farm device-telemetry auto-enroll, quota-snapshot refresher, managed-header
+// online-refresh profile, and the cyber-policy alert side channel). They MUST be
+// registered as valid v8 roots (v8AllowedRoots) so a comment-preserving v8 save
+// keeps them active instead of commentUnknownV8Sections silently commenting away
+// live warm-up / anti-correlation production settings. Because they are shared with
+// the legacy runtime schema (identical at the document root in both layouts), their
+// presence alone does NOT identify a v8 document, so IsV8ConfigLayout excludes them
+// from its root-section probe exactly like api-keys / plugins / routing / client.
+// (regression guarded by TestV8SavePreservesForkProductionRootSections.)
+var v8ForkProductionRoots = []string{
+	"account-scheduling",
+	"farm-auto-enroll",
+	"quota-snapshot-refresh",
+	"managed-header-profile",
+	"cyber-policy-alert",
+}
+
 func v8AllowedRoots() map[string]bool {
 	allowed := map[string]bool{"models": true, "config-version": true, "api-keys": true, "plugins": true, "quota-exceeded": true, "client": true}
 	// fork: root-level fork config sections that stay at the document root in the v8
@@ -763,6 +787,9 @@ func v8AllowedRoots() map[string]bool {
 	// TestV8ExampleLoadsAndRoundTrips).
 	allowed["incognito-browser"] = true
 	allowed["error-log-alert"] = true
+	for _, section := range v8ForkProductionRoots {
+		allowed[section] = true
+	}
 	for _, path := range v8Paths {
 		section, _, _ := strings.Cut(path.current, ".")
 		allowed[section] = true
