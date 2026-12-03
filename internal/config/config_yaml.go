@@ -83,13 +83,14 @@ func renderConfigSave(data []byte, persistCfg *Config, migrating bool) ([]byte, 
 	if !migrating {
 		removeLegacyAuthBlock(original.Content[0])
 		// ampcode 是 fork 的 live v8 配置键（config.go 的 AmpCode `yaml:"ampcode"`），所以
-		// 刻意不调用上游的 removeRemovedIntegrationKeys（它会删掉整个 ampcode 块）。改由下方
+		// 刻意不调用上游的 removeRemovedIntegrationKeys（它会删掉整个 ampcode 块）。改由
 		// fork 的 removeLegacyAmpKeys 只清理已废弃的 flat Amp 旧键，并保留 live ampcode 节点。
+		// 这些废弃根键的清理只在非迁移保存里执行；v8 迁移保存必须保留它们，交给
+		// commentUnknownV8Sections 注释化而非直接丢弃（回归由 TestV8SaveCommentsObsoleteSections 守护）。
+		removeLegacyAmpKeys(original.Content[0])
 		removeLegacyGenerativeLanguageKeys(original.Content[0])
 	}
 	removeLegacyOpenAICompatAPIKeys(original.Content[0])
-	removeLegacyAmpKeys(original.Content[0])
-	removeLegacyGenerativeLanguageKeys(original.Content[0])
 
 	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "oauth-excluded-models")
 	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "oauth-model-alias")
@@ -489,36 +490,24 @@ func isKnownDefaultValue(path []string, node *yaml.Node) bool {
 		}
 	}
 
-	// First check if it's a zero value
-	if isZeroValueNode(node) {
-		return true
-	}
-
-	// Match known non-zero defaults by exact dotted path.
-	if len(path) == 0 {
-		return isZeroValueNode(node)
-	}
-
 	fullPath := strings.Join(path, ".")
 
-	// fork(anticorr): quota-snapshot-refresh.enabled / .startup-catch-up default to
-	// true, so an explicit `false` must be checked BEFORE the generic zero pruning
-	// below — otherwise the false flags are dropped on save (regression fixed by
+	// fork(anticorr): quota-snapshot-refresh.enabled / .startup-catch-up and
+	// farm-auto-enroll default to true (config.FarmAutoEnrollEnabled /
+	// DefaultQuotaSnapshotRefresh*), so an explicit `false` is meaningful and must be
+	// checked BEFORE the zero-value pruning below. isZeroValueNode treats a `false`
+	// bool (and a mapping whose only explicit flags are false) as a prunable zero,
+	// which would silently drop these fork flags on save (regressions guarded by
+	// TestSaveConfigPreserveCommentsKeepsFarmAutoEnrollFalse and
 	// TestSaveConfigPreserveCommentsKeepsQuotaSnapshotRefreshFalseFlags). Only the
 	// redundant `true` is a prunable known default here.
-	if node.Kind == yaml.ScalarNode && node.Tag == "!!bool" {
+	if node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!bool" {
 		switch fullPath {
-		case "quota-snapshot-refresh.enabled", "quota-snapshot-refresh.startup-catch-up":
-			return node.Value == "true"
-		case "farm-auto-enroll":
-			// farm-auto-enroll defaults to true (config.FarmAutoEnrollEnabled), so
-			// an explicit `false` must survive the generic zero-value pruning below
-			// (regression guarded by TestSaveConfigPreserveCommentsKeepsFarmAutoEnrollFalse).
-			// Only the redundant `true` is a prunable known default here.
+		case "quota-snapshot-refresh.enabled", "quota-snapshot-refresh.startup-catch-up", "farm-auto-enroll":
 			return node.Value == "true"
 		}
 	}
-	if node.Kind == yaml.MappingNode && fullPath == "quota-snapshot-refresh" {
+	if node != nil && node.Kind == yaml.MappingNode && fullPath == "quota-snapshot-refresh" {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			keyNode, valueNode := node.Content[i], node.Content[i+1]
 			if keyNode == nil || valueNode == nil || valueNode.Tag != "!!bool" || valueNode.Value != "false" {
@@ -531,9 +520,14 @@ func isKnownDefaultValue(path []string, node *yaml.Node) bool {
 		}
 	}
 
-	// Generic zero-value pruning for everything not special-cased above.
+	// Zero/default-value pruning for everything not special-cased above.
 	if isZeroValueNode(node) {
 		return true
+	}
+
+	// Match known non-zero defaults by exact dotted path.
+	if len(path) == 0 {
+		return isZeroValueNode(node)
 	}
 
 	// Check string defaults

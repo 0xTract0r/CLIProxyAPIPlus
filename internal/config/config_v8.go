@@ -116,6 +116,13 @@ func buildV8Paths() []configPath {
 		{"debug", "observability.logs.debug"}, {"logging-to-file", "observability.logs.logging-to-file"},
 		{"logs-max-total-size-mb", "observability.logs.logs-max-total-size-mb"}, {"request-log", "observability.logs.request-log"},
 		{"error-logs-max-files", "observability.logs.error-logs-max-files"},
+		// fork: log-retention / display-timezone fields live under observability.logs
+		// in the v8 layout (config.example.yaml); register them so flattenV8/restoreV8Layout
+		// round-trip them instead of leaving them nested and failing the v8 decode
+		// (regression guarded by TestV8ExampleLoadsAndRoundTrips).
+		{"logs-compress-after-days", "observability.logs.logs-compress-after-days"},
+		{"logs-delete-after-days", "observability.logs.logs-delete-after-days"},
+		{"logging-display-timezone-offset-hours", "observability.logs.logging-display-timezone-offset-hours"},
 		{"usage-statistics-enabled", "observability.usage.usage-statistics-enabled"},
 		{"redis-usage-queue-retention-seconds", "observability.usage.redis-usage-queue-retention-seconds"}, {"pprof", "observability.pprof"},
 	}
@@ -749,6 +756,13 @@ func IsV8ConfigLayout(root *yaml.Node) bool {
 
 func v8AllowedRoots() map[string]bool {
 	allowed := map[string]bool{"models": true, "config-version": true, "api-keys": true, "plugins": true, "quota-exceeded": true, "client": true}
+	// fork: root-level fork config sections that stay at the document root in the v8
+	// layout (they are not remapped through v8Paths). Register them so v8 validation
+	// accepts config.example.yaml and comment-preserving migration round-trips them
+	// instead of discarding them as unknown sections (regression guarded by
+	// TestV8ExampleLoadsAndRoundTrips).
+	allowed["incognito-browser"] = true
+	allowed["error-log-alert"] = true
 	for _, path := range v8Paths {
 		section, _, _ := strings.Cut(path.current, ".")
 		allowed[section] = true
