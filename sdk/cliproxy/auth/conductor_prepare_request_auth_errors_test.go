@@ -123,6 +123,7 @@ func TestPrepareRequestAuthScopedStopDoesNotRotate(t *testing.T) {
 		prepareErr: customStatusError{code: http.StatusForbidden, msg: `{"error":{"reason":"TOS_VIOLATION"}}`},
 	}
 	manager := NewManager(nil, nil, nil)
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(executor)
 	registerPrepareAuths(t, manager, model, rules)
 

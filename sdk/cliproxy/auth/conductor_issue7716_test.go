@@ -77,6 +77,7 @@ func newIssue7716Manager(t *testing.T, executor *issue7716CancelPrepareExecutor,
 		auth := &Auth{
 			ID:       authID,
 			Provider: "antigravity",
+			ProxyURL: "direct",
 			Attributes: map[string]string{
 				"auth_kind": "oauth",
 			},

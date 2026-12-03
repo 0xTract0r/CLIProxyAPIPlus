@@ -82,12 +82,12 @@ func TestManagerBlockedSaveSerializesLoad(t *testing.T) {
 				store := &reloadAuthStore{records: make(map[string]*Auth), saveEntered: make(chan struct{}), saveRelease: make(chan struct{}), listEntered: make(chan struct{})}
 				manager := NewManager(store, nil, nil)
 				manager.RegisterExecutor(&aliasRoutingExecutor{id: "audit-b"})
-				b, err := manager.Register(WithSkipPersist(ctx), &Auth{ID: "B", Provider: "audit-b", Status: StatusActive})
+				b, err := manager.Register(WithSkipPersist(ctx), &Auth{ID: "B", Provider: "audit-b", Status: StatusActive, ProxyURL: "direct"})
 				if err != nil {
 					t.Fatal(err)
 				}
 				store.records[b.ID] = b.Clone()
-				base := &Auth{ID: "A", Provider: "meta", Status: StatusActive, Metadata: map[string]any{"access_token": "old"}}
+				base := &Auth{ID: "A", Provider: "meta", Status: StatusActive, ProxyURL: "direct", Metadata: map[string]any{"access_token": "old"}}
 				if operation != "Register" {
 					base, err = manager.Register(WithSkipPersist(ctx), base)
 					if err != nil {

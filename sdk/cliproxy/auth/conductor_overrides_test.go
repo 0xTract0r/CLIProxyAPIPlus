@@ -2874,6 +2874,7 @@ func TestManager_Execute_DevinMCPConfigurationIssue403_DoesNotRetryOrCooldown(t 
 			ID:       id,
 			Provider: "devin",
 			Status:   StatusActive,
+			ProxyURL: "direct",
 		}
 		if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
 			t.Fatalf("register %s: %v", id, errRegister)

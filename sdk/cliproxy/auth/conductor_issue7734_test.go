@@ -441,6 +441,7 @@ func TestIssue7734_ExecuteStreamWithModelPoolPreservesEarlierModelBootstrap(t *t
 				ID:       "issue7734-pool-auth-" + t.Name(),
 				Provider: providerKey,
 				Status:   StatusActive,
+				ProxyURL: "direct",
 				Attributes: map[string]string{
 					"api_key":      "test-key",
 					"compat_name":  compatName,

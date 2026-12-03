@@ -395,12 +395,14 @@ func TestIssue7740_ExecuteStreamMixedOnce_HonorsStopAndTerminatedWithoutReEval(t
 			ID:         "ag-7740-term-1-" + uuid.NewString(),
 			Provider:   "antigravity",
 			Status:     StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
 		}
 		auth2 := &Auth{
 			ID:         "ag-7740-term-2-" + uuid.NewString(),
 			Provider:   "antigravity",
 			Status:     StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
 		}
 		reg := registry.GetGlobalRegistry()
@@ -478,12 +480,14 @@ func TestIssue7740_ExecuteStreamMixedOnce_HonorsStopAndTerminatedWithoutReEval(t
 			ID:         "ag-7740-stop-1-" + uuid.NewString(),
 			Provider:   "antigravity",
 			Status:     StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
 		}
 		auth2 := &Auth{
 			ID:         "ag-7740-stop-2-" + uuid.NewString(),
 			Provider:   "antigravity",
 			Status:     StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
 		}
 		reg := registry.GetGlobalRegistry()
@@ -568,6 +572,7 @@ func TestIssue7740_ExecuteStreamMixedOnce_HonorsStopAndTerminatedWithoutReEval(t
 					ID:         id,
 					Provider:   "antigravity",
 					Status:     StatusActive,
+					ProxyURL:   "direct",
 					Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
 				}); errReg != nil {
 					t.Fatalf("Register(%s): %v", id, errReg)

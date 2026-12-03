@@ -563,7 +563,7 @@ func TestAntigravityCreditsExecute_RespectsMaxRetryCredentials(t *testing.T) {
 			mode = "stream"
 		}
 		t.Run(mode+"/capped_at_2", func(t *testing.T) {
-			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-cap-"+mode, model, 5, nil, 2, nil)
+			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-cap-"+mode, model, 5, nil, 2, func(_ int, auth *Auth) { auth.ProxyURL = "direct" })
 			exec.executeFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 				return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota exhausted"}
 			}
@@ -591,6 +591,7 @@ func TestAntigravityCreditsExecute_RespectsMaxRetryCredentials(t *testing.T) {
 		t.Run(mode+"/unlimited_when_zero", func(t *testing.T) {
 			cooldownUntil := time.Now().Add(15 * time.Minute)
 			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-uncap-"+mode, model, 4, nil, 0, func(_ int, auth *Auth) {
+				auth.ProxyURL = "direct"
 				auth.ModelStates = map[string]*ModelState{
 					model: {
 						Unavailable:    true,
@@ -648,7 +649,7 @@ func TestAntigravityCreditsExecute_RespectsMaxRetryCredentials(t *testing.T) {
 		})
 
 		t.Run(mode+"/capped_at_1_allows_single_credits_attempt", func(t *testing.T) {
-			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-cap1-"+mode, model, 3, nil, 1, nil)
+			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-cap1-"+mode, model, 3, nil, 1, func(_ int, auth *Auth) { auth.ProxyURL = "direct" })
 			exec.executeFn = func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 				if !AntigravityCreditsRequested(ctx) {
 					return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "MODEL_CAPACITY_EXHAUSTED"}
@@ -889,7 +890,7 @@ func TestAntigravityCreditsExecute_EndToEndSkipsWAFAndTOSPoolPause(t *testing.T)
 			},
 		} {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
-				manager, exec, _ := setupIssue7658CreditsManager(t, "ag-7658-gate-"+mode+"-"+tc.name, model, 2, nil, 0, nil)
+				manager, exec, _ := setupIssue7658CreditsManager(t, "ag-7658-gate-"+mode+"-"+tc.name, model, 2, nil, 0, func(_ int, auth *Auth) { auth.ProxyURL = "direct" })
 				exec.executeFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 					return cliproxyexecutor.Response{}, tc.err
 				}

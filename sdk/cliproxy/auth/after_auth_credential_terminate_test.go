@@ -941,6 +941,7 @@ func TestAfterAuthCredentialTerminateStreamModelPoolRefusalPersistsAcrossRetryRo
 			ID:       spec.id,
 			Provider: provider,
 			Status:   StatusActive,
+			ProxyURL: "direct",
 			Attributes: map[string]string{
 				"api_key":      "test-key-" + spec.id,
 				"compat_name":  spec.compatName,

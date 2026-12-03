@@ -70,8 +70,8 @@ func TestManager_ResponsesCompact_TransientFailure_AvailabilityNeutral(t *testin
 	m.RegisterExecutor(executor)
 
 	model := "gpt-5.6-sol"
-	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive}
-	auth2 := &Auth{ID: "auth2", Provider: executor.Identifier(), Status: StatusActive}
+	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive, ProxyURL: "direct"}
+	auth2 := &Auth{ID: "auth2", Provider: executor.Identifier(), Status: StatusActive, ProxyURL: "direct"}
 	if _, err := m.Register(context.Background(), auth1); err != nil {
 		t.Fatalf("Register auth1: %v", err)
 	}
@@ -138,8 +138,8 @@ func TestManager_ResponsesCompact_RequestFault_StopsFallback(t *testing.T) {
 	m.RegisterExecutor(executor)
 
 	model := "gpt-5.6-sol"
-	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive}
-	auth2 := &Auth{ID: "auth2", Provider: executor.Identifier(), Status: StatusActive}
+	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive, ProxyURL: "direct"}
+	auth2 := &Auth{ID: "auth2", Provider: executor.Identifier(), Status: StatusActive, ProxyURL: "direct"}
 	if _, err := m.Register(context.Background(), auth1); err != nil {
 		t.Fatalf("Register auth1: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestManager_ResponsesCompact_Unauthorized_CoolsCredential(t *testing.T) {
 	m.RegisterExecutor(executor)
 
 	model := "gpt-5.6-sol"
-	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive}
+	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive, ProxyURL: "direct"}
 	if _, err := m.Register(context.Background(), auth1); err != nil {
 		t.Fatalf("Register auth1: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestManager_ResponsesCompact_Forbidden_CoolsCredential(t *testing.T) {
 	m.RegisterExecutor(executor)
 
 	model := "gpt-5.6-sol"
-	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive}
+	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive, ProxyURL: "direct"}
 	if _, err := m.Register(context.Background(), auth1); err != nil {
 		t.Fatalf("Register auth1: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestManager_ResponsesCompact_Quota429_CoolsCredential(t *testing.T) {
 	m.RegisterExecutor(executor)
 
 	model := "gpt-5.6-sol"
-	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive}
+	auth1 := &Auth{ID: "auth1", Provider: executor.Identifier(), Status: StatusActive, ProxyURL: "direct"}
 	if _, err := m.Register(context.Background(), auth1); err != nil {
 		t.Fatalf("Register auth1: %v", err)
 	}
