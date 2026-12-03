@@ -916,9 +916,12 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		m.rebuildAPIKeyModelAliasFromRuntimeConfig()
 	}
 	m.queueRefreshReschedule(auth.ID)
-	_ = m.persist(ctx, auth)
-	// The refresh-result marker only covers this write; nested hook writes must
-	// keep the stale write-back guard.
+	// The auth was already durably persisted by the save-before-publication
+	// persistLockedReleasePacingMu above (upstream persists exactly once, before
+	// publication). The fork's trailing m.persist here was a merge artifact that
+	// issued a second Store.Save per update; removing it restores single-save
+	// semantics. The refresh-result marker still only covers that single write;
+	// nested hook writes must keep the stale write-back guard.
 	m.hook.OnAuthUpdated(withoutRefreshResultWrite(ctx), auth.Clone())
 	return auth.Clone(), true, baseSuperseded, cooldownStateChanged, nil
 }
