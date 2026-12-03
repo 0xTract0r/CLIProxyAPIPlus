@@ -254,7 +254,11 @@ func (m *Manager) persistCurrentPacingAuth(ctx context.Context, id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if a := m.auths[id]; a != nil {
-		_ = m.persist(context.WithoutCancel(ctx), a)
+		// persist re-acquires m.mu (RLock to read m.store); sync.RWMutex is
+		// non-reentrant, so a caller holding m.mu.Lock() must go through
+		// persistLocked, which releases m.mu across the store I/O and merges the
+		// delta back instead of self-deadlocking.
+		_ = m.persistLocked(context.WithoutCancel(ctx), a)
 	}
 }
 

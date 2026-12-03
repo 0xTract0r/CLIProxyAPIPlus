@@ -323,7 +323,9 @@ func (m *Manager) recordWarmupCancellation(ctx context.Context, slot *accountExe
 	if auth := m.auths[slot.authID]; auth != nil {
 		m.recordWarmupSlotBudgetLocked(auth, slot)
 		if txn == nil {
-			_ = m.persist(ctx, auth)
+			// Under m.mu.Lock(): persistLocked releases m.mu across store I/O.
+			// Raw persist re-acquires m.mu (RLock) and would self-deadlock.
+			_ = m.persistLocked(ctx, auth)
 		}
 	}
 	m.mu.Unlock()
