@@ -86,7 +86,15 @@ func (e *inFlightStreamExecutor) HttpRequest(context.Context, *Auth, *http.Reque
 
 func registerInFlightAuth(t *testing.T, m *Manager, authID, provider, model string) {
 	t.Helper()
-	auth := &Auth{ID: authID, Provider: provider, Status: StatusActive}
+	// The fork's proxy fail-closed egress gate (T041, scheduler.go) was merged in:
+	// an auth whose per-account proxy_url is empty is dropped from scheduling
+	// (unless a global proxy_url is configured, which config reload resets to the
+	// empty test config). Give this upstream execute-path fixture a synthetic
+	// per-account proxy_url so it represents a valid egress and Execute/
+	// ExecuteStream reach the executor. The value is never dialed (the fake
+	// executor ignores it); this is a test egress fixture, NOT a fail-closed
+	// weakening (a genuinely proxy_url-less auth is still skipped).
+	auth := &Auth{ID: authID, Provider: provider, Status: StatusActive, ProxyURL: "http://127.0.0.1:18080"}
 	if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
 		t.Fatalf("Register auth: %v", errRegister)
 	}
@@ -263,6 +271,10 @@ func TestManager_InFlightSnapshot_CoversRetryWait(t *testing.T) {
 	if _, errRegister := m.Register(context.Background(), &Auth{
 		ID:       "auth-inflight-retry-1",
 		Provider: executor.Identifier(),
+		// Merged fork proxy fail-closed gate (T041): synthetic per-account proxy_url
+		// so this upstream fixture is schedulable and Execute reaches the executor
+		// (never dialed; not a fail-closed weakening).
+		ProxyURL: "http://127.0.0.1:18080",
 		Metadata: map[string]any{"request_retry": 1, "disable_cooling": true},
 	}); errRegister != nil {
 		t.Fatalf("Register auth: %v", errRegister)

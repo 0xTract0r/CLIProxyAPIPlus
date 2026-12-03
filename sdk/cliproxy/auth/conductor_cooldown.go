@@ -1729,6 +1729,14 @@ func (m *Manager) markWarmupResultOnce(ctx context.Context, result Result) {
 				}
 			}
 			m.mu.Unlock()
+			// MERGE-DECISION fix（keep-both 合并回归）：上游的 stale 早返回分支
+			// （isStaleExecutionResult，上游专属、上游无 pacing 事务）被合并进 fork 的
+			// beginPacingHistory/finishPacingHistory 事务内（warmup_pacing_manager.go，fork 专属），
+			// 但该早返回从不收尾 pacingTxn，导致 beginPacingHistory 在 1711 取得的 pacingMu 永久泄漏，
+			// 一次 stale MarkResult 后任意后续 pacing/MarkResult 卡死在 pacingMu.Lock()。stale 结果
+			// 来自被取代的凭据版本、应被忽略，不得记录真实 pacing 历史或触发 refresh，故在此中止事务
+			// （仅释放 pacingMu），而非调用会 RecordLegacy + refreshWarmupPacingLocked 的 finishPacingHistory。
+			m.abortPacingHistory(pacingTxn)
 			releaseMutation()
 			m.hook.OnResult(ctx, result)
 			m.publishErrorEvent(result, nil)

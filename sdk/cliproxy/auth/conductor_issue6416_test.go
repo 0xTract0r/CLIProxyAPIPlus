@@ -120,6 +120,10 @@ func TestManager_Issue6416_LateResultBeforeCredentialUpdate_DoesNotCooldownNewCr
 	m := NewManager(nil, nil, nil)
 	m.RegisterExecutor(executor)
 
+	// Merged fork proxy fail-closed gate (T041): configure a global proxy so this
+	// proxy_url-less upstream execute-path fixture is schedulable and Execute
+	// reaches the executor. Test egress fixture, not a fail-closed weakening.
+	m.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-issue-6416-exec"
 	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model, Created: time.Now().Unix()}})
@@ -215,6 +219,10 @@ func TestManager_Issue6416_LateStreamResultBeforeCredentialUpdate_DoesNotCooldow
 	m := NewManager(nil, nil, nil)
 	m.RegisterExecutor(executor)
 
+	// Merged fork proxy fail-closed gate (T041): configure a global proxy so this
+	// proxy_url-less upstream execute-path fixture is schedulable and ExecuteStream
+	// reaches the executor. Test egress fixture, not a fail-closed weakening.
+	m.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-issue-6416-stream"
 	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model, Created: time.Now().Unix()}})
@@ -325,6 +333,10 @@ func TestManager_Issue6416_LoadInitializesCredentialVersion(t *testing.T) {
 
 	m := NewManager(store, nil, nil)
 	m.RegisterExecutor(executor)
+	// Merged fork proxy fail-closed gate (T041): configure a global proxy so the
+	// store-loaded, proxy_url-less upstream fixture is schedulable and Execute
+	// reaches the executor. Test egress fixture, not a fail-closed weakening.
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model, Created: time.Now().Unix()}})
@@ -400,6 +412,10 @@ func TestManager_Issue6416_Late401ResultBeforeCredentialUpdate_DoesNotInvalidate
 	m := NewManager(nil, nil, nil)
 	m.RegisterExecutor(executor)
 
+	// Merged fork proxy fail-closed gate (T041): configure a global proxy so this
+	// proxy_url-less upstream execute-path fixture is schedulable and Execute
+	// reaches the executor. Test egress fixture, not a fail-closed weakening.
+	m.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-issue-6416-401"
 	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model, Created: time.Now().Unix()}})
@@ -472,6 +488,10 @@ func TestManager_Issue6416_APIKeyRotation_LateResultDoesNotCooldownNewAPIKey(t *
 	m := NewManager(nil, nil, nil)
 	m.RegisterExecutor(executor)
 
+	// Merged fork proxy fail-closed gate (T041): configure a global proxy so this
+	// proxy_url-less upstream execute-path fixture is schedulable and Execute
+	// reaches the executor. Test egress fixture, not a fail-closed weakening.
+	m.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-issue-6416-apikey"
 	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model, Created: time.Now().Unix()}})
@@ -779,6 +799,10 @@ func TestManager_Issue6416_NonSecretUpdate_PreservesVersionAndAppliesCooldown(t 
 	m := NewManager(nil, nil, nil)
 	m.RegisterExecutor(executor)
 
+	// Merged fork proxy fail-closed gate (T041): configure a global proxy so this
+	// proxy_url-less upstream execute-path fixture is schedulable and Execute
+	// reaches the executor. Test egress fixture, not a fail-closed weakening.
+	m.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-nonsecret-update"
 	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{{ID: model, Created: time.Now().Unix()}})

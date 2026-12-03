@@ -252,6 +252,8 @@ func TestIssue7738WrapStreamResultFlushedGluedTailRecordsCompletion(t *testing.T
 // context cancellation while delivering the flushed tail stops emission without
 // blocking, delivering the tail chunk, or recording a successful execution result.
 func TestIssue7738WrapStreamResultTailRespectsContextCancellation(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

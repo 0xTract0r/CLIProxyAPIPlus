@@ -136,6 +136,8 @@ func testManagerSavedFieldsConcurrentLifecycle(t *testing.T, saveErr error) {
 	for _, operation := range []string{"Register", "Update"} {
 		for _, concurrent := range []string{"MarkResult", "Update", "Remove", "ReRegister"} {
 			t.Run(operation+"/"+concurrent, func(t *testing.T) {
+				resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+				t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 				synctest.Test(t, func(t *testing.T) {
 					ctx := context.Background()
 					store := &blockingEnrichingAuthStore{enrichingAuthStore: enrichingAuthStore{err: saveErr}, entered: make(chan struct{}), release: make(chan struct{})}
@@ -306,6 +308,8 @@ func (s *callbackAuthStore) Save(_ context.Context, auth *Auth) (string, error) 
 }
 
 func TestManagerSaveReadCallbackAndCustomFields(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		store := &callbackAuthStore{}
@@ -348,6 +352,8 @@ func TestManagerSaveReadCallbackAndCustomFields(t *testing.T) {
 func TestManagerSavePreservesConcurrentRefreshState(t *testing.T) {
 	for _, operation := range []string{"Update", "MarkResult"} {
 		t.Run(operation, func(t *testing.T) {
+			resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+			t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 			synctest.Test(t, func(t *testing.T) {
 				ctx := context.Background()
 				store := &blockingEnrichingAuthStore{entered: make(chan struct{}), release: make(chan struct{})}
@@ -472,6 +478,8 @@ func TestManagerSavedFieldsMetaMintPublication(t *testing.T) {
 				name = operation + "/failure"
 			}
 			t.Run(name, func(t *testing.T) {
+				resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+				t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 				synctest.Test(t, func(t *testing.T) {
 					ctx := context.Background()
 					store := &blockingEnrichingAuthStore{entered: make(chan struct{}), release: make(chan struct{})}

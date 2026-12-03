@@ -151,6 +151,8 @@ func TestIssue6199AutoRefreshRunningAuthDoesNotStarveHealthyAuth(t *testing.T) {
 }
 
 func TestIssue6199AutoRefreshFullQueueDoesNotBlockScheduler(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		executor := &countingRefreshExecutor{id: issue6199RefreshProvider}
 		manager, loop := newIssue6199RefreshLoop(executor)
@@ -193,6 +195,8 @@ func TestIssue6199AutoRefreshFullQueueDoesNotBlockScheduler(t *testing.T) {
 }
 
 func TestIssue6199AutoRefreshFullQueueRetriesAfterCapacityReturns(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		executor := &countingRefreshExecutor{id: issue6199RefreshProvider}
 		manager, loop := newIssue6199RefreshLoop(executor)
@@ -232,6 +236,8 @@ func (e *issue6199UncancelableRefreshExecutor) Refresh(ctx context.Context, auth
 }
 
 func TestIssue6199AutoRefreshRestartDoesNotDuplicateRunningJob(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		executor := &issue6199UncancelableRefreshExecutor{
 			issue6199BlockedRefreshExecutor: issue6199BlockedRefreshExecutor{
@@ -275,6 +281,8 @@ func TestIssue6199AutoRefreshRestartDoesNotDuplicateRunningJob(t *testing.T) {
 }
 
 func TestIssue6199AutoRefreshCanceledLoopReleasesQueuedJob(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		executor := &countingRefreshExecutor{id: issue6199RefreshProvider}
 		manager, oldLoop := newIssue6199RefreshLoop(executor)
@@ -304,6 +312,8 @@ func TestIssue6199AutoRefreshCanceledLoopReleasesQueuedJob(t *testing.T) {
 }
 
 func TestIssue6199AutoRefreshQueuedJobDoesNotRefreshNewRegistration(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		executor := &countingRefreshExecutor{id: issue6199RefreshProvider}
 		manager, loop := newIssue6199RefreshLoop(executor)

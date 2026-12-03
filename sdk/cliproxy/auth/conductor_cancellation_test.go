@@ -49,6 +49,8 @@ func assertCanceledMutation(t *testing.T, done <-chan error) {
 }
 
 func TestManagerCanceledLoadUnblocksUnrelatedMutation(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		store := &cancellationStore{entered: make(chan struct{}), release: make(chan struct{})}
 		manager := NewManager(store, nil, nil)
@@ -104,6 +106,8 @@ func TestManagerCanceledMutationWait(t *testing.T) {
 	for _, operation := range []string{"Register", "Update", "Prepare", "Refresh"} {
 		for _, waitOn := range []string{"barrier", "gate"} {
 			t.Run(operation+"/"+waitOn, func(t *testing.T) {
+				resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+				t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 				synctest.Test(t, func(t *testing.T) {
 					store := &cancellationStore{}
 					hook := &cancellationHook{}

@@ -75,6 +75,8 @@ func assertUnrelatedAuthReadable(t *testing.T, manager *Manager) {
 func TestManagerBlockedSaveSerializesLoad(t *testing.T) {
 	for _, operation := range []string{"Register", "ReRegister", "Update", "Prepare", "Refresh", "MarkResult"} {
 		t.Run(operation, func(t *testing.T) {
+			resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+			t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 			synctest.Test(t, func(t *testing.T) {
 				ctx := context.Background()
 				store := &reloadAuthStore{records: make(map[string]*Auth), saveEntered: make(chan struct{}), saveRelease: make(chan struct{}), listEntered: make(chan struct{})}
@@ -155,6 +157,8 @@ func TestManagerBlockedSaveSerializesLoad(t *testing.T) {
 }
 
 func TestManagerBlockedLoadSerializesNewRegistration(t *testing.T) {
+	resetSharedPacingAdmissionQueueForTest()          // synctest: start each bubble with a pristine pkg-global admission queue
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest) // synctest: drop orphaned q.changed so later tests never close it cross-bubble
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		store := &reloadAuthStore{records: make(map[string]*Auth), saveEntered: make(chan struct{}), saveRelease: make(chan struct{}), listEntered: make(chan struct{}), listRelease: make(chan struct{})}
