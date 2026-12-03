@@ -290,7 +290,7 @@ func NewAnthropicHttpClient(cfg *config.SDKConfig) *http.Client {
 		// errors before any dial. Empty (ModeInherit) and explicit direct
 		// (ModeDirect) keep the normal path below.
 		log.Errorf("claude oauth: egress_blocked reason=invalid_proxy_url proxy=%s: %v", proxyutil.Redact(proxyURL), errBuild)
-		return &http.Client{Transport: proxyutil.BlockingRoundTripper(), Timeout: anthropicHTTPClientTimeout}
+		return &http.Client{Transport: proxyutil.BlockingRoundTripper()}
 	}
 	if transport == nil {
 		if mode == proxyutil.ModeDirect {
@@ -306,8 +306,11 @@ func NewAnthropicHttpClient(cfg *config.SDKConfig) *http.Client {
 	transport.ExpectContinueTimeout = 1 * time.Second
 	transport.ForceAttemptHTTP2 = true
 
+	// native Claude Code 2.1.220 OAuth plain client: no blanket http.Client.Timeout.
+	// The granular transport timeouts set above (TLSHandshakeTimeout 15s,
+	// ResponseHeaderTimeout 45s) plus the caller's context deadline bound the
+	// request, keeping the control-plane profile internally consistent.
 	return &http.Client{
 		Transport: transport,
-		Timeout:   anthropicHTTPClientTimeout,
 	}
 }
