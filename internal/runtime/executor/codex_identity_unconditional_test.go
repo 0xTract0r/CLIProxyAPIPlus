@@ -69,7 +69,11 @@ func newUnconditionalCacheCall(t *testing.T, identityConfuseOn bool) (bodyTM str
 		Payload: []byte(`{"model":"gpt-5-codex","prompt_cache_key":"` + realPromptCache + `","client_metadata":{"x-codex-installation-id":"` + realInstallID + `"}}`),
 	}
 
-	httpReq, body, state, err := executor.cacheHelper(ctx, sdktranslator.FromString("openai-response"), "https://example.com/responses", auth, req, req.Payload, rawJSON)
+	// 生产 execute 路径已把 identity-confuse 从 cacheHelper 内部挪到调用方：先对 body 做
+	// 无条件归一/混淆得到 confusedBody + state，再把 confusedBody 交给 cacheHelper 构建请求；
+	// 出站头归一仍由 applyCodexIdentityConfuseHeaders 按 state 改写（见 codex_executor_execute.go:208-235）。
+	confusedBody, state := applyCodexIdentityConfuseBody(executor.cfg, auth, req.Payload, rawJSON)
+	httpReq, body, err := executor.cacheHelper(ctx, sdktranslator.FromString("openai-response"), "https://example.com/responses", req, confusedBody, auth)
 	if err != nil {
 		t.Fatalf("cacheHelper error: %v", err)
 	}

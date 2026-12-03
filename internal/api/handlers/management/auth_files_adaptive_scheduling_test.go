@@ -47,7 +47,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling(t *testing.T) {
 			},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -129,7 +129,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling(t *testing.T) {
 			Metadata:   map[string]any{},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -185,7 +185,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling(t *testing.T) {
 			Metadata:   map[string]any{},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -217,7 +217,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling(t *testing.T) {
 			},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view, ok := entry["account_scheduling"].(gin.H)
 		if !ok {
 			t.Fatalf("entry[\"account_scheduling\"] = %#v, want gin.H", entry["account_scheduling"])
@@ -246,7 +246,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_EffectiveLimits(t *testing.T) {
 
 	effectiveLimits := func(t *testing.T, auth *coreauth.Auth) gin.H {
 		t.Helper()
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view, ok := entry["account_scheduling"].(gin.H)
 		if !ok {
 			t.Fatalf("entry[\"account_scheduling\"] = %#v, want gin.H", entry["account_scheduling"])
@@ -379,7 +379,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_HealthGate(t *testing.T) {
 			Metadata:   map[string]any{"first_production_at": anchor},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view, ok := entry["account_scheduling"].(gin.H)
 		if !ok {
 			t.Fatalf("entry[\"account_scheduling\"] = %#v, want gin.H", entry["account_scheduling"])
@@ -426,7 +426,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_HealthGate(t *testing.T) {
 		// BackoffLevel >= the default threshold (1) trips the in_distress signal.
 		auth.Quota.BackoffLevel = 2
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view, ok := entry["account_scheduling"].(gin.H)
 		if !ok {
 			t.Fatalf("entry[\"account_scheduling\"] = %#v, want gin.H", entry["account_scheduling"])
@@ -463,7 +463,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_SessionCounts(t *testing.T) {
 		h := &Handler{cfg: &config.Config{AccountScheduling: config.DefaultAccountSchedulingConfig()}}
 		auth := &coreauth.Auth{ID: "claude-sessions-nostat", Provider: "claude", Status: coreauth.StatusActive, UpdatedAt: now, Attributes: map[string]string{"runtime_only": "true"}}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view, ok := entry["account_scheduling"].(gin.H)
 		if !ok {
 			t.Fatalf("entry[\"account_scheduling\"] = %#v, want gin.H", entry["account_scheduling"])
@@ -508,7 +508,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_SessionCounts(t *testing.T) {
 		// A different account's session must not leak into this account's count.
 		record("some-other-authindex", "s-other-account", now.Add(-1*time.Minute))
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view, ok := entry["account_scheduling"].(gin.H)
 		if !ok {
 			t.Fatalf("entry[\"account_scheduling\"] = %#v, want gin.H", entry["account_scheduling"])
@@ -562,7 +562,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_AnchorCandidates(t *testing.T) {
 			},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view, ok := entry["account_scheduling"].(gin.H)
 		if !ok {
 			t.Fatalf("entry[\"account_scheduling\"] = %#v, want gin.H", entry["account_scheduling"])
@@ -598,7 +598,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_AnchorCandidates(t *testing.T) {
 			},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view := entry["account_scheduling"].(gin.H)
 		candidates, ok := view["anchor_candidates"].(gin.H)
 		if !ok {
@@ -628,7 +628,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_AnchorCandidates(t *testing.T) {
 			},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view := entry["account_scheduling"].(gin.H)
 		candidates, ok := view["anchor_candidates"].(gin.H)
 		if !ok {
@@ -652,7 +652,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_AnchorCandidates(t *testing.T) {
 			Metadata:   map[string]any{},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		view := entry["account_scheduling"].(gin.H)
 		if _, present := view["anchor_candidates"]; present {
 			t.Fatalf("anchor_candidates present = %#v, want omitted when neither source exists", view["anchor_candidates"])
@@ -680,7 +680,7 @@ func TestBuildAuthFileEntry_AdaptiveScheduling_AnchorCandidates(t *testing.T) {
 			},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if _, present := entry["account_scheduling"]; present {
 			t.Fatalf("entry[\"account_scheduling\"] present = %#v, want absent for a non-claude account", entry["account_scheduling"])
 		}

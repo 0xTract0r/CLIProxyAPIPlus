@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"testing"
@@ -47,6 +48,7 @@ func TestSharedWebsocketDialerDoesNotApplyUTLS(t *testing.T) {
 	t.Parallel()
 
 	dialer := newProxyAwareWebsocketDialer(
+		context.Background(),
 		&config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: "socks5h://global.example.com:1080"}},
 		&cliproxyauth.Auth{ProxyURL: "socks5h://account.example.com:1080"},
 	)

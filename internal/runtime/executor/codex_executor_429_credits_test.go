@@ -50,7 +50,7 @@ func withReachedType(h http.Header) http.Header {
 // headers gets no header-derived retry-after.
 func TestNewCodexStatusErr_CreditsHeadersIgnoredOutside429(t *testing.T) {
 	headers := codexExhaustedWindowHeaders("X-Codex", time.Now().Add(5*24*time.Hour), true)
-	err := newCodexStatusErr(http.StatusInternalServerError, []byte(`{"error":{"message":"boom"}}`), headers)
+	err := newCodexStatusErrWithHeaders(http.StatusInternalServerError, headers, []byte(`{"error":{"message":"boom"}}`))
 	if got := err.RetryAfter(); got != nil {
 		t.Fatalf("RetryAfter() = %s, want nil for a non-429 status", *got)
 	}
@@ -80,7 +80,7 @@ func TestNewCodexStatusErr_CreditsAware429(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := newCodexStatusErr(http.StatusTooManyRequests, []byte(tc.body), tc.headers)
+			err := newCodexStatusErrWithHeaders(http.StatusTooManyRequests, tc.headers, []byte(tc.body))
 			if err.StatusCode() != http.StatusTooManyRequests {
 				t.Fatalf("StatusCode() = %d, want 429", err.StatusCode())
 			}

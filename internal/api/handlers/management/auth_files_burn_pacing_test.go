@@ -80,7 +80,7 @@ func TestBuildAuthFileEntry_BurnPacingObservability(t *testing.T) {
 
 func schedulingView(t *testing.T, h *Handler, auth *coreauth.Auth) gin.H {
 	t.Helper()
-	entry := h.buildAuthFileEntry(auth)
+	entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 	if entry == nil {
 		t.Fatal("buildAuthFileEntry() = nil")
 	}

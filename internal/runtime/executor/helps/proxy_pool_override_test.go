@@ -13,8 +13,6 @@ import (
 
 func boolPtr(v bool) *bool { return &v }
 
-func intPtr(v int) *int { return &v }
-
 // TestProxyPoolRequiresCredentialOptIn pins the per-api-key switch: there is no global
 // switch, so only a credential carrying a connection-pool block is pooled.
 func TestProxyPoolRequiresCredentialOptIn(t *testing.T) {

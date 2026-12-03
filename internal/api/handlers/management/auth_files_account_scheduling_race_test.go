@@ -142,7 +142,7 @@ func TestBuildAuthFileEntry_DualEmitsAccountAndAdaptiveScheduling(t *testing.T) 
 		},
 	}
 
-	entry := h.buildAuthFileEntry(auth)
+	entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 	if entry == nil {
 		t.Fatal("buildAuthFileEntry() = nil, want an entry")
 	}

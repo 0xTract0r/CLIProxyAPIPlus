@@ -270,7 +270,7 @@ func TestBuildAuthFileEntryProjectsFarmEnrolled(t *testing.T) {
 		Attributes: map[string]string{"path": filepath.Join(t.TempDir(), "not-enrolled.json")},
 		Metadata:   map[string]any{"type": "claude"},
 	}
-	entry := h.buildAuthFileEntry(notEnrolled)
+	entry := h.buildAuthFileEntry(notEnrolled, authFileQuotaContext{})
 	if entry == nil {
 		t.Fatalf("expected entry, got nil")
 	}
@@ -286,7 +286,7 @@ func TestBuildAuthFileEntryProjectsFarmEnrolled(t *testing.T) {
 		Attributes: map[string]string{"path": filepath.Join(t.TempDir(), "enrolled.json")},
 		Metadata:   map[string]any{"type": "claude", coreauth.FarmEnrolledMetadataKey: true},
 	}
-	entry = h.buildAuthFileEntry(enrolled)
+	entry = h.buildAuthFileEntry(enrolled, authFileQuotaContext{})
 	if entry == nil {
 		t.Fatalf("expected entry, got nil")
 	}

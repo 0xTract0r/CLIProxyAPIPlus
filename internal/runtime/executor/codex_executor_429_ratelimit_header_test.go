@@ -52,7 +52,7 @@ func TestNewCodexStatusErr_RateLimitHeaderFallback(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := newCodexStatusErr(tc.status, tc.body, tc.headers)
+			err := newCodexStatusErrWithHeaders(tc.status, tc.headers, tc.body)
 			got := err.RetryAfter()
 			if tc.wantSet {
 				if got == nil {

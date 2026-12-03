@@ -1109,6 +1109,7 @@ func checkSystemInstructionsWithSigningModeAtDoc(
 	if isExplicit {
 		agentCC = nil
 	}
+	// MERGE-DEFER(anti-corr): 完整 Claude Code 系统提示注入(fork a8ac0c20 旧行为,文案 v2.1.63)已弃用,改用上游 2.1.220 minimal CLI identity;真机 2.1.321 抓包确认线上实际 system 形状后再定是否补回。见 ④ 同批真机验证。
 	agentBlock := buildTextBlock(claudeCodeCLIIdentity, agentCC)
 
 	systemBlocks := []string{billingBlock, agentBlock}

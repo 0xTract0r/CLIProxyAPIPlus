@@ -1,12 +1,10 @@
 package helps
 
 import (
-	"context"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 func TestDetectClaudeCodeRequestAcceptsUserAgentFields(t *testing.T) {
@@ -126,47 +124,6 @@ func TestDetectClaudeCodeRequestUserAgentFieldsKeepNativeGuards(t *testing.T) {
 			detection := DetectClaudeCodeRequest(headers, payload, false, cfg)
 			if detection.Confirmed != testCase.wantConfirmed {
 				t.Fatalf("detection = %+v, want confirmed = %v", detection, testCase.wantConfirmed)
-			}
-		})
-	}
-}
-
-func TestClaudeDeviceProfileUserAgentFieldsStayRequestScoped(t *testing.T) {
-	for _, homeMode := range []bool{false, true} {
-		name := "local"
-		if homeMode {
-			name = "home"
-		}
-		t.Run(name, func(t *testing.T) {
-			ResetClaudeDeviceProfileCache()
-			t.Cleanup(ResetClaudeDeviceProfileCache)
-			client := newFakeClaudeDeviceProfileKVClient()
-			useFakeClaudeDeviceProfileKVClient(t, client, homeMode, nil)
-			auth := &cliproxyauth.Auth{ID: "request-fields-" + name}
-			baseUA := "claude-cli/2.1.321 (external, cli, agent-sdk/0.2.133)"
-			cronUA := "claude-cli/2.1.321 (external, cli, workload/cron, agent-sdk/0.2.133, future-feature/value)"
-			for _, testCase := range []struct{ userAgent, want string }{
-				{userAgent: cronUA, want: "claude-cli/2.1.321 (external, cli, agent-sdk/0.2.133, workload/cron, future-feature/value)"},
-				{userAgent: baseUA, want: baseUA},
-				{userAgent: "claude-cli/2.1.321 (external, cli, future-feature/next)", want: "claude-cli/2.1.321 (external, cli, agent-sdk/0.2.133, future-feature/next)"},
-				{want: baseUA},
-			} {
-				headers := claudeDeviceHeaders(testCase.userAgent)
-				profile, errProfile := ResolveClaudeDeviceProfileRequired(context.Background(), auth, "dummy-key", headers, nil)
-				if errProfile != nil {
-					t.Fatal(errProfile)
-				}
-				if profile.UserAgent != baseUA {
-					t.Fatalf("profile UA = %q after %q, want %q", profile.UserAgent, testCase.userAgent, baseUA)
-				}
-				request := httptest.NewRequest("POST", "https://example.invalid/messages", nil)
-				ApplyClaudeDeviceProfileHeaders(request, profile, testCase.userAgent)
-				if got := request.Header.Get("User-Agent"); got != testCase.want {
-					t.Fatalf("request UA = %q, want only current fields in %q", got, testCase.want)
-				}
-			}
-			if homeMode && client.setCount != 1 {
-				t.Fatalf("stored %d profiles, want one shared stable identity", client.setCount)
 			}
 		})
 	}

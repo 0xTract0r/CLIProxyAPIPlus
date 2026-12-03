@@ -17,7 +17,7 @@ import (
 // the serving-grade uTLS round tripper (replicated claude-cli ClientHello).
 func TestAPICallTransport_ClaudeUsesUtls(t *testing.T) {
 	h := &Handler{cfg: &config.Config{}}
-	rt := h.apiCallTransport(&coreauth.Auth{Provider: "claude"})
+	rt := h.apiCallTransport(&coreauth.Auth{Provider: "claude"}, "")
 	if _, isStd := rt.(*http.Transport); isStd {
 		t.Fatal("claude api-call transport is *http.Transport (Go-default TLS leak); want uTLS round tripper")
 	}
@@ -34,7 +34,7 @@ func TestAPICallTransport_ClaudeUsesUtls(t *testing.T) {
 // accounts (replicated codex-rs ClientHello).
 func TestAPICallTransport_CodexUsesUtls(t *testing.T) {
 	h := &Handler{cfg: &config.Config{}}
-	rt := h.apiCallTransport(&coreauth.Auth{Provider: "codex"})
+	rt := h.apiCallTransport(&coreauth.Auth{Provider: "codex"}, "")
 	if _, isStd := rt.(*http.Transport); isStd {
 		t.Fatal("codex api-call transport is *http.Transport (Go-default TLS leak); want uTLS round tripper")
 	}
@@ -52,7 +52,7 @@ func TestAPICallTransport_CodexUsesUtls(t *testing.T) {
 // a claude/codex ClientHello and keep the hardened standard-library transport.
 func TestAPICallTransport_OtherProviderKeepsStdLib(t *testing.T) {
 	h := &Handler{cfg: &config.Config{}}
-	rt := h.apiCallTransport(&coreauth.Auth{Provider: "gemini"})
+	rt := h.apiCallTransport(&coreauth.Auth{Provider: "gemini"}, "")
 	if _, ok := rt.(*http.Transport); !ok {
 		t.Fatalf("gemini api-call transport = %T, want *http.Transport (hardened std-lib path)", rt)
 	}
@@ -61,7 +61,7 @@ func TestAPICallTransport_OtherProviderKeepsStdLib(t *testing.T) {
 // TestAPICallTransport_NilAuthKeepsStdLib guards the nil-auth fallback.
 func TestAPICallTransport_NilAuthKeepsStdLib(t *testing.T) {
 	h := &Handler{cfg: &config.Config{}}
-	rt := h.apiCallTransport(nil)
+	rt := h.apiCallTransport(nil, "")
 	if _, ok := rt.(*http.Transport); !ok {
 		t.Fatalf("nil-auth api-call transport = %T, want *http.Transport", rt)
 	}

@@ -1606,12 +1606,12 @@ func TestConvertOpenAIResponsesRequestToClaude_NamespaceToolRootUnionSchemaFlatt
 	}`)
 
 	out := convertResponsesRequestToClaudeAnySignature(t, "claude-test", raw, false)
-	tools := gjson.GetBytes(out, "tools")
+	tools := ojson.GetBytesNoCopy(out, "tools")
 	if got := len(tools.Array()); got != 2 {
 		t.Fatalf("tools length = %d, want 2. Output: %s", got, string(out))
 	}
 
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool ojson.Result) bool {
 		schema := tool.Get("input_schema")
 		for _, union := range []string{"oneOf", "anyOf", "allOf"} {
 			if schema.Get(union).Exists() {
@@ -1624,7 +1624,7 @@ func TestConvertOpenAIResponsesRequestToClaude_NamespaceToolRootUnionSchemaFlatt
 		return true
 	})
 
-	jsSchema := gjson.GetBytes(out, `tools.#(name=="mcp__cua_repl__js").input_schema`)
+	jsSchema := ojson.GetBytesNoCopy(out, `tools.#(name=="mcp__cua_repl__js").input_schema`)
 	if !jsSchema.Exists() {
 		t.Fatalf("missing mcp__cua_repl__js tool. Output: %s", string(out))
 	}
@@ -1635,7 +1635,7 @@ func TestConvertOpenAIResponsesRequestToClaude_NamespaceToolRootUnionSchemaFlatt
 		t.Fatalf("js input_schema should merge branch property title. Output: %s", string(out))
 	}
 
-	updateSchema := gjson.GetBytes(out, `tools.#(name=="mcp__cua_repl__automation_update").input_schema`)
+	updateSchema := ojson.GetBytesNoCopy(out, `tools.#(name=="mcp__cua_repl__automation_update").input_schema`)
 	if !updateSchema.Exists() {
 		t.Fatalf("missing mcp__cua_repl__automation_update tool. Output: %s", string(out))
 	}

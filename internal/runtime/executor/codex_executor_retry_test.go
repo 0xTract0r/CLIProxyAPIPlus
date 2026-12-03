@@ -229,7 +229,7 @@ func TestParseCodexRetryAfter(t *testing.T) {
 func TestNewCodexStatusErrTreatsCapacityAsRetryableRateLimit(t *testing.T) {
 	body := []byte(`{"error":{"message":"Selected model is at capacity. Please try a different model."}}`)
 
-	err := newCodexStatusErr(http.StatusBadRequest, body, nil)
+	err := newCodexStatusErr(http.StatusBadRequest, body)
 
 	if got := err.StatusCode(); got != http.StatusTooManyRequests {
 		t.Fatalf("status code = %d, want %d", got, http.StatusTooManyRequests)
@@ -338,7 +338,7 @@ func TestNewCodexStatusErrClassifiesKnownCodexFailures(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := newCodexStatusErr(tc.statusCode, tc.body, nil)
+			err := newCodexStatusErr(tc.statusCode, tc.body)
 
 			if got := err.StatusCode(); got != tc.wantStatus {
 				t.Fatalf("status code = %d, want %d", got, tc.wantStatus)
@@ -351,7 +351,7 @@ func TestNewCodexStatusErrClassifiesKnownCodexFailures(t *testing.T) {
 func TestNewCodexStatusErrPreservesUnclassifiedErrors(t *testing.T) {
 	body := []byte(`{"error":{"message":"documentation mentions too many tokens, but this is a billing configuration failure","type":"server_error","code":"billing_config_error"}}`)
 
-	err := newCodexStatusErr(http.StatusBadGateway, body, nil)
+	err := newCodexStatusErr(http.StatusBadGateway, body)
 
 	if got := err.StatusCode(); got != http.StatusBadGateway {
 		t.Fatalf("status code = %d, want %d", got, http.StatusBadGateway)

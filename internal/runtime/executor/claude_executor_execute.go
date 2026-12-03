@@ -261,9 +261,6 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		diagnosticsState = claudeDiagnosticsRequestState{}
 	}
 	extraBetas, _ = extractAndRemoveBetasDoc(doc)
-	// MERGE-REVIEW: fork=normalizeClaudeBillingEntrypoint(sdk-cli->cli fold)+alignRealPathBillingVersion(body cc_version high-water align, real/ShouldCloak=false path)
-	// upstream=applyClaudeCLIIdentityDoc + ensureClaudeBillingHeaderCCHPlaceholderDoc + signAnthropicMessagesBody (Doc pipeline).
-	// Adopted upstream Doc identity/CCH path; verify it reproduces the fork's real-path entrypoint fold and cc_version high-water alignment against docs/fingerprint before prod.
 	bodyForUpstream := doc.Bytes()
 	body = bodyForUpstream
 	bodyForTranslation := bodyForUpstream
@@ -272,6 +269,25 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		bodyForUpstream, err = signAnthropicMessagesBody(bodyForUpstream)
 		if err != nil {
 			return resp, fmt.Errorf("sign Claude CCH: %w", err)
+		}
+	}
+	// fork(anticorr): REAL serving path (ShouldCloak=false, genuine claude-cli) billing-header 收口。
+	// 采上游 Doc 管线(applyClaudeCLIIdentityDoc + ensureClaudeBillingHeaderCCHPlaceholderDoc +
+	// signAnthropicMessagesBody)后,真机客户端自带的入站 billing header 被逐字转发:既不把
+	// cc_entrypoint=sdk-cli 折叠成 cli,也不把 body cc_version 对齐到账号高水位 V。于是出站 UA
+	// (已 floor 到 V、后缀已折叠 cli)与 body 的 cc_entrypoint/cc_version 会发散,成为真机 claude-code
+	// 从不产生的 "sdk-cli vs cli / one account two versions" 指纹。cloak 路径(ShouldCloak=true)已在
+	// applyCloaking 内折叠并 floor,故这里只补 real 路径;两函数各带默认开关(fold 默认开 / align 默认
+	// 关 INERT),发生改写才重签一次覆盖全部 body 变更。
+	if !cloaked {
+		var entrypointFolded, billingVersionAligned bool
+		bodyForUpstream, entrypointFolded = normalizeClaudeBillingEntrypoint(e.cfg, bodyForUpstream)
+		bodyForUpstream, billingVersionAligned = alignRealPathBillingVersion(e.cfg, bodyForUpstream, resolveClaudeBillingVersion(ctx, e.cfg, auth, apiKey))
+		if entrypointFolded || billingVersionAligned {
+			bodyForUpstream, err = signAnthropicMessagesBody(bodyForUpstream)
+			if err != nil {
+				return resp, fmt.Errorf("sign Claude CCH: %w", err)
+			}
 		}
 	}
 	// Read-only validation must observe the final configured model and messages.

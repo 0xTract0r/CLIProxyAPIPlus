@@ -38,8 +38,8 @@ import (
 // validation.
 
 const (
-	realPathClientVersion = "2.1.158" // below the frozen floor 2.1.211
-	realPathHighWater     = "2.1.211" // defaultClaudeFingerprintUserAgent floor / V
+	realPathClientVersion = "2.1.158" // below the frozen floor 2.1.321
+	realPathHighWater     = "2.1.321" // defaultClaudeFingerprintUserAgent floor / V
 	realPathBuildSeg      = "a1b"     // arbitrary 3-char INPUT build; now recomputed for V, not preserved
 )
 
@@ -94,6 +94,12 @@ func billingBodyWithVersion(t *testing.T, version, build, cch string) []byte {
 	return body
 }
 
+// claudeBillingHeaderCCHPattern matches the 5-hex-digit cch placeholder inside the
+// billing header. The main package dropped its regexp-based cch normalizer when the
+// signer was refactored to byte-scanning; this test keeps the identical pattern so
+// recomputeExpectedCCH can independently normalize the cch before re-hashing.
+var claudeBillingHeaderCCHPattern = regexp.MustCompile(`\bcch=([0-9a-f]{5});`)
+
 // recomputeExpectedCCH independently reproduces signAnthropicMessagesBody's hash
 // step (normalize the billing-header cch to 00000, then xxHash64 the whole body
 // with the shared seed) so a test can prove the emitted cch corresponds to the
@@ -133,7 +139,7 @@ func ccBuildSegment(t *testing.T, body []byte) string {
 }
 
 // (a) build RECOMPUTE + untouched fields: flag ON, a below-high-water body
-// cc_version 2.1.158.<oldBuild> becomes 2.1.211.<recomputedBuild>. BOTH the
+// cc_version 2.1.158.<oldBuild> becomes 2.1.321.<recomputedBuild>. BOTH the
 // <version> and <build> segments change: the build is recomputed for V over the
 // first user message (computeFingerprint), NOT passed through. cc_entrypoint,
 // cch, system[1], messages and tools stay byte-identical.
@@ -207,7 +213,10 @@ func TestAlignRealPathBillingVersion_ReSignCoversRewrittenBodyExactlyOnce(t *tes
 		t.Fatal("expected changed=true")
 	}
 	// Mirror the executor: exactly one re-sign after the alignment.
-	signed := signAnthropicMessagesBody(aligned)
+	signed, errSign := signAnthropicMessagesBody(aligned)
+	if errSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errSign)
+	}
 
 	emitted := cchFromBody(t, signed)
 	if wantOverRewritten := recomputeExpectedCCH(t, signed); emitted != wantOverRewritten {
@@ -219,7 +228,11 @@ func TestAlignRealPathBillingVersion_ReSignCoversRewrittenBodyExactlyOnce(t *tes
 		t.Fatalf("emitted cch %q matches the un-floored body hash %q; cch is not bound to the rewritten version", emitted, overOriginal)
 	}
 	// Exactly-once: re-signing the already-signed body is idempotent.
-	if reSigned := cchFromBody(t, signAnthropicMessagesBody(signed)); reSigned != emitted {
+	reSignedBody, errReSign := signAnthropicMessagesBody(signed)
+	if errReSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errReSign)
+	}
+	if reSigned := cchFromBody(t, reSignedBody); reSigned != emitted {
 		t.Fatalf("signing not idempotent: %q -> %q", emitted, reSigned)
 	}
 }
@@ -473,7 +486,10 @@ func TestApplyCloaking_CloakedPathStillInjectsAndFloors(t *testing.T) {
 	payload := []byte(`{"system":"third party system","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 	ctx := ctxWithUserAgent("some-third-party-agent/1.0")
 
-	out := applyCloaking(ctx, cfg, auth, payload, "claude-3-5-sonnet-20241022", "key-cloak", realPathHighWater)
+	out, _, errCloak := applyCloaking(ctx, cfg, auth, payload, "key-cloak", false, false)
+	if errCloak != nil {
+		t.Fatalf("applyCloaking() error = %v", errCloak)
+	}
 
 	system := gjson.GetBytes(out, "system")
 	if !system.IsArray() {

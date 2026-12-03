@@ -79,7 +79,10 @@ func TestClaudeExecutorCountTokens_OAuthSignsCCHWithXXHash64(t *testing.T) {
 	// 用 messages 路径完全相同的签名器复算：证明 count_tokens 走的就是 xxHash64 算法。
 	// signAnthropicMessagesBody 对已签名 body 是幂等的（先归一 cch=00000 再 xxHash64），
 	// 因此若 count_tokens 的 cch 已经是 xxHash64 签名值，复算结果必然相等。
-	wantBody := signAnthropicMessagesBody(seenBody)
+	wantBody, errSign := signAnthropicMessagesBody(seenBody)
+	if errSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errSign)
+	}
 	wantCCH := cchFromBody(t, wantBody)
 	if actualCCH != wantCCH {
 		t.Fatalf("count_tokens cch = %q, want xxHash64-signed %q (algorithm mismatch with messages)\nbody: %s",
@@ -125,7 +128,10 @@ func TestClaudeExecutorCountTokens_SameBodyYieldsSameCCHAsMessages(t *testing.T)
 	countTokensCCH := cchFromBody(t, seenBody)
 
 	// messages 路径对同一 body 的签名结果。
-	messagesSigned := signAnthropicMessagesBody(seenBody)
+	messagesSigned, errSign := signAnthropicMessagesBody(seenBody)
+	if errSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errSign)
+	}
 	messagesCCH := cchFromBody(t, messagesSigned)
 
 	if countTokensCCH != messagesCCH {
@@ -135,7 +141,11 @@ func TestClaudeExecutorCountTokens_SameBodyYieldsSameCCHAsMessages(t *testing.T)
 
 	// 二次回填应是幂等的（已签名 body 再签一次 cch 不变），佐证 count_tokens 已是
 	// 与 messages 等价的最终签名态。
-	if reSigned := cchFromBody(t, signAnthropicMessagesBody(messagesSigned)); reSigned != messagesCCH {
+	reSignedBody, errReSign := signAnthropicMessagesBody(messagesSigned)
+	if errReSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errReSign)
+	}
+	if reSigned := cchFromBody(t, reSignedBody); reSigned != messagesCCH {
 		t.Fatalf("signing is not idempotent: %q -> %q", messagesCCH, reSigned)
 	}
 }
@@ -179,7 +189,11 @@ func TestClaudeExecutorCountTokens_NonOAuthKeepsSha256(t *testing.T) {
 	actualCCH := cchFromBody(t, seenBody)
 	// 若签名器对该 body 运行会得到不同的 cch，则证明实际外发的不是 xxHash64 签名值，
 	// 即 count_tokens 在纯 API key 下没有进入签名路径，cch 维持 sha256 旧行为。
-	signedCCH := cchFromBody(t, signAnthropicMessagesBody(seenBody))
+	signedBody, errSign := signAnthropicMessagesBody(seenBody)
+	if errSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errSign)
+	}
+	signedCCH := cchFromBody(t, signedBody)
 	if actualCCH == signedCCH {
 		t.Fatalf("non-OAuth count_tokens cch = %q equals xxHash64-signed value; signing must not run for plain API key", actualCCH)
 	}
