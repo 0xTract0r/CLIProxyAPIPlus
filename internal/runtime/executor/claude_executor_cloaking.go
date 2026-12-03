@@ -2813,6 +2813,17 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 			policy.Cloak = false
 		}
 	}
+	// DisableClaudeCloakMode is the global cloak kill switch ("globally disables
+	// Claude request cloaking"). It seeds cloakMode="never" above, but
+	// getCloakConfigFromAuth defaults attrMode to "auto" for any credential without an
+	// explicit cloak_mode, and that non-empty default then clobbers the seeded "never"
+	// — so an OAuth / fingerprint-profile credential, whose Cloak is force-enabled by
+	// fp.ProfileClaudeCodeCLI above, stays cloaked despite the global disable. Re-assert
+	// the kill switch here as the final word so it wins over both the per-credential
+	// default and the OAuth/profile force-on.
+	if cfg != nil && cfg.DisableClaudeCloakMode {
+		policy.Cloak = false
+	}
 	return policy, settings
 }
 
@@ -2872,10 +2883,36 @@ func applyCloakingInternalDoc(
 	// exclusion). resolveIncomingClaudeHeaders is nil-safe and returns a fresh map.
 	cloakPolicyClientUA := resolveIncomingClaudeHeaders(ctx, helps.IncomingHeadersFromContext(ctx)).Get("User-Agent")
 	policy, settings := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode, cloakPolicyClientUA)
+	// fork(anticorr) F1: rewrite metadata.user_id.device_id to a per-account STABLE
+	// synthetic value on EVERY claude serving request, including a genuine claude-cli
+	// client (policy.Cloak=false) which is otherwise excluded from cloaking. This runs
+	// before the ShouldCloak gate below, restoring the fork a8ac0c20 invariant
+	// (applyCloaking's unconditional helps.InjectAccountDeviceID before the gate) so
+	// distinct upstream accounts never share one real device_id — the anti-correlation
+	// core. It only touches device_id (never injects cloak system blocks or sensitive-
+	// word obfuscation), so claude-cli traffic keeps its original system/messages/tools.
+	//
+	// OAuth / fingerprint-profile=claude-code-cli credentials (policy.ProfileClaudeCodeCLI)
+	// are skipped here and instead keep their credential-pool device_id applied later via
+	// applyClaudeCLIIdentityDoc → ApplyClaudeCredentialMetadataDoc (SelectDeviceID). That
+	// pool path requires an account_uuid that API-key credentials do not have, so non-OAuth
+	// accounts derive the account-scoped synthetic device_id (SyntheticDeviceID) instead.
+	// Both are per-account stable and differ across accounts.
+	deviceIDRewritten := false
+	if !policy.ProfileClaudeCodeCLI {
+		deviceIDAuthDir := ""
+		if cfg != nil {
+			deviceIDAuthDir = cfg.AuthDir
+		}
+		deviceIDRewritten = helps.InjectAccountDeviceIDDoc(doc, deviceIDAuthDir, auth, apiKey, true)
+	}
 	if !policy.Cloak {
-		changed := false
+		// The device_id rewrite above runs on the real serving path (claude-cli
+		// excluded from the broader cloak). Report it as a change so the []byte
+		// applyCloaking wrapper emits doc.Bytes() instead of the untouched payload.
+		changed := deviceIDRewritten
 		if policy.Uncloak {
-			changed = uncloakClaudeCodePayloadDoc(doc, confirmedClaudeCode)
+			changed = uncloakClaudeCodePayloadDoc(doc, confirmedClaudeCode) || changed
 		}
 		return false, changed, nil
 	}
@@ -2888,7 +2925,23 @@ func applyCloakingInternalDoc(
 		}
 	}
 
+	// fork(anticorr) #5: the cloaked system-block billing cc_version must egress at
+	// the per-account device-profile HIGH-WATER version, not the frozen baseline. Resolve
+	// it through resolveClaudeDeviceProfileForRequest — the SAME per-request memoized
+	// resolution the outbound UA uses (applyClaudeHeadersWithNativeProfile's stabilized
+	// cloaked branch) — so the body cc_version and the UA version draw one shared V and
+	// never diverge. Memoization also keeps it to a SINGLE ResolveClaudeDeviceProfile
+	// observation per request: resolving twice would record/floor-up twice and drop the
+	// cross-request high-water. VersionString() is empty only when no profile resolves, in
+	// which case we keep the frozen default. The merge had frozen this to
+	// helps.DefaultClaudeVersion(cfg), so a cloaked request emitted the floor cc_version
+	// even after a higher version was observed — the fork a8ac0c20 resolved billingVersion
+	// from the high-water and passed it into applyCloaking.
 	billingVersion := helps.DefaultClaudeVersion(cfg)
+	billingIncomingHeaders := resolveIncomingClaudeHeaders(ctx, helps.IncomingHeadersFromContext(ctx))
+	if highWaterVersion := resolveClaudeDeviceProfileForRequest(ctx, auth, apiKey, billingIncomingHeaders, cfg).VersionString(); highWaterVersion != "" {
+		billingVersion = highWaterVersion
+	}
 	workload := getWorkloadFromContext(ctx)
 
 	isProbeOrHelper := isClaudeProbeOrHelperRequestDoc(doc)
