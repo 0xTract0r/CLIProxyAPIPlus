@@ -878,6 +878,7 @@ func TestAntigravityManagerExecuteAndStream_ToppedUpCreditsRecoverDuringQuotaCoo
 
 			registered, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{
 				ID:       authID,
+				ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 				Provider: "antigravity",
 				Attributes: map[string]string{
 					"base_url": server.URL,

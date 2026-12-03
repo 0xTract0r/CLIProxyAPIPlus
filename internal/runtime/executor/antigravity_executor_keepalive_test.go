@@ -74,6 +74,7 @@ func TestAntigravityExecuteStreamReusesUpstreamConnection(t *testing.T) {
 	})
 	auth := &cliproxyauth.Auth{
 		ID:         "antigravity-keepalive-auth",
+		ProxyURL:   "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider:   "antigravity",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata: map[string]any{
@@ -154,6 +155,7 @@ func TestAntigravityCountTokensReusesUpstreamConnection(t *testing.T) {
 	})
 	auth := &cliproxyauth.Auth{
 		ID:         "antigravity-counttokens-auth",
+		ProxyURL:   "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider:   "antigravity",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata: map[string]any{
@@ -224,6 +226,7 @@ func TestAntigravityHTTPRequestReusesUpstreamConnection(t *testing.T) {
 	})
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-http-request-auth",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider: "antigravity",
 		Metadata: map[string]any{
 			"access_token": "token",
@@ -303,6 +306,7 @@ func TestAntigravityHTTPRequestConcurrentSessionsStayIsolated(t *testing.T) {
 	exec := NewAntigravityExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-concurrent-sessions-auth",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider: "antigravity",
 		Metadata: map[string]any{
 			"access_token": "token",
@@ -387,6 +391,7 @@ func TestAntigravityDefaultConfigDisablesPoolingAndClosesConnections(t *testing.
 	exec := NewAntigravityExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-default-short-auth",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider: "antigravity",
 		Metadata: map[string]any{
 			"access_token": "token",

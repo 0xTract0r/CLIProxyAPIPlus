@@ -43,7 +43,8 @@ func TestAntigravitySignatureCacheDoesNotCrossCredentials(t *testing.T) {
 			executor := NewAntigravityExecutor(&config.Config{})
 			auth := func(id, project, token string) *cliproxyauth.Auth {
 				return &cliproxyauth.Auth{
-					ID: id,
+					ID:       id,
+					ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 					Metadata: map[string]any{
 						"access_token": token,
 						"expired":      time.Now().Add(time.Hour).Format(time.RFC3339),
