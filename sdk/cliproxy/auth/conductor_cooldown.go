@@ -1708,6 +1708,18 @@ func (m *Manager) markWarmupResultOnce(ctx context.Context, result Result) {
 	// （shouldResumeModel/shouldSuspendModel/suspendReason/clearModelQuota/setModelQuota）已移除——其消费机制
 	// （registry SuspendClientModel/ResumeClientModel）已被上游 authSnapshot→upsertAuthResult→
 	// ApplyClientModelProjections（读 auth/model STATE）取代，分支只保留对 state/auth 的实际状态变更。
+	//
+	// ABBA-FIX（锁序统一）：取 credential mutation gate（lockAuthMutation）**必须在**
+	// beginPacingHistory 取 pacingMu **之前**。全局不变量是 gate → pacingMu → mu（见
+	// Register / updateInternalLockedWithOptions / removeInternal 三条生命周期 mutation
+	// 路径，均 lockAuthMutation 后再 m.pacingMu.Lock）。合并后本函数曾先 beginPacingHistory
+	// 取 pacingMu、再 lockAuthMutation 取 gate（pacingMu → gate），与生命周期路径构成
+	// ABBA：并发的凭据 mutation（持 gate 等 pacingMu）与 MarkResult（持 pacingMu 等 gate）
+	// 可真实死锁。fork a8ac0c20 的 markWarmupResultOnce 从不取 gate（只有 pacingMu → mu），
+	// gate 系上游 85225381d 引入；此处把 gate 提前以恢复统一锁序。释放仍是 LIFO
+	// （mu → pacingMu → gate，见 stale 早返回与正常结尾），无需改动。
+	releaseMutation := m.lockAuthMutation(result.AuthID)
+	defer releaseMutation()
 	pacingTxn := m.beginPacingHistory(result.AuthID, warmupExecutionSlotFromContext(ctx))
 	var authSnapshot *Auth
 	cooldownStateChanged := false
@@ -1716,8 +1728,6 @@ func (m *Manager) markWarmupResultOnce(ctx context.Context, result Result) {
 	// A 401 condemns the access token, except one a -and-cooldown rule matched: that only cools the credential.
 	rejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))
 
-	releaseMutation := m.lockAuthMutation(result.AuthID)
-	defer releaseMutation()
 	m.mu.Lock()
 	if auth, ok := m.auths[result.AuthID]; ok && auth != nil {
 		if isStaleExecutionResult(result, auth) {

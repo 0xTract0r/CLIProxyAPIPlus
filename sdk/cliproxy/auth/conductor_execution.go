@@ -1580,13 +1580,14 @@ selectionLoop:
 				if okAction && !isRequestStopError(errExec) && !isRequestScopedStop(action, okAction) {
 					errExec = wrapRequestScopedContinueError(errExec)
 				}
-				// Fork count_tokens endpoint-404 neutrality: some Anthropic-compatible
-				// upstreams lack the count_tokens route and return a generic 404; record
-				// for hooks/metrics without suspending a model still usable via messages.
-				// MarkResult/neutral stay on modelCtx so fork warmup budget accounting runs.
-				if isCountTokensEndpointNotFoundError(errExec, execReq.Model) {
-					m.recordAvailabilityNeutralResult(modelCtx, result)
-				} else if isResponsesCompactAvailabilityNeutralError(execOpts, errExec, result.Error) {
+				// Chat/execute path (count=false) hits the ordinary messages endpoint, so a
+				// generic 404/501 here is a real upstream failure that must MarkResult and
+				// cool the model — NOT the count_tokens endpoint-404 neutrality, which is
+				// only correct for executeCountMixedOnce (fork a8ac0c20's execute path has
+				// no isCountTokensEndpointNotFoundError branch; keeping it here let a
+				// messages 404 escape model suspension). The responses/compact neutral case
+				// remains its own distinct upstream-availability carve-out.
+				if isResponsesCompactAvailabilityNeutralError(execOpts, errExec, result.Error) {
 					m.recordAvailabilityNeutralResult(execCtx, result)
 				} else {
 					m.MarkResult(modelCtx, result)
@@ -1688,6 +1689,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 	lastAttemptedAuthID := ""
 	var lastErr error
 	var upstreamErr error
+selectionLoop:
 	for {
 		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials {
 			if lastErr != nil {
@@ -1722,6 +1724,10 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 
 		entry := logEntryWithRequestID(ctx)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
+		// Fork warmup send-serial: snapshot at selection so a later warmup
+		// reselect can tell whether this credential was re-dispatched in the
+		// same serial and clear the right tried/attempted bookkeeping.
+		selectionSerial := warmupSendSerial(ctx)
 		tried[auth.ID] = struct{}{}
 		execCtx := ctx
 		execCtx = m.WithAuthTransport(execCtx, auth)
@@ -1731,6 +1737,12 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		execCtx = m.newUpstreamAttemptContext(execCtx)
 
 		models, pooled, aliasResult, routing := m.preparedExecutionModelsWithAliasForRequest(execCtx, auth, routeModel, pickOpts.Headers)
+		// Fork warmup resume: filter the prepared model list down to the models
+		// this warming credential is still allowed to resume on.
+		models, resumeErr := warmupResumeModels(ctx, auth.ID, models)
+		if resumeErr != nil {
+			return cliproxyexecutor.Response{}, resumeErr
+		}
 		if len(models) == 0 {
 			continue
 		}
@@ -1825,6 +1837,27 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				return cliproxyexecutor.Response{}, errIntercept
 			}
 			execReq = attachResolvedExecutionModelInfo(routing, execReq, auth, routeModel, upstreamModel, restoreExecutionModel)
+			// Fork warmup admission: gate the count attempt through the warmup/pacing
+			// slot so warming (养号) credentials stay rate-shaped and reselect cleanly.
+			// count=true preserves the strict-slot gate, first-production-anchor
+			// suppression and codex-exhausted-header cooling that the direct
+			// executor.CountTokens path dropped (regression vs fork a8ac0c20).
+			slot, target, admissionErr := m.admitWarmupExecution(execCtx, auth, routeModel, execOpts)
+			if admissionErr != nil {
+				if isWarmupAdmissionReselect(admissionErr) {
+					warmupSetModelResume(ctx, auth.ID, upstreamModel)
+					delete(tried, auth.ID)
+					if warmupSendSerial(ctx) == selectionSerial {
+						delete(tried, auth.ID)
+						delete(attempted, auth.ID)
+					}
+					if authErr != nil {
+						lastErr = authErr
+					}
+					continue selectionLoop
+				}
+				return cliproxyexecutor.Response{}, admissionErr
+			}
 			var activeAuth atomic.Pointer[Auth]
 			activeAuth.Store(auth)
 			syncActiveAuth := func() {
@@ -1841,13 +1874,16 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					},
 				})
 			}
-			execCtx = refreshExecCtx(syncMetadataSessionToContext(execCtx, execOpts.Metadata))
+			execCtx = refreshExecCtx(withUpstreamAttemptProvider(syncMetadataSessionToContext(execCtx, execOpts.Metadata), provider))
+			modelCtx := m.pacingExecutionContext(withWarmupExecutionSlot(execCtx, slot), auth.ID)
+			defer slot.close(modelCtx)
+			defer m.finishPacingCall(modelCtx)
 			executionSeq := m.nextExecutionSeq()
 			startExec := time.Now()
 			var preRefreshExecErr error
-			resp, errExec := executor.CountTokens(execCtx, auth, execReq, execOpts)
+			resp, errExec := m.executePacingAttempt(modelCtx, executor, auth, execReq, execOpts, routeModel, true)
 			syncActiveAuth()
-			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
+			errExec = markUpstreamExecutionAttemptFromContext(modelCtx, errExec)
 			durationExec := time.Since(startExec)
 			if errExec != nil {
 				if errCtx := execCtx.Err(); errCtx != nil {
@@ -1861,13 +1897,17 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					activeAuth.Store(auth)
 					publishSelectedAuthMetadata(execOpts.Metadata, auth)
 					didRefreshOnUnauthorized = true
-					execCtx = refreshExecCtx(m.newUpstreamAttemptContext(execCtx))
-					execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
+					// Fork pacing retry: reuse the same pacing/warmup slot context so the
+					// single deferred finishPacingCall stays balanced, and layer a fresh
+					// upstream attempt tracker so the retry is marked/timed as its own
+					// attempt. pacingKeepPrevious preserves the pre-refresh failure.
+					retryCtx := withUpstreamAttemptProvider(m.newUpstreamAttemptContext(modelCtx), provider)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
-					resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
+					resp, errExec = m.executePacingAttempt(retryCtx, executor, auth, execReq, execOpts, routeModel, true)
+					errExec = pacingKeepPrevious(errExec, preRefreshExecErr)
 					syncActiveAuth()
-					errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
+					errExec = markUpstreamExecutionAttemptFromContext(retryCtx, errExec)
 					durationRetry := time.Since(startRetry)
 					if errExec != nil {
 						warnLogUpstreamFailure(execCtx, entry, provider, upstreamModel, auth, durationRetry, errExec)
@@ -1879,6 +1919,27 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				} else {
 					warnLogUpstreamFailure(execCtx, entry, provider, upstreamModel, auth, durationExec, errExec)
 				}
+			}
+			// Fork pacing local handling: surface pacing-context cancellation and
+			// local (warmup/pacing) rejections before errExec is treated as an upstream
+			// result; reselect warming (养号) credentials cleanly.
+			if target && modelCtx.Err() != nil {
+				return cliproxyexecutor.Response{}, modelCtx.Err()
+			}
+			if local, rejected := pacingLocalError(errExec); rejected {
+				slot.close(modelCtx)
+				if isWarmupAdmissionReselect(local) {
+					warmupSetModelResume(ctx, auth.ID, upstreamModel)
+					if authErr != nil {
+						lastErr = authErr
+					}
+					delete(tried, auth.ID)
+					if warmupSendSerial(ctx) == selectionSerial {
+						delete(attempted, auth.ID)
+					}
+					continue selectionLoop
+				}
+				return cliproxyexecutor.Response{}, local
 			}
 			if errCancel := claudeOAuthRequestCancellation(execCtx, auth, errExec); errCancel != nil {
 				return cliproxyexecutor.Response{}, errCancel
@@ -1899,15 +1960,17 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				if okAction && !isRequestStopError(errExec) && !isRequestScopedStop(action, okAction) {
 					errExec = wrapRequestScopedContinueError(errExec)
 				}
+				// MarkResult/neutral stay on modelCtx so fork warmup budget accounting runs.
 				if isCountTokensEndpointNotFoundError(errExec, execReq.Model) && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) {
-					m.recordAvailabilityNeutralResult(execCtx, result)
+					m.recordAvailabilityNeutralResult(modelCtx, result)
 				} else {
 					if isCredentialScopedError(errExec) {
 						result.CredentialScope = true
 					}
-					m.MarkResult(execCtx, result)
+					m.MarkResult(modelCtx, result)
 					errExec = annotateTrustedRetryAfterByHint(errExec)
 				}
+				slot.close(modelCtx)
 				if hasUpstreamExecutionAttempt(errExec) {
 					syncPreferredUpstreamError(&upstreamErr, errExec)
 				} else if preRefreshExecErr != nil {
@@ -1935,7 +1998,15 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				}
 				continue
 			}
-			m.MarkResult(execCtx, result)
+			// Fork codex proactive quota cooldown: if a successful codex response's
+			// quota headers already report the account exhausted, mark it so the auth
+			// cools down and rotates off before it starts returning 429s.
+			if retryAfter := quotaRetryAfterFromHeadersNow(provider, resp.Headers); retryAfter != nil {
+				result.QuotaExceeded = true
+				result.RetryAfter = retryAfter
+			}
+			m.MarkResult(modelCtx, result)
+			slot.close(modelCtx)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
 			return resp, nil
