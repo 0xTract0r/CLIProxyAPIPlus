@@ -289,7 +289,19 @@ func (o *ClaudeAuth) WithUserAgent(userAgent string) *ClaudeAuth {
 	return o
 }
 
-func applyClaudeOAuthAxiosHeaders(req *http.Request) {
+// applyOAuthControlPlaneHeaders stamps the native Claude Code 2.1.220 OAuth
+// control-plane request shape on req (token exchange, refresh, profile and roles
+// all share it). The native client drives these calls through axios, so the
+// generic/default identity presents axios's User-Agent together with its fixed
+// Accept-Encoding, Connection: close and a one-shot (Close) request.
+//
+// When a per-account claude-cli identity is known (o.userAgent set via the
+// NewClaudeAuth* constructors or WithUserAgent), the request takes over that
+// account's serving User-Agent instead of the generic axios default, and drops
+// the explicit Accept-Encoding so the managed transport layer negotiates the
+// account's real value. Response decoding keys off the response Content-Encoding,
+// not this request header, so dropping it never loses the decode.
+func (o *ClaudeAuth) applyOAuthControlPlaneHeaders(req *http.Request) {
 	if req == nil {
 		return
 	}
@@ -299,6 +311,10 @@ func applyClaudeOAuthAxiosHeaders(req *http.Request) {
 	req.Header.Set("Accept-Encoding", "gzip, compress, deflate, br")
 	req.Header.Set("Connection", "close")
 	req.Close = true
+	if o != nil && strings.TrimSpace(o.userAgent) != "" {
+		req.Header.Set("User-Agent", o.userAgent)
+		req.Header.Del("Accept-Encoding")
+	}
 }
 
 // fetchOAuthControlPlaneJSON issues an Axios-shaped OAuth control-plane GET and
@@ -315,7 +331,7 @@ func (o *ClaudeAuth) fetchOAuthControlPlaneJSON(ctx context.Context, endpoint, a
 	if errRequest != nil {
 		return nil, fmt.Errorf("create Claude OAuth %s request: %w", label, errRequest)
 	}
-	applyClaudeOAuthAxiosHeaders(req)
+	o.applyOAuthControlPlaneHeaders(req)
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Cache-Control", "no-cache")
 
@@ -487,12 +503,12 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token request: %w", err)
 	}
-	// MERGE-DECISION: 保 fork 反关联 OAuth 头（UA 对齐 serving 身份），丢上游 applyClaudeOAuthAxiosHeaders
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if o.userAgent != "" {
-		req.Header.Set("User-Agent", o.userAgent)
-	}
+	// Present the native Claude Code 2.1.220 OAuth control-plane request shape
+	// (axios base: Accept */*, Accept-Encoding, Connection: close, Close). A known
+	// per-account claude-cli identity takes over the User-Agent so egress matches
+	// that account's serving identity. The authorization-code exchange carries no
+	// bearer token; the code itself authenticates it.
+	o.applyOAuthControlPlaneHeaders(req)
 
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
@@ -741,12 +757,10 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 	if err != nil {
 		return nil, fmt.Errorf("failed to create refresh request: %w", err)
 	}
-	// MERGE-DECISION: 保 fork 反关联 OAuth 头，丢上游 applyClaudeOAuthAxiosHeaders
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if o.userAgent != "" {
-		req.Header.Set("User-Agent", o.userAgent)
-	}
+	// Same native Claude Code 2.1.220 OAuth control-plane shape as the code
+	// exchange; the per-account claude-cli identity (when known) overrides the
+	// axios default User-Agent so refresh matches that account's serving identity.
+	o.applyOAuthControlPlaneHeaders(req)
 
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
@@ -789,20 +803,36 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 	if strings.TrimSpace(tokenResp.RefreshToken) == "" {
 		tokenResp.RefreshToken = refreshToken
 	}
+	// Seed identity from the refresh response account block, then let the
+	// companion profile lookup win where it carries non-empty identity. This
+	// mirrors ExchangeCodeForTokens so a refresh still persists the account email
+	// even when the advisory profile lookup is unavailable.
 	tokenData := &ClaudeTokenData{
-		AccessToken:  tokenResp.AccessToken,
-		RefreshToken: tokenResp.RefreshToken,
-		Expire:       time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
+		AccessToken:      tokenResp.AccessToken,
+		RefreshToken:     tokenResp.RefreshToken,
+		Email:            tokenResp.Account.EmailAddress,
+		AccountUUID:      tokenResp.Account.UUID,
+		OrganizationUUID: tokenResp.Organization.UUID,
+		OrganizationName: tokenResp.Organization.Name,
+		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
 	profile, errProfile := o.FetchOAuthProfile(ctx, tokenResp.AccessToken)
 	if errProfile != nil {
 		log.Warnf("fetch Claude OAuth profile after refresh: %v", errProfile)
 		return tokenData, nil
 	}
-	tokenData.Email = profile.Account.Email
-	tokenData.AccountUUID = profile.Account.UUID
-	tokenData.OrganizationUUID = profile.Organization.UUID
-	tokenData.OrganizationName = profile.Organization.Name
+	if value := strings.TrimSpace(profile.Account.Email); value != "" {
+		tokenData.Email = value
+	}
+	if value := strings.TrimSpace(profile.Account.UUID); value != "" {
+		tokenData.AccountUUID = value
+	}
+	if value := strings.TrimSpace(profile.Organization.UUID); value != "" {
+		tokenData.OrganizationUUID = value
+	}
+	if value := strings.TrimSpace(profile.Organization.Name); value != "" {
+		tokenData.OrganizationName = value
+	}
 	return tokenData, nil
 }
 
