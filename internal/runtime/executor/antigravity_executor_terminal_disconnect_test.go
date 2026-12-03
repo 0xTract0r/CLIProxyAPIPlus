@@ -62,6 +62,9 @@ func TestAntigravityStream_ClientDisconnectAfterTerminalChunkDoesNotReportFailur
 
 	result, errExecute := executor.ExecuteStream(ctx, &cliproxyauth.Auth{
 		ID: authID,
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -153,6 +156,9 @@ func TestAntigravityStream_ClientDisconnectPlainContextAfterTerminalChunkDoesNot
 
 	result, errExecute := executor.ExecuteStream(ctx, &cliproxyauth.Auth{
 		ID: authID,
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -241,6 +247,9 @@ func TestAntigravityStream_OpenAIChatCompletions_ClientDisconnectAfterStopChunkD
 
 	result, errExecute := executor.ExecuteStream(ctx, &cliproxyauth.Auth{
 		ID: authID,
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),

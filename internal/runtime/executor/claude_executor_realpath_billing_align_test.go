@@ -113,7 +113,20 @@ func recomputeExpectedCCH(t *testing.T, body []byte) string {
 	if err != nil {
 		t.Fatalf("zero cch: %v", err)
 	}
-	return fmt.Sprintf("%05x", xxHash64.Checksum(zeroedBody, claudeCCHSeed)&0xFFFFF)
+	// Match the real signer (signAnthropicMessagesBody): it normalizes the CCH hash
+	// input via normalizeClaudeCCHInput — empties model string values and omits
+	// dispatch-only members (max_tokens/fallbacks/fallback_credit_token) — BEFORE the
+	// xxHash64. A naive whole-body hash only agrees with the signer when the body has
+	// no normalizable fields; a real serving body carries a non-empty model and
+	// metadata.user_id, so the recompute must apply the same normalization to
+	// reproduce the exact bytes the signer hashes. This aligns the test oracle with
+	// the real algorithm; it does NOT weaken the cch binding (the recompute still
+	// hashes the full rewritten body, just through the signer's canonical view).
+	normalized, err := normalizeClaudeCCHInput(zeroedBody)
+	if err != nil {
+		t.Fatalf("normalize cch input: %v", err)
+	}
+	return fmt.Sprintf("%05x", xxHash64.Checksum(normalized, claudeCCHSeed)&0xFFFFF)
 }
 
 func ccVersionSegment(t *testing.T, body []byte) string {

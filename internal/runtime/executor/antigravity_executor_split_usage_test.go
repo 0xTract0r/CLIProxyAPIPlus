@@ -64,6 +64,9 @@ func TestAntigravityStreamFinalizesSplitTerminalUsageOnce(t *testing.T) {
 		RequestRetry: 1,
 	})
 	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -142,6 +145,9 @@ func TestAntigravityStreamReportsSplitTerminalUsage(t *testing.T) {
 	})
 	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{
 		ID: authID,
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),

@@ -49,6 +49,9 @@ func TestAntigravityExecutorExecuteStreamInteractionsEmitsDoneAfterSplitTerminal
 
 	executor := NewAntigravityExecutor(&config.Config{Antigravity: config.AntigravityConfig{}, RequestRetry: 1})
 	result, errExecute := executor.ExecuteStream(ctx, &cliproxyauth.Auth{
+		// ProxyURL "direct" is the allowed operator sentinel so the fail-close
+		// egress guard reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -167,6 +170,9 @@ func TestAntigravityExecutorExecuteStreamInteractionsNoTerminalOnReadError(t *te
 
 	executor := NewAntigravityExecutor(&config.Config{Antigravity: config.AntigravityConfig{}, RequestRetry: 1})
 	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{
+		// ProxyURL "direct" is the allowed operator sentinel so the fail-close
+		// egress guard reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),

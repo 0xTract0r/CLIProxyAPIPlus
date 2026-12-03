@@ -13,7 +13,7 @@ import (
 // resolved with an EMPTY in-memory observation map (the exact post-restart state)
 // and WITHOUT any global seeding, must floor its outbound to that persisted version
 // — as a COMPLETE atomic triple — instead of collapsing to the hardcoded floor
-// (2.1.211).
+// (2.1.321).
 //
 // This is distinct from:
 //   - Phase B startup aggregation (service.seedClaudeObservedHighWaterFromLoadedAuths),
@@ -35,7 +35,7 @@ func TestResolveClaudeDeviceProfile_ZeroInMemoryFloorsToOwnPersistedHighWaterTri
 	// authWithPersistedHighWater (defined in claude_device_high_water_reseed_test.go)
 	// persists pkg 0.80.0 / runtime v24.6.0 — both differ from the baseline default
 	// constants, so an atomic-triple lift is observable.
-	const persistedVersion = "2.1.230"
+	const persistedVersion = "2.1.330"
 	auth := authWithPersistedHighWater("acct-own-persisted", persistedVersion)
 
 	// Precondition: no live/global in-memory observation exists (cold post-restart).
@@ -46,7 +46,7 @@ func TestResolveClaudeDeviceProfile_ZeroInMemoryFloorsToOwnPersistedHighWaterTri
 	profile := ResolveClaudeDeviceProfile(auth, "", nil, &config.Config{})
 
 	if got := profile.VersionString(); got != persistedVersion {
-		t.Fatalf("version = %q, want own persisted high-water %q (per-account persisted read must lift above floor, not collapse to 2.1.211)", got, persistedVersion)
+		t.Fatalf("version = %q, want own persisted high-water %q (per-account persisted read must lift above floor, not collapse to 2.1.321)", got, persistedVersion)
 	}
 	// The whole software triple is adopted atomically from the SAME persisted
 	// observation, never spliced (high-water UA + stale baseline pkg/runtime).

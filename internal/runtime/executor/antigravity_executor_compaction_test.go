@@ -44,6 +44,9 @@ func TestAntigravityCompactionTriggerStreamGemini(t *testing.T) {
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-auth-test",
 		Provider: "antigravity",
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "test-token",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -123,6 +126,9 @@ func TestAntigravityCompactionTriggerStreamClaude(t *testing.T) {
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-auth-test",
 		Provider: "antigravity",
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "test-token",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -197,6 +203,9 @@ func TestAntigravityCompactionAltResponsesCompact(t *testing.T) {
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-auth-test",
 		Provider: "antigravity",
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "test-token",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -247,6 +256,9 @@ func TestAntigravityCompactionRejectsIncompleteSummary(t *testing.T) {
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-auth-incomplete-test",
 		Provider: "antigravity",
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "test-token",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -299,6 +311,9 @@ func TestAntigravityCompactionPreservesSummaryUsageDetails(t *testing.T) {
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-auth-usage-test",
 		Provider: "antigravity",
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "test-token",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -381,6 +396,9 @@ func TestAntigravityCompactionReplayNextTurn(t *testing.T) {
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-auth-test",
 		Provider: "antigravity",
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "test-token",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -501,6 +519,9 @@ func TestAntigravityCompactionSequentialCompactionPreservesContext(t *testing.T)
 	auth := &cliproxyauth.Auth{
 		ID:       "antigravity-auth-test",
 		Provider: "antigravity",
+		// fail-close egress needs an explicit proxy_url; "direct" is the allowed
+		// operator sentinel so this fixture reaches the loopback httptest upstream.
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "test-token",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),

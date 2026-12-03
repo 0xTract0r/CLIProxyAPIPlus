@@ -2910,12 +2910,29 @@ func applyCloakingInternalDoc(
 	if isExplicit {
 		turnOriginArgs = append(turnOriginArgs, "explicit_cache_mode")
 	}
+	// fork(anticorr): derive the regenerated billing cc_entrypoint from the inbound
+	// client UA via parseEntrypointFromUA (gated by config.NormalizeSdkCliEntrypointEnabled)
+	// instead of hardcoding "cli". This cloak system-block regeneration is the second
+	// cc_entrypoint write point besides the verbatim /v1/messages path
+	// (normalizeClaudeBillingEntrypoint); both must honor the same sdk-cli→cli fold
+	// switch so the body cc_entrypoint stays paired with the outbound UA parenthetical
+	// suffix (AlignClaudeDeviceProfileUserAgentSuffix, also gated). With the gate ON a
+	// genuine `claude -p`/Agent SDK client's sdk-cli entrypoint folds to cli on BOTH;
+	// with the gate OFF it is preserved verbatim (sdk-cli) on BOTH, restoring the
+	// self-consistent rollback behavior. Hardcoding "cli" folded unconditionally,
+	// diverging from the un-folded outbound UA suffix when the switch was disabled. The
+	// fork (a8ac0c20) derived this the same way via parseEntrypointFromUA(cfg, clientUA).
+	cloakClientUA := ""
+	if incomingHeaders != nil {
+		cloakClientUA = incomingHeaders.Get("User-Agent")
+	}
+	cloakEntrypoint := parseEntrypointFromUA(cfg, cloakClientUA)
 	checkSystemInstructionsWithSigningModeAtDoc(
 		doc,
 		settings.strictMode,
 		cchSigning,
 		billingVersion,
-		"cli",
+		cloakEntrypoint,
 		workload,
 		pinnedDate,
 		isSubagent,

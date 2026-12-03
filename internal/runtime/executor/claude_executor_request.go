@@ -1910,9 +1910,25 @@ func applyClaudeHeadersWithNativeProfile(
 			if errDeviceProfile != nil {
 				return errDeviceProfile
 			}
+			// Confirmed native clients keep the stable device-profile suffix plus their
+			// own (ordered) request-extension fields; ApplyClaudeDeviceProfileHeaders
+			// already merges the inbound UA, so no separate suffix mirroring is applied.
 			helps.ApplyClaudeDeviceProfileHeaders(r, deviceProfile, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
 		} else {
 			helps.ApplyClaudeDefaultDeviceProfileHeaders(r, cfg)
+			// fork(anticorr): for cloaked/unconfirmed clients the default device profile
+			// pins the outbound UA parenthetical suffix to a frozen "(external, cli)",
+			// ignoring the inbound entrypoint. Mirror that suffix onto the inbound
+			// claude-code client's "(USER_TYPE, ENTRYPOINT)" folded per
+			// config.NormalizeSdkCliEntrypointEnabled, so the outbound UA suffix stays
+			// paired with the body cc_entrypoint (parseEntrypointFromUA in
+			// applyCloakingInternalDoc / normalizeClaudeBillingEntrypoint on the verbatim
+			// path). Without this a `claude -p`/Agent SDK client with the switch off would
+			// emit cc_entrypoint=sdk-cli while the frozen UA suffix stayed cli — the exact
+			// UA/entrypoint divergence real claude-code never produces. The fork
+			// (a8ac0c20) applied this call after device-profile header application; the
+			// merge dropped it.
+			helps.AlignClaudeDeviceProfileUserAgentSuffix(cfg, r, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
 		}
 	} else {
 		helps.ApplyClaudeLegacyDeviceHeaders(r, incomingHeaders, cfg, confirmedClaudeCode)

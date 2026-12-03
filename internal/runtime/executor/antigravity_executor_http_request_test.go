@@ -447,6 +447,12 @@ func TestAntigravityHttpRequest_SetsHostAndCustomAuthHeaders(t *testing.T) {
 			"header:X-Custom-Header":  "val-secret",
 			"header:Host":             "custom.origin1.example",
 		})
+		// This subtest drives a real cross-origin redirect between two loopback
+		// httptest servers with no injected RoundTripper, so the fail-close egress
+		// guard would otherwise block it. "direct" is the allowed operator sentinel;
+		// it is scoped to this auth only (not the shared newAuth helper) so the
+		// RoundTripper-injecting sibling subtests keep their transport.
+		auth.ProxyURL = "direct"
 
 		req, errReq := http.NewRequest(http.MethodGet, origin1.URL+"/start", nil)
 		if errReq != nil {
