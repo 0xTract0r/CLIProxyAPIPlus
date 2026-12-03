@@ -31,10 +31,12 @@ func (m *Manager) UpdateAccountScheduling(ctx context.Context, id, index string,
 		return nil, err
 	}
 	updated.UpdatedAt = time.Now()
-	// Caller holds m.mu.Lock() (and pacingMu); use persistLocked so the store
-	// I/O runs with m.mu released. Raw persist re-acquires m.mu via RLock and
-	// would self-deadlock (sync.RWMutex is non-reentrant).
-	if err := m.persistLocked(context.WithValue(ctx, accountPolicyWriteKey{}, true), updated); err != nil {
+	// Caller holds m.mu.Lock() (and pacingMu); use persistLockedReleasePacingMu
+	// so the store I/O runs with BOTH m.mu and pacingMu released (fork persisted
+	// outside pacingMu). Raw persist re-acquires m.mu via RLock and would
+	// self-deadlock (sync.RWMutex is non-reentrant); plain persistLocked would
+	// keep pacingMu across a blocked Save and wedge unrelated mutations.
+	if err := m.persistLockedReleasePacingMu(context.WithValue(ctx, accountPolicyWriteKey{}, true), updated); err != nil {
 		m.mu.Unlock()
 		m.pacingMu.Unlock()
 		return nil, ErrAccountSchedulingPersist

@@ -1503,7 +1503,7 @@ selectionLoop:
 			executionSeq := m.nextExecutionSeq()
 			startExec := time.Now()
 			var preRefreshExecErr error
-			resp, errExec := m.executePacingAttempt(modelCtx, executor, auth, execReq, execOpts, routeModel, true)
+			resp, errExec := m.executePacingAttempt(modelCtx, executor, auth, execReq, execOpts, routeModel, false)
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(modelCtx, errExec)
 			durationExec := time.Since(startExec)
@@ -1526,7 +1526,7 @@ selectionLoop:
 					retryCtx := withUpstreamAttemptProvider(m.newUpstreamAttemptContext(modelCtx), provider)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
-					resp, errExec = m.executePacingAttempt(retryCtx, executor, auth, execReq, execOpts, routeModel, true)
+					resp, errExec = m.executePacingAttempt(retryCtx, executor, auth, execReq, execOpts, routeModel, false)
 					errExec = pacingKeepPrevious(errExec, preRefreshExecErr)
 					syncActiveAuth()
 					errExec = markUpstreamExecutionAttemptFromContext(retryCtx, errExec)

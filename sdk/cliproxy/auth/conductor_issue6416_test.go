@@ -647,8 +647,13 @@ func TestManager_Issue6416_DirectMarkResult_StaleCredentialVersionIgnored(t *tes
 
 	afterCurrent, _ := m.GetByID(authID)
 	ms := afterCurrent.ModelStates[model]
-	if ms == nil || !ms.Quota.Exceeded {
-		t.Fatalf("afterCurrent model state must be in quota cooldown after current MarkResult, got %+v", ms)
+	// F/U reconcile (fork anti-burn 429 classification): a bare 429 with no
+	// RetryAfter and no plan-quota marker (see resultIndicatesPlanQuota) cools the
+	// model transiently instead of flipping plan-level Quota.Exceeded. The subject
+	// of this test is credential-version handling: the current (v2) MarkResult must
+	// still APPLY its cooldown, while the stale (v1/v0) ones above were ignored.
+	if ms == nil || !ms.Unavailable || ms.Quota.Exceeded || ms.Quota.Reason != "transient" {
+		t.Fatalf("afterCurrent model state must be in transient cooldown after current MarkResult, got %+v", ms)
 	}
 }
 
@@ -861,10 +866,13 @@ func TestManager_Issue6416_NonSecretUpdate_PreservesVersionAndAppliesCooldown(t 
 	close(allowExecToFail)
 	<-reqDone
 
-	// Because secret was not replaced, 429 should cool down the credential.
+	// Because the secret was not replaced, the 429 result is not discarded as a
+	// stale-credential write and still cools the model. F/U reconcile (fork
+	// anti-burn 429 classification): a bare 429 (no RetryAfter / plan-quota marker)
+	// produces a transient model cooldown, not plan-level Quota.Exceeded.
 	finalAuth, _ := m.GetByID(authID)
 	ms := finalAuth.ModelStates[model]
-	if ms == nil || !ms.Quota.Exceeded {
-		t.Fatalf("expected model to be in quota cooldown when secrets were unchanged, got %+v", ms)
+	if ms == nil || !ms.Unavailable || ms.Quota.Exceeded || ms.Quota.Reason != "transient" {
+		t.Fatalf("expected model to be in transient cooldown when secrets were unchanged, got %+v", ms)
 	}
 }

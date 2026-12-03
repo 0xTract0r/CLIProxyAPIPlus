@@ -233,6 +233,28 @@ func (m *Manager) persistLocked(ctx context.Context, auth *Auth) error {
 	return err
 }
 
+// persistLockedReleasePacingMu behaves exactly like persistLocked, but also
+// releases pacingMu across the store I/O (re-acquiring it before m.mu so the
+// pacingMu->mu order is preserved). Lifecycle mutations (Register / update /
+// account-scheduling) hold pacingMu to serialize the warm-up pacing rebuild at
+// publication; the fork always persisted OUTSIDE pacingMu. A blocked Store.Save
+// must not keep pacingMu, or every unrelated credential mutation wedges on
+// m.pacingMu.Lock() (they all take pacingMu first) even after a reload is
+// canceled. Callers must hold both pacingMu and m.mu; both are held again on
+// return, so the post-save publication and early-return double-unlocks are
+// unchanged.
+func (m *Manager) persistLockedReleasePacingMu(ctx context.Context, auth *Auth) error {
+	before := auth.Clone()
+	saved := auth.Clone()
+	m.mu.Unlock()
+	m.pacingMu.Unlock()
+	err := m.persist(ctx, saved)
+	m.pacingMu.Lock()
+	m.mu.Lock()
+	mergeAuthSaveDelta(auth, before, saved, true)
+	return err
+}
+
 // mergeAuthSaveDelta handles all exported value fields, not a store-specific
 // allowlist. Map entries are independent fields; nested values are atomic.
 // Identity/version fields belong exclusively to the manager. Store-owned shared
