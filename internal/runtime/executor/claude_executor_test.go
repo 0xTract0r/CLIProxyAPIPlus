@@ -7477,6 +7477,7 @@ func TestResolveClaudeWirePolicy(t *testing.T) {
 		name      string
 		confirmed bool
 		mode      string
+		clientUA  string
 		wantCloak bool
 	}{
 		{name: "unknown auto", mode: "auto", wantCloak: true},
@@ -7485,11 +7486,18 @@ func TestResolveClaudeWirePolicy(t *testing.T) {
 		{name: "confirmed auto", confirmed: true, mode: "auto", wantCloak: false},
 		{name: "confirmed always", confirmed: true, mode: "always", wantCloak: false},
 		{name: "confirmed never", confirmed: true, mode: "never", wantCloak: false},
+		// fork(anticorr) a8ac0c20 ShouldCloak exclusion: a genuine claude-cli client
+		// is kept on the real serving path in auto mode even when unconfirmed (no
+		// X-App header), so it is never cloaked a second time. "always" still cloaks
+		// it; "never" already skips.
+		{name: "claude-cli auto not cloaked", mode: "auto", clientUA: "claude-cli/2.1.158 (external, cli)", wantCloak: false},
+		{name: "claude-cli always still cloaked", mode: "always", clientUA: "claude-cli/2.1.158 (external, cli)", wantCloak: true},
+		{name: "claude-cli never skips", mode: "never", clientUA: "claude-cli/2.1.158 (external, cli)", wantCloak: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			auth := &cliproxyauth.Auth{Metadata: map[string]any{"cloak_mode": test.mode}}
-			policy, _ := resolveClaudeWirePolicy(&config.Config{}, auth, "sk-ant-oat-test", test.confirmed)
+			policy, _ := resolveClaudeWirePolicy(&config.Config{}, auth, "sk-ant-oat-test", test.confirmed, test.clientUA)
 			if !policy.OAuth {
 				t.Fatal("resolveClaudeWirePolicy() OAuth = false, want true")
 			}
@@ -7808,8 +7816,8 @@ func TestClaudeOAuthMetadataSensitiveWordsReplaceAndDisabledCloaking(t *testing.
 			},
 		},
 	}
-	_, settings1 := resolveClaudeWirePolicy(&config.Config{}, authInvalid, "sk-ant-oat-invalid-cache-test", false)
-	_, settings2 := resolveClaudeWirePolicy(&config.Config{}, authInvalid, "sk-ant-oat-invalid-cache-test", false)
+	_, settings1 := resolveClaudeWirePolicy(&config.Config{}, authInvalid, "sk-ant-oat-invalid-cache-test", false, "")
+	_, settings2 := resolveClaudeWirePolicy(&config.Config{}, authInvalid, "sk-ant-oat-invalid-cache-test", false, "")
 	m1 := settings1.buildSensitiveWordMatcher()
 	m2 := settings2.buildSensitiveWordMatcher()
 	if m1 == nil || m1 != m2 {

@@ -1489,7 +1489,7 @@ func applyClaudeHeadersWithNativeProfile(
 	credentialUsesBearer := claudeCredentialUsesOAuth(auth, apiKey)
 	useAPIKey := !credentialUsesBearer
 	fp := resolveClaudeFingerprintPolicy(cfg, auth, apiKey)
-	wirePolicy, _ := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode)
+	wirePolicy, _ := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
 	if wirePolicy.Uncloak {
 		confirmedClaudeCode = false
 		helperProfile = false

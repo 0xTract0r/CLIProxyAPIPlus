@@ -96,13 +96,16 @@ func TestFarmVersionAlign_NonFarmStillFloorsUpToGlobal(t *testing.T) {
 	t.Cleanup(ResetClaudeDeviceProfileCache)
 	cfg := &config.Config{}
 
-	// Account X observes 2.1.300 → global high-water 2.1.300.
-	ResolveClaudeDeviceProfile(nonFarmClaudeAuth("normal-x"), "", claudeInboundHeaders("2.1.300"), cfg)
+	// Account X observes 2.1.350 → global high-water 2.1.350. The observed versions
+	// here sit ABOVE the frozen built-in floor (defaultClaudeFingerprintUserAgent,
+	// now 2.1.321); a below-floor global would be masked by the floor and this test
+	// could no longer tell "floored up to global" from "floored up to the floor".
+	ResolveClaudeDeviceProfile(nonFarmClaudeAuth("normal-x"), "", claudeInboundHeaders("2.1.350"), cfg)
 
-	// Account Y (zero own observations) presents 2.1.230 → must be floored up to 2.1.300.
-	got := ResolveClaudeDeviceProfile(nonFarmClaudeAuth("normal-y"), "", claudeInboundHeaders("2.1.230"), cfg).VersionString()
-	if got != "2.1.300" {
-		t.Fatalf("non-farm serving version = %q, want 2.1.300 (unify-to-high-water unchanged for shared accounts)", got)
+	// Account Y (zero own observations) presents 2.1.330 → must be floored up to 2.1.350.
+	got := ResolveClaudeDeviceProfile(nonFarmClaudeAuth("normal-y"), "", claudeInboundHeaders("2.1.330"), cfg).VersionString()
+	if got != "2.1.350" {
+		t.Fatalf("non-farm serving version = %q, want 2.1.350 (unify-to-high-water unchanged for shared accounts)", got)
 	}
 }
 
@@ -135,18 +138,23 @@ func TestFarmVersionAlign_ColdStartFallsBackToOwnNotGlobal(t *testing.T) {
 	cfg := &config.Config{}
 
 	// Another account sets a higher global.
-	ResolveClaudeDeviceProfile(nonFarmClaudeAuth("normal-high-global"), "", claudeInboundHeaders("2.1.300"), cfg)
+	ResolveClaudeDeviceProfile(nonFarmClaudeAuth("normal-high-global"), "", claudeInboundHeaders("2.1.360"), cfg)
 
 	farm := farmBoundClaudeAuth("farm-coldstart")
-	// Farm first observes its real container version 2.1.240 (cached).
-	if v := ResolveClaudeDeviceProfile(farm, "", claudeInboundHeaders("2.1.240"), cfg).VersionString(); v != "2.1.240" {
-		t.Fatalf("farm first observation = %q, want 2.1.240", v)
+	// Farm first observes its real container version 2.1.340 (cached). It is ABOVE
+	// the frozen built-in floor (defaultClaudeFingerprintUserAgent, now 2.1.321), so
+	// the cold-start normalize keeps it verbatim under the restored keep-if-above
+	// (monotonic high-water) rule instead of flooring it back down. (The separate
+	// candidate-path farm tests cover the below-floor container case, where the farm
+	// skips floor-up on the live candidate.)
+	if v := ResolveClaudeDeviceProfile(farm, "", claudeInboundHeaders("2.1.340"), cfg).VersionString(); v != "2.1.340" {
+		t.Fatalf("farm first observation = %q, want 2.1.340", v)
 	}
 	// A later request with no parseable inbound UA falls back to the account's own
-	// last profile, NOT the global 2.1.300.
+	// last profile, NOT the global 2.1.360.
 	got := ResolveClaudeDeviceProfile(farm, "", nil, cfg).VersionString()
-	if got != "2.1.240" {
-		t.Fatalf("farm cold-start fallback = %q, want own 2.1.240 (must NOT jump to global 2.1.300)", got)
+	if got != "2.1.340" {
+		t.Fatalf("farm cold-start fallback = %q, want own 2.1.340 (must NOT jump to global 2.1.360)", got)
 	}
 }
 

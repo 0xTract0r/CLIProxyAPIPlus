@@ -669,11 +669,22 @@ func pinClaudeDeviceProfilePlatform(profile, baseline ClaudeDeviceProfile) Claud
 	return profile
 }
 
-// normalizeClaudeDeviceProfile pins stabilized profiles to the configured platform
-// and replaces any software tuple that does not exactly match the measured baseline.
+// normalizeClaudeDeviceProfile keeps stabilized profiles pinned to the current
+// baseline platform and enforces the baseline software fingerprint as a FLOOR, not
+// an exact match. A cached/observed profile at or above the baseline is kept
+// verbatim (per-account monotonic high-water, only-up); only a profile strictly
+// BELOW the floor — or one with no parseable version — is lifted up to the
+// baseline. MERGE-DECISION: restore fork (a8ac0c20) keep-if-above. The upstream
+// meetsClaudeDeviceProfileBaseline exact-equality gate floored a ratcheted-up
+// high-water back DOWN to the floor (e.g. a farm cold-start whose cached 2.1.240
+// collapsed to the 2.1.211 floor), destroying the only-up invariant. The gate used
+// here (shouldUpgradeClaudeDeviceProfile(baseline, profile) == "baseline is higher
+// than profile") only rewrites when the profile is below the floor.
+// meetsClaudeDeviceProfileBaseline stays defined — it is still used by the upstream
+// resolveClaudeDeviceProfileHome path in claude_client_detection.go.
 func normalizeClaudeDeviceProfile(profile, baseline ClaudeDeviceProfile) ClaudeDeviceProfile {
 	profile = pinClaudeDeviceProfilePlatform(profile, baseline)
-	if !meetsClaudeDeviceProfileBaseline(profile, baseline) {
+	if profile.UserAgent == "" || !profile.hasVersion || shouldUpgradeClaudeDeviceProfile(baseline, profile) {
 		profile.UserAgent = baseline.UserAgent
 		profile.PackageVersion = baseline.PackageVersion
 		profile.RuntimeVersion = baseline.RuntimeVersion
@@ -711,9 +722,9 @@ func extractClaudeDeviceProfile(headers http.Header, cfg *config.Config) (Claude
 		OS:             firstNonEmptyHeader(headers, "X-Stainless-Os", baseline.OS),
 		Arch:           firstNonEmptyHeader(headers, "X-Stainless-Arch", baseline.Arch),
 		// keep-both: 保 fork 的 Source 追踪；version 取上游 userAgent.version（本函数无局部 version）
-		Source:         observedManagedHeaderProfileSource(),
-		version:        userAgent.version,
-		hasVersion:     true,
+		Source:     observedManagedHeaderProfileSource(),
+		version:    userAgent.version,
+		hasVersion: true,
 	}
 	return profile, true
 }

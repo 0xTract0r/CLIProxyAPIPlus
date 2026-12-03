@@ -2721,7 +2721,7 @@ func uncloakClaudeCodePayloadDoc(doc *ojson.Doc, confirmedClaudeCode bool) bool 
 	return changed
 }
 
-func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey string, confirmedClaudeCode bool) (claudeWirePolicy, claudeCloakSettings) {
+func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey string, confirmedClaudeCode bool, clientUserAgent string) (claudeWirePolicy, claudeCloakSettings) {
 	if auth != nil && auth.AuthKind() == cliproxyauth.AuthKindAPIKey {
 		cfg = cfg.ForAPIKey()
 	}
@@ -2796,6 +2796,22 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 		// Auto applies the CLI cloak only to real Claude OAuth credentials,
 		// explicit fingerprint-profile opt-ins, or credentials with explicit cloak
 		// settings. Other API keys and delegated providers keep the caller shape.
+		//
+		// MERGE-DECISION: restore fork (a8ac0c20) ShouldCloak exclusion of a genuine
+		// claude-cli client. In auto mode the fork gated the whole cloak system-block
+		// regeneration on helps.ShouldCloak(cloakMode, clientUA), which returns false
+		// for any "claude-cli" User-Agent. The upstream policy dropped the UA check
+		// and cloaked an unconfirmed real claude-cli (no X-App header) solely because
+		// the credential is OAuth (fp.ProfileClaudeCodeCLI) — re-cloaking a real
+		// client floors its billing cc_version to the frozen default and rebuilds the
+		// system block even though the client already carries a correct identity, the
+		// exact real-path tell the fork avoids. The request then follows the real
+		// serving path (ShouldCloak=false) where alignRealPathBillingVersion handles
+		// any below-high-water floor. "always" still cloaks claude-cli;
+		// "never"/"uncloak" already skip; confirmed native already returned above.
+		if helps.IsClaudeCodeClient(clientUserAgent) {
+			policy.Cloak = false
+		}
 	}
 	return policy, settings
 }
@@ -2850,7 +2866,12 @@ func applyCloakingInternalDoc(
 	if doc == nil {
 		return false, false, nil
 	}
-	policy, settings := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode)
+	// Resolve the inbound client User-Agent (gin request header or context headers)
+	// so resolveClaudeWirePolicy can keep a genuine claude-cli client on the real
+	// serving path instead of cloaking it a second time (fork a8ac0c20 ShouldCloak
+	// exclusion). resolveIncomingClaudeHeaders is nil-safe and returns a fresh map.
+	cloakPolicyClientUA := resolveIncomingClaudeHeaders(ctx, helps.IncomingHeadersFromContext(ctx)).Get("User-Agent")
+	policy, settings := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode, cloakPolicyClientUA)
 	if !policy.Cloak {
 		changed := false
 		if policy.Uncloak {
