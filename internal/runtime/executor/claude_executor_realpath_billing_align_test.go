@@ -347,6 +347,9 @@ func runRealPathExecuteCapture(t *testing.T, align *bool, apiKey string, payload
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "align-real-path-exec", Attributes: map[string]string{
 		"api_key":  apiKey,
 		"base_url": server.URL,
+	}, Metadata: map[string]any{
+		// Synthetic account UUID for the credential metadata rebuild; fixture-only.
+		"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 	}}
 	ctx := ginContextWithUA("claude-cli/" + realPathClientVersion + " (external, cli)")
 	if _, err := executor.Execute(ctx, auth, cliproxyexecutor.Request{
@@ -440,6 +443,9 @@ func TestClaudeExecutorExecuteStream_RealPathFloorsBodyBillingVersionWhenEnabled
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "align-real-path-stream", Attributes: map[string]string{
 		"api_key":  "sk-ant-oat-real-path-stream",
 		"base_url": server.URL,
+	}, Metadata: map[string]any{
+		// Synthetic account UUID for the credential metadata rebuild; fixture-only.
+		"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 	}}
 	ctx := ginContextWithUA("claude-cli/" + realPathClientVersion + " (external, cli)")
 	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{

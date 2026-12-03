@@ -69,6 +69,11 @@ func runRealPathServingCapture(t *testing.T, stabilize, align bool, inboundUA, a
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "realpath-consistency", Attributes: map[string]string{
 		"api_key":  apiKey,
 		"base_url": server.URL,
+	}, Metadata: map[string]any{
+		// Synthetic (non-real) account UUID so the serving path's upstream credential
+		// metadata rebuild (applyClaudeCredentialMetadata) has the account_uuid it now
+		// requires. Fixture-only; does not relax the main-package enforcement.
+		"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 	}}
 	ctx := ginContextWithUA(inboundUA)
 	if _, err := executor.Execute(ctx, auth, cliproxyexecutor.Request{

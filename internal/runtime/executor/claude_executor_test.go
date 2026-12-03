@@ -4049,6 +4049,10 @@ func TestClaudeExecutor_MessagesEntrypointMatchesUserAgentInAutoCloakMode(t *tes
 				"cloak_mode":  "auto", // real claude-cli clients are intentionally NOT cloaked here
 				"tool_prefix": "disabled",
 			},
+			Metadata: map[string]any{
+				// Synthetic account UUID for the credential metadata rebuild; fixture-only.
+				"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			},
 		}
 		ctx := contextWithGinHeaders(map[string]string{
 			"User-Agent":                  inboundUA,
