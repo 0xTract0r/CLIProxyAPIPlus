@@ -128,6 +128,19 @@ func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 		proxyURL = strings.TrimSpace(cfg.ProxyURL)
 	}
 
+	// The "direct"/"none" sentinels mean intentional direct egress, not a proxy. When
+	// the caller also injected an explicit context RoundTripper (a deliberate
+	// per-request transport decision, e.g. the per-account transport from
+	// WithAuthTransport or a test mock), honor that RoundTripper instead of building a
+	// fresh direct transport that would ignore it. This mirrors the empty-proxy context
+	// path below: an explicit context RoundTripper always wins over an accidental direct
+	// dialer. Without a context RoundTripper the sentinel still builds a direct transport.
+	if proxyURL != "" && hasContextRoundTripper(ctx) {
+		if setting, errParse := proxyutil.Parse(proxyURL); errParse == nil && setting.Mode == proxyutil.ModeDirect {
+			proxyURL = ""
+		}
+	}
+
 	// Global egress guard. When an account-scoped request resolves to no proxy at
 	// all (empty) OR to a present-but-invalid proxy_url, the fall-through below
 	// would build a direct transport (the utls dialer defaults to proxy.Direct, and

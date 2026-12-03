@@ -71,6 +71,7 @@ func TestAntigravityIssue7814_ValidationRequiredClosesIdleTransports(t *testing.
 	newAuth := func(id, baseURL string) *cliproxyauth.Auth {
 		return &cliproxyauth.Auth{
 			ID:         id,
+			ProxyURL:   "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 			Provider:   "antigravity",
 			Attributes: map[string]string{"base_url": baseURL},
 			Metadata: map[string]any{
@@ -258,6 +259,7 @@ func TestAntigravityIssue7814_ValidationRequiredBlocksSiblingModelInManager(t *t
 	mgr := cliproxyauth.NewManager(nil, &cliproxyauth.RoundRobinSelector{}, nil)
 	cred := &cliproxyauth.Auth{
 		ID:       "ag-issue7814-sibling",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider: "antigravity",
 		Status:   cliproxyauth.StatusActive,
 		Metadata: map[string]any{

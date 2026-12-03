@@ -77,6 +77,7 @@ func TestClaudeExecutor_CloakedOAuthOmitsServerSideFallbackByDefault_Issue7440(t
 
 					auth := &cliproxyauth.Auth{
 						ID:       "oauth-issue-7440-" + model,
+						ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 						Metadata: claudeOAuthTestMetadata(),
 						Attributes: map[string]string{
 							"api_key":    "sk-ant-oat-issue-7440",
@@ -183,6 +184,7 @@ func TestClaudeExecutor_ServerSideFallbackOptInAndPayloadFilter_Issue7440(t *tes
 
 	auth := &cliproxyauth.Auth{
 		ID:       "oauth-optin-7440",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":    "sk-ant-oat-optin-7440",
@@ -239,6 +241,7 @@ func TestClaudeExecutor_DefaultNoFallbackPreservesCallerFallbackAndRefusalTransp
 
 	auth := &cliproxyauth.Auth{
 		ID:       "oauth-caller-fb-7440",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":    "sk-ant-oat-caller-fb-7440",
@@ -283,6 +286,7 @@ func TestClaudeExecutor_DefaultNoFallbackPreservesCallerFallbackAndRefusalTransp
 
 	refusalAuth := &cliproxyauth.Auth{
 		ID:       "oauth-refusal-7440",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":    "sk-ant-oat-refusal-7440",
@@ -348,6 +352,7 @@ func TestClaudeExecutor_OpenAIResponsesSurfacesServingModelAndFallbackWhenOptedI
 
 	auth := &cliproxyauth.Auth{
 		ID:       "oauth-responses-fb-7440",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":    "sk-ant-oat-responses-fb-7440",

@@ -1642,9 +1642,24 @@ func applyClaudeHeadersWithNativeProfile(
 		for _, beta := range extraBetas {
 			threadCapabilities = withClaudeBetaAppended(threadCapabilities, beta)
 		}
-		// Keep required protocol additions after the client-declared capabilities.
-		for _, beta := range strings.Split(baseBetas, ",") {
-			threadCapabilities = withClaudeBetaAppended(threadCapabilities, beta)
+		// An explicit speed=fast request keeps its own protocol beta as a derived
+		// client capability. It must survive even when the wire policy flips to the CLI
+		// profile and the baseBetas fingerprint baseline is no longer appended below.
+		if strings.EqualFold(strings.TrimSpace(ojson.GetBytesNoCopy(body, "speed").String()), "fast") {
+			threadCapabilities = withClaudeBetaAppended(threadCapabilities, claudeFastModeBeta)
+		}
+		// Keep required protocol additions after the client-declared capabilities,
+		// but only in caller-owned mode. When the wire policy flips an unconfirmed,
+		// UA-less caller to the CLI profile, baseBetas is the full claudeCodeCLIBetas
+		// fingerprint baseline rather than the caller's declared stable profile.
+		// Injecting that baseline into a caller-declared Thread over-expands its
+		// capabilities and breaks Thread's "anthropic-beta must stay identical across
+		// turns" contract, so a declared Thread preserves exactly what the client
+		// declared (plus OAuth/advisor protocol additions handled separately).
+		if preserveCallerFingerprint {
+			for _, beta := range strings.Split(baseBetas, ",") {
+				threadCapabilities = withClaudeBetaAppended(threadCapabilities, beta)
+			}
 		}
 		if advisorNeeded {
 			threadCapabilities = withClaudeAdvisorToolBeta(threadCapabilities)

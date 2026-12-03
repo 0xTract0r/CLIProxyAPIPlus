@@ -513,10 +513,32 @@ func antigravityCredentialScope(prefix, secret string) string {
 // requests instead of forcing a fresh TCP + TLS handshake every time.
 func newAntigravityHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) (clientOut *http.Client) {
 	defer func() { clientOut = httptransport.Decorate(ctx, clientOut) }()
+	proxyURL := antigravityProxyURL(ctx, cfg, auth)
+	// The "direct"/"none" sentinels are an intentional operator direct-egress choice,
+	// not a real proxy. Route them through the credential's base keep-alive pool
+	// (antigravityBaseTransport), exactly like a plain direct account, instead of
+	// spawning a distinct proxy-keyed pool ({credential, proxy:"direct"}) that no base
+	// lookup shares. An explicitly injected context RoundTripper still wins so
+	// per-request transport injection (and tests) keep working; a *http.Transport is
+	// forced to HTTP/1.1 to preserve the Antigravity fingerprint, mirroring the
+	// NewProxyAwareHTTPClient fall-through below.
+	if antigravityDirectEgressSentinel(proxyURL) {
+		if rt, ok := ctx.Value("cliproxy.roundtripper").(http.RoundTripper); ok && rt != nil {
+			transport, isTransport := rt.(*http.Transport)
+			if !isTransport {
+				return &http.Client{Transport: rt, Timeout: timeout}
+			}
+			if transport == nil {
+				transport = antigravityBaseTransport
+			}
+			return &http.Client{Transport: antigravityHTTP11Transport(auth, transport, cfg), Timeout: timeout}
+		}
+		return &http.Client{Transport: antigravityHTTP11Transport(auth, antigravityBaseTransport, cfg), Timeout: timeout}
+	}
 	// Native Antigravity reuses one transport across requests. Opt into a
 	// credential-scoped proxy transport only here so other providers keep their
 	// existing lifecycle and different OAuth identities remain isolated.
-	if proxyURL := antigravityProxyURL(ctx, cfg, auth); proxyURL != "" {
+	if proxyURL != "" {
 		if transport := antigravityProxiedHTTP11Transport(auth, proxyURL, cfg); transport != nil {
 			return &http.Client{Transport: transport, Timeout: timeout}
 		}
@@ -547,6 +569,20 @@ func newAntigravityHTTPClient(ctx context.Context, cfg *config.Config, auth *cli
 	}
 	client.Transport = antigravityHTTP11Transport(auth, transport, cfg)
 	return client
+}
+
+// antigravityDirectEgressSentinel reports whether a resolved proxy setting is the
+// explicit "direct"/"none" operator sentinel, which means intentional direct egress
+// rather than routing through a proxy. These sentinels must share the credential's
+// base keep-alive pool instead of a distinct proxy-keyed pool. An empty setting is not
+// a sentinel: it stays subject to the fail-closed egress guard in
+// NewProxyAwareHTTPClient.
+func antigravityDirectEgressSentinel(proxyURL string) bool {
+	if strings.TrimSpace(proxyURL) == "" {
+		return false
+	}
+	setting, err := proxyutil.Parse(proxyURL)
+	return err == nil && setting.Mode == proxyutil.ModeDirect
 }
 
 func antigravityProxyURL(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) string {

@@ -435,10 +435,12 @@ func TestClaudeExecutorStreamErrorEventDoesNotCommitContinuityAndMarksFailed(t *
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
-	}}
+	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
+		Attributes: map[string]string{
+			"api_key":  "key-123",
+			"base_url": server.URL,
+		}}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -166,7 +166,7 @@ func TestClaudeThreadManagerRoutesToOriginalCredential(t *testing.T) {
 						if !sameKey {
 							key += fmt.Sprint(i)
 						}
-						auth := &cliproxyauth.Auth{ID: fmt.Sprintf("%s-%d", caller, i), Provider: "claude", Attributes: map[string]string{"api_key": key}}
+						auth := &cliproxyauth.Auth{ID: fmt.Sprintf("%s-%d", caller, i), ProxyURL: "direct", Provider: "claude", Attributes: map[string]string{"api_key": key}}
 						registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: "claude-opus-5"}})
 						t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
 						if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {

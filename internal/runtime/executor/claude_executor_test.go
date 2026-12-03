@@ -1317,7 +1317,7 @@ func TestClaudeExecutor_ConfirmedVSCodeAgentSDKRequestPreservesIdentity(t *testi
 	}
 	stabilize := true
 	executor := NewClaudeExecutor(&config.Config{ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{StabilizeDeviceProfile: &stabilize}})
-	auth := &cliproxyauth.Auth{ID: "auth-vscode-agent-sdk", Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ID: "auth-vscode-agent-sdk", ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-vscode-agent-sdk",
 		"base_url": server.URL,
 	}}
@@ -1374,7 +1374,7 @@ func TestClaudeExecutor_CopiedVSCodeAgentSDKHeadersWithoutMetadataAreCloaked(t *
 
 	payload := []byte(`{"model":"claude-opus-5","system":"spoofed-system","messages":[{"role":"user","content":"x"}]}`)
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":    "key-spoofed-client",
 		"base_url":   server.URL,
 		"cloak_mode": "always",
@@ -1478,6 +1478,7 @@ func TestClaudeExecutor_ConfirmedVSCodeOAuthPreservesToolNames(t *testing.T) {
 	}
 	executor := NewClaudeExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-native-vscode",
 			"base_url": server.URL,
@@ -1556,7 +1557,8 @@ func TestClaudeExecutor_ConfirmedSDKTSAgentSDKRequestPassesThroughWithRealProfil
 	deviceIDs := []string{"0000000000000000000000000000000000000000000000000000000000000000"}
 	executor := NewClaudeExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
-		ID: "auth-sdk-ts-oauth",
+		ID:       "auth-sdk-ts-oauth",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-native-sdk-ts",
 			"base_url": server.URL,
@@ -3001,7 +3003,8 @@ func TestClaudeExecutor_CountTokensUpstreamCloakNeverPreservesCustomTool(t *test
 		"0000000000000000000000000000000000000000000000000000000000000000",
 	}
 	auth := &cliproxyauth.Auth{
-		ID: "oauth-never-count-tokens",
+		ID:       "oauth-never-count-tokens",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-never-count-tokens",
 			"base_url": server.URL,
@@ -3044,7 +3047,8 @@ func TestClaudeExecutor_CountTokensUpstreamConfirmedVSCodePreservesCustomTool(t 
 
 	executor := NewClaudeExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
-		ID: "oauth-mcp-native-count-tokens",
+		ID:       "oauth-mcp-native-count-tokens",
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-mcp-native-count-tokens",
 			"base_url": server.URL,

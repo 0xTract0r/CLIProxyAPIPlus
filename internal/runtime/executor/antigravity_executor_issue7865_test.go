@@ -19,6 +19,7 @@ import (
 func newIssue7865TestAuth(id string) *cliproxyauth.Auth {
 	return &cliproxyauth.Auth{
 		ID:       id,
+		ProxyURL: "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider: "antigravity",
 		Metadata: map[string]any{
 			"access_token":  "token-" + id,

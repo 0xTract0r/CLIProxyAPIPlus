@@ -35,6 +35,7 @@ const antigravityRateLimitNoRetryInfoSSEFrame = `{"error":{"code":429,"message":
 func newIssue7821TestAuth(id, baseURL string) *cliproxyauth.Auth {
 	return &cliproxyauth.Auth{
 		ID:         id,
+		ProxyURL:   "direct", // operator sentinel: allow fail-close direct egress to the loopback mock
 		Provider:   "antigravity",
 		Attributes: map[string]string{"base_url": baseURL},
 		Metadata: map[string]any{
