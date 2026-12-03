@@ -29,10 +29,10 @@
 #   上游重构导致路径迁移时同步更新路径,而不是删掉这条守护。
 
 # === 反关联/指纹核心符号(21) ===
-反关联-uTLS客户端	NewUtlsHTTPClient	symbol	^func NewUtlsHTTPClient\(	internal/runtime/executor/helps/utls_client.go
-反关联-uTLS客户端	NewUtlsHTTPClientForProfile	symbol	^func NewUtlsHTTPClientForProfile\(	internal/runtime/executor/helps/utls_client.go
-反关联-uTLS客户端	utlsProtectedHosts	symbol	^var utlsProtectedHosts 	internal/runtime/executor/helps/utls_client.go
-反关联-Codex指纹	CodexRustlsClientHelloProfileID	symbol	^const CodexRustlsClientHelloProfileID 	internal/runtime/executor/helps/utls_client.go
+反关联-uTLS客户端	NewUtlsHTTPClient	symbol	^func NewUtlsHTTPClient\(	internal/runtime/executor/helps/utls_client_shim.go
+反关联-uTLS客户端	NewUtlsHTTPClientForProfile	symbol	^func NewUtlsHTTPClientForProfile\(	internal/runtime/executor/helps/utls_client_shim.go
+反关联-uTLS客户端	utlsProtectedHosts	symbol	^var utlsProtectedHosts 	internal/runtime/executor/helps/utlsclient/utls_client.go
+反关联-Codex指纹	CodexRustlsClientHelloProfileID	symbol	^const CodexRustlsClientHelloProfileID 	internal/runtime/executor/helps/utlsclient/utls_client.go
 反关联-设备指纹注入	InjectAccountDeviceID	symbol	^func InjectAccountDeviceID\(	internal/runtime/executor/helps/synthetic_device_id.go
 反关联-Claude设备画像	resolveClaudeDeviceProfileForRequest	symbol	^func resolveClaudeDeviceProfileForRequest\(	internal/runtime/executor/claude_executor_request.go
 反关联-Claude设备画像	applyClaudeManagedHeaders	symbol	^func applyClaudeManagedHeaders\(	internal/runtime/executor/claude_executor_request.go
@@ -41,7 +41,7 @@
 反关联-真实路径计费对齐	firstNonMetaUserMessageText	symbol	^func firstNonMetaUserMessageText\(	internal/runtime/executor/claude_executor_cloaking.go
 反关联-真实路径计费对齐	fingerprintSalt	pattern	^const fingerprintSalt = "59cf53e54c78"	internal/runtime/executor/claude_executor_cloaking.go
 反关联-代理留白拦截	blockingRoundTripper	symbol	^type blockingRoundTripper struct	internal/runtime/executor/helps/proxy_helpers.go
-反关联-OAuth刷新传输	NewOAuthRefreshUtlsHTTPClient	symbol	^func NewOAuthRefreshUtlsHTTPClient\(	internal/runtime/executor/helps/utls_client.go
+反关联-OAuth刷新传输	NewOAuthRefreshUtlsHTTPClient	symbol	^func NewOAuthRefreshUtlsHTTPClient\(	internal/runtime/executor/helps/utlsclient/utls_client.go
 反关联-管理API出站	apiCallUtlsRoundTripper	symbol	^func \(h \*Handler\) apiCallUtlsRoundTripper\(	internal/api/handlers/management/api_tools.go
 反关联-TLS探针	RunProviderTLSProbe	symbol	^func RunProviderTLSProbe\(	internal/runtime/executor/helps/provider_tls_probe.go
 反关联-TLS探针	CaptureSyntheticProviderSNIEvidence	symbol	^func CaptureSyntheticProviderSNIEvidence\(	internal/runtime/executor/helps/tls_evidence_capture.go
@@ -158,7 +158,7 @@ fork文件-反关联支撑	tls_evidence_capture.go	file	-	internal/runtime/execu
 fork文件-反关联支撑	codex_client_profile.go	file	-	internal/runtime/executor/helps/codex_client_profile.go
 fork文件-反关联支撑	synthetic_device_id.go	file	-	internal/runtime/executor/helps/synthetic_device_id.go
 fork文件-反关联支撑	claude_device_profile.go	file	-	internal/runtime/executor/helps/claude_device_profile.go
-fork文件-反关联支撑	utls_client.go	file	-	internal/runtime/executor/helps/utls_client.go
+fork文件-反关联支撑	utls_client.go	file	-	internal/runtime/executor/helps/utlsclient/utls_client.go
 fork文件-反关联支撑	transport_profile.go	file	-	internal/runtime/executor/helps/transport_profile.go
 fork文件-反关联支撑	proxy_helpers.go	file	-	internal/runtime/executor/helps/proxy_helpers.go
 fork文件-反关联支撑	auth_files_anticorr.go	file	-	internal/api/handlers/management/auth_files_anticorr.go
@@ -185,7 +185,7 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 #   握手(JA3 03117a8e...)。上游同步若删掉工厂或任一处接线,出站会回退裸 Go TLS 指纹
 #   泄漏——仅靠符号存在性发现不了整条接线被拆,这里额外断言工厂符号与两处调用点仍在。
 #   两处调用点用 "(dialer," 精确匹配【调用】而非函数定义("(dialer *websocket.Dialer")。
-反关联-Codex WS uTLS工厂	NewCodexRustlsTLSDialer	symbol	^func NewCodexRustlsTLSDialer\(	internal/runtime/executor/helps/utls_client.go
+反关联-Codex WS uTLS工厂	NewCodexRustlsTLSDialer	symbol	^func NewCodexRustlsTLSDialer\(	internal/runtime/executor/helps/utlsclient/utls_client.go
 反关联-Codex WS uTLS接线	applyCodexRustlsWebsocketTLS@ws_connection	pattern	applyCodexRustlsWebsocketTLS\(dialer,	internal/runtime/executor/codex_websockets_connection.go
 反关联-Codex sideband uTLS接线	applyCodexRustlsSidebandTLS@sideband	pattern	applyCodexRustlsSidebandTLS\(dialer,	internal/client/codex/live/sideband.go
 
@@ -200,8 +200,8 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 反关联-Codex fast service_tier账号策略	applyCodexServiceTierPolicy	symbol	^func applyCodexServiceTierPolicy\(	internal/runtime/executor/codex_websockets_fast.go
 反关联-Codex fast service_tier策略@ws_execute	applyCodexServiceTierPolicy@ws_execute	pattern	applyCodexServiceTierPolicy\(upstreamBody, fastEnabled\)	internal/runtime/executor/codex_websockets_execute.go
 反关联-Codex fast service_tier策略@ws_stream	applyCodexServiceTierPolicy@ws_stream	pattern	applyCodexServiceTierPolicy\(upstreamBody, fastEnabled\)	internal/runtime/executor/codex_websockets_stream.go
-反关联-Codex fast service_tier策略@http_execute	applyCodexServiceTierPolicy@http_execute	pattern	applyCodexServiceTierPolicy\(body, codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_execute.go
-反关联-Codex fast service_tier策略@http_stream	applyCodexServiceTierPolicy@http_stream	pattern	applyCodexServiceTierPolicy\(body, codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_stream.go
+反关联-Codex fast service_tier策略@http_execute	applyCodexServiceTierPolicy@http_execute	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_execute.go
+反关联-Codex fast service_tier策略@http_stream	applyCodexServiceTierPolicy@http_stream	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_stream.go
 反关联-Codex fast管理面视图	accountSettingsFastEnabled	symbol	^func accountSettingsFastEnabled\(	internal/api/handlers/management/auth_files_anticorr.go
 反关联-Codex fast管理面写入	applyAuthFastModelsMetadata	symbol	^func applyAuthFastModelsMetadata\(	internal/api/handlers/management/auth_files_anticorr.go
 
@@ -425,7 +425,7 @@ codex-credits-cooldown	credits-skip-realtime-reject	pattern	creditsUsable := cod
 codex-credits-cooldown	no-cool-regression	symbol	^func TestManager_ExecuteSuccessCodexExhaustedHeaderWithCreditsDoesNotCool\(	sdk/cliproxy/auth/codex_credits_cooldown_test.go
 codex-credits-cooldown	CodexCreditsUsable-export	symbol	^func CodexCreditsUsable\(	sdk/cliproxy/auth/conductor_fork_ext.go
 codex-credits-cooldown	credits-aware-429-classifier	symbol	^func codexHeaderRetryAfterFor429\(	internal/runtime/executor/codex_executor_terminal.go
-codex-credits-cooldown	credits-aware-429-wiring	pattern	codexHeaderRetryAfterFor429\(respHeaders, explicitLimit, now\)	internal/runtime/executor/codex_executor_terminal.go
+codex-credits-cooldown	credits-aware-429-wiring	pattern	codexHeaderRetryAfterFor429\(headers, explicitLimit, now\)	internal/runtime/executor/codex_executor_terminal.go
 codex-credits-cooldown	credits-aware-429-regression	symbol	^func TestCodexExecutor_Capacity429WithCredits_NoMultiDayCooldown\(	internal/runtime/executor/codex_executor_429_credits_test.go
 codex-credits-cooldown	explicit-limit-backstop	pattern	if explicitLimit \|\| !cliproxyauth\.CodexCreditsUsable\(headers\) \{	internal/runtime/executor/codex_executor_terminal.go
 codex-credits-cooldown	credits-aware-429-unit-regression	symbol	^func TestNewCodexStatusErr_CreditsAware429\(	internal/runtime/executor/codex_executor_429_credits_test.go

@@ -285,7 +285,10 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		err = newCodexStatusErrWithHeadersAndCooling(httpResp.StatusCode, httpResp.Header, b, e.modelLevelCooling())
 		return resp, err
 	}
-	data, errRead := io.ReadAll(httpResp.Body)
+	// fork(极速模型收益): 非流式 execute 路径经 TeeReader 观测可见内容事件（VisibleContentObserved/
+	// VisibleContentEvents/ContentChunks 等 fast 模型遥测）。UseDecodedContentTelemetry 只关自动 bodyObserver，
+	// 必须在真实读响应体处显式 tee，否则非流式路径的 fast 可见内容遥测会静默丢失（上游 v8 同步回归，照 a8ac0c20 重接）。
+	data, errRead := io.ReadAll(io.TeeReader(httpResp.Body, reporter.ContentEventObserver()))
 	// fork(anticorr): 响应体回换 identity-confuse（prompt_cache_key / turn_id 等还原真值）。
 	data = applyCodexIdentityConfuseResponsePayload(data, identityState)
 	helps.AppendAPIResponseChunk(ctx, e.cfg, data)
