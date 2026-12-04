@@ -233,6 +233,9 @@ func TestSchedulerPromotesUnknownFailureAfterRetryDeadline(t *testing.T) {
 	t.Cleanup(func() { modelRegistry.UnregisterClient(authID) })
 
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：本测试账号未设 per-account proxy_url，故声明存在全局代理兜底，
+	// 以便 T041 出站闸放行、测试专注验证未知失败重试提升逻辑；这是声明安全出站路径，不是弱化闸。
+	manager.scheduler.setGlobalProxyConfigured(true)
 	if _, errRegister := manager.Register(WithSkipPersist(context.Background()), &Auth{ID: authID, Provider: provider}); errRegister != nil {
 		t.Fatalf("Register returned error: %v", errRegister)
 	}

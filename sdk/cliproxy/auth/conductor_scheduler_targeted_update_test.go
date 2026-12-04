@@ -13,6 +13,8 @@ import (
 
 func TestManager_MarkResult_TargetedModelShardUpdate(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-targeted-test"
 	provider := "custom-prov"
@@ -105,6 +107,8 @@ func TestManager_MarkResult_TargetedModelShardUpdate(t *testing.T) {
 
 func TestManager_MarkResult_SuccessTargetedUpdate(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-success-targeted-test"
 	provider := "custom-prov-succ"
@@ -157,6 +161,8 @@ func TestManager_MarkResult_SuccessTargetedUpdate(t *testing.T) {
 
 func TestManager_MarkResult_CredentialScopedUpdatesAllShards(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-cred-scope-test"
 	provider := "custom-prov-cred"
@@ -218,6 +224,8 @@ func TestManager_MarkResult_CredentialScopedUpdatesAllShards(t *testing.T) {
 
 func TestScheduler_MarkResult_OutOfOrderCrossModelUpdates(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-ooo-test"
 	provider := "custom-prov-ooo"
@@ -313,6 +321,8 @@ func TestScheduler_MarkResult_OutOfOrderCrossModelUpdates(t *testing.T) {
 
 func TestScheduler_MarkResult_EmptyModelShardUpdated(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-empty-shard-test"
 	provider := "custom-prov-empty"
@@ -372,6 +382,8 @@ func TestScheduler_MarkResult_EmptyModelShardUpdated(t *testing.T) {
 
 func TestScheduler_MarkResult_CredentialScopedReusesModelSet(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-reuse-modelset-test"
 	provider := "custom-prov-reuse"
@@ -440,6 +452,8 @@ func TestScheduler_MarkResult_CredentialScopedReusesModelSet(t *testing.T) {
 
 func TestScheduler_StaleDisabledSnapshotDoesNotRemoveActiveAuth(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-stale-disabled-test"
 	provider := "custom-prov-stale-disabled"
@@ -504,6 +518,8 @@ func TestScheduler_StaleDisabledSnapshotDoesNotRemoveActiveAuth(t *testing.T) {
 
 func TestScheduler_ModelRegistryEpochInvalidatesCache(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-reg-epoch-test"
 	provider := "custom-prov-reg-epoch"
@@ -566,6 +582,8 @@ func TestScheduler_ModelRegistryEpochInvalidatesCache(t *testing.T) {
 
 func TestScheduler_MarkResult_OutOfOrderCredentialScopedFailureUpdatesAllShards(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-ooo-cred-test"
 	provider := "custom-prov-ooo-cred"
@@ -637,6 +655,8 @@ func TestScheduler_MarkResult_OutOfOrderCredentialScopedFailureUpdatesAllShards(
 
 func TestScheduler_ModelRegistryEpochChangeSyncsExistingShards(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	provider := "custom-prov-epoch-sync"
 
@@ -704,6 +724,8 @@ func TestScheduler_ModelRegistryEpochChangeSyncsExistingShards(t *testing.T) {
 
 func TestScheduler_CredentialLevelRecoveryViaModelSuccessUpdatesAllShards(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-global-recovery-test"
 	provider := "custom-prov-recovery"
@@ -786,6 +808,9 @@ func TestScheduler_CredentialLevelRecoveryViaModelSuccessUpdatesAllShards(t *tes
 
 func TestScheduler_CredentialLevelRecoveryViaModelSuccess_OutOfOrder(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：本测试账号未设 per-account proxy_url，故声明存在全局代理兜底，
+	// 以便 T041 出站闸放行、测试专注验证凭证级恢复逻辑；这是声明安全出站路径，不是弱化闸。
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	authID := "auth-global-recovery-ooo-test"
 	provider := "custom-prov-recovery-ooo"
@@ -851,6 +876,8 @@ func TestScheduler_CredentialLevelRecoveryViaModelSuccess_OutOfOrder(t *testing.
 
 func BenchmarkScheduler_TargetedMarkResultHighConcurrency(b *testing.B) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	provider := "bench-prov"
 

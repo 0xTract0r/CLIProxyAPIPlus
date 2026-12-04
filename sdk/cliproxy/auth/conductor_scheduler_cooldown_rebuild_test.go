@@ -20,6 +20,8 @@ import (
 func TestScheduler_ModelCooldown_DoesNotTriggerRebuild(t *testing.T) {
 	ctx := context.Background()
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(schedulerProviderTestExecutor{provider: "gemini"})
 
 	model := "scheduler-cooldown-no-rebuild-model"
@@ -98,6 +100,8 @@ func TestScheduler_ModelCooldown_DoesNotTriggerRebuild(t *testing.T) {
 func TestScheduler_ConcurrentCooldownPicks_DoNotBlockHealthyModel(t *testing.T) {
 	ctx := context.Background()
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(schedulerProviderTestExecutor{provider: "gemini"})
 
 	cooledModel := "model-cooling"
@@ -293,6 +297,8 @@ func TestScheduler_InterleavedMarkResult_DoesNotTriggerRebuild(t *testing.T) {
 func TestScheduler_LargeCredentialSet_CooldownDoesNotLockStarve(t *testing.T) {
 	ctx := context.Background()
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(schedulerProviderTestExecutor{provider: "antigravity"})
 
 	const credentialCount = 40
@@ -478,6 +484,8 @@ func TestScheduler_RebuildDuringConcurrentMarkResult_PreservesLatestState(t *tes
 func TestScheduler_ModelProjectionCooldown_DoesNotInvalidateFastPath(t *testing.T) {
 	ctx := context.Background()
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(schedulerProviderTestExecutor{provider: "gemini"})
 
 	model := "model-projection-fastpath"
@@ -568,6 +576,8 @@ func TestScheduler_RebuildDuringConcurrentUpdate_DoesNotResurrectDisabledCredent
 func TestScheduler_IncrementalRefresh_AllowsFailedPickToRetryAndSucceed(t *testing.T) {
 	ctx := context.Background()
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(schedulerProviderTestExecutor{provider: "gemini"})
 
 	initialModel := "model-incremental-initial"
@@ -755,6 +765,9 @@ func TestScheduler_RegisterClient_InvalidatesFastPath(t *testing.T) {
 func TestScheduler_UnschedulableAuth_DoesNotTriggerRebuildLoop(t *testing.T) {
 	ctx := context.Background()
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：validAuth 未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）；
+	// unschedulableAuth 仍因 provider 为空而不可调度，测试本意不变
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(schedulerProviderTestExecutor{provider: "gemini"})
 
 	model := "model-unschedulable-test"
