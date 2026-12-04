@@ -252,6 +252,14 @@ func (s *AdaptiveSelector) pickWithWarmupServing(ctx context.Context, provider, 
 	if headerRoot != "" && (primaryID == "" || strings.HasPrefix(primaryID, "msg:") || strings.HasPrefix(primaryID, "derived:")) {
 		primaryID, fallbackID = "claude:"+headerRoot, ""
 	}
+	// The session extractor folds the agent id into the primary session id
+	// ("claude:<sid>:agent:<agent>"), but warmup parent-key derivation and the
+	// identityConflict guard must stay agent-blind so a child still reserves a cold
+	// warmup account instead of inheriting the parent's mature one. The agent is
+	// re-attached out of band via warmupChildKey(primaryID, agentID) below.
+	if agentID != "" && headerRoot != "" && primaryID == "claude:"+headerRoot+":agent:"+agentID {
+		primaryID = "claude:" + headerRoot
+	}
 	identityConflict := headerRoot != "" && primaryID != "claude:"+headerRoot
 	if !s.sessionAffinity || s.cache == nil || primaryID == "" {
 		matureOnly, suppressReserve, _ := warmupSelectionPolicy(ctx)
