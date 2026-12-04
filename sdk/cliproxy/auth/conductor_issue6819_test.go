@@ -433,6 +433,8 @@ func TestIssue6819_InStream401RecordedAfterConcurrentOuterRefreshAndAcrossUseSIW
 		chunks: chunks,
 	}
 	m := NewManager(nil, &FillFirstSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.RegisterExecutor(exec)
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(auth.ID, "codex", []*registry.ModelInfo{{ID: "gpt-5.4"}})
@@ -531,6 +533,8 @@ func TestIssue6819_ExecuteRetry401WithConcurrentOuterRefreshAndSameTokenRebind(t
 	}
 
 	m := NewManager(nil, &FillFirstSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	exec := &issue6819Retry401Executor{
 		issue6819OuterOnlyRefreshExecutor: issue6819OuterOnlyRefreshExecutor{
 			id:          "codex",

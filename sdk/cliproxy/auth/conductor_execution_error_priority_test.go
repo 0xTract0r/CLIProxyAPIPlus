@@ -145,6 +145,8 @@ func TestManagerRetryPreservesTerminalContextErrorAfterUpstreamFailure(t *testin
 				}
 
 				manager := NewManager(nil, nil, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(1, 0, 0)
 				executor := &retryTerminalPriorityExecutor{
 					identifier:  provider,

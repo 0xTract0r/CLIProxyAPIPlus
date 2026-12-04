@@ -57,6 +57,8 @@ func TestIssue7017ExecuteMarkedAttemptKeepsTrustedRetryAfter(t *testing.T) {
 	withQuotaCooldownEnabled(t)
 	hint := 256 * time.Second
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(&issue7017MarkingExecutor{inner: issue7017HintError{msg: issue7017TurnBody(), hint: &hint}})
 	registerRetryRoundLocalAuthsSkipCoolingOverride(t, manager, "turn-marked")
@@ -74,6 +76,8 @@ func TestIssue7017ExecuteStreamMarkedAttemptKeepsTrustedRetryAfter(t *testing.T)
 	withQuotaCooldownEnabled(t)
 	hint := 256 * time.Second
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(&issue7017MarkingExecutor{inner: issue7017HintError{msg: issue7017TurnBody(), hint: &hint}})
 	registerRetryRoundLocalAuthsSkipCoolingOverride(t, manager, "turn-marked-stream")
@@ -93,6 +97,8 @@ func TestIssue7017ExecuteStreamBootstrapMarkedAttemptKeepsTrustedRetryAfter(t *t
 	t.Cleanup(func() { issue7017StreamFirstChunk = false })
 	hint := 256 * time.Second
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(&issue7017MarkingExecutor{inner: issue7017HintError{msg: issue7017TurnBody(), hint: &hint}})
 	registerRetryRoundLocalAuthsSkipCoolingOverride(t, manager, "turn-marked-bootstrap")

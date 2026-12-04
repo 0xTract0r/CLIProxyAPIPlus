@@ -56,6 +56,8 @@ func TestIssue7017ExplicitZeroHintRetriesImmediately(t *testing.T) {
 	withQuotaCooldownEnabled(t)
 	zero := time.Duration(0)
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(1, 0, 0)
 	executor := &issue7017SequenceExecutor{err: issue7017HintError{msg: issue7017TurnBody(), hint: &zero}}
 	manager.RegisterExecutor(executor)

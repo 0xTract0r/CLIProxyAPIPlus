@@ -226,6 +226,8 @@ func TestIssue7745_ExecuteStream_CancelsAbandonedAttemptOnCredentialFailover(t *
 	provider := "issue7745-cred"
 	model := "model-7745-cred-" + uuid.NewString()
 	m := NewManager(nil, &FillFirstSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetRetryConfig(2, 5*time.Second, 2)
 
 	auth1 := &Auth{ID: "auth1-7745-" + uuid.NewString(), Provider: provider, Status: StatusActive}

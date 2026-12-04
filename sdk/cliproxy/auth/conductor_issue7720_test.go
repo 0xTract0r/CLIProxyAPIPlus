@@ -102,6 +102,8 @@ func TestIssue7720_RefreshBootstrapRetryPreservesCooldownOnCancel(t *testing.T) 
 		Metadata: map[string]any{"access_token": "stale", "refresh_token": "refresh"},
 	}
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	quotaErr := &issue7720RetryAfterError{status: http.StatusTooManyRequests, message: "quota exceeded", retryAfter: 10 * time.Minute}
 	manager.RegisterExecutor(&issue7720RefreshBootstrapStreamExecutor{cancel: cancel, err: quotaErr})
@@ -170,6 +172,8 @@ func TestIssue7720_MidStreamPlainCancelDoesNotRecordFailure(t *testing.T) {
 	model := "issue7720-midstream-model-" + uuid.NewString()
 	auth := &Auth{ID: "issue7720-midstream-auth-" + uuid.NewString(), Provider: "issue7720", Status: StatusActive}
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(&issue7720MidStreamCancelExecutor{cancel: cancel})
 	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: model}})
@@ -243,6 +247,8 @@ func TestIssue7720_CanceledStreamDoesNotRecordSuccess(t *testing.T) {
 	model := "issue7720-canceled-model-" + uuid.NewString()
 	auth := &Auth{ID: "issue7720-canceled-auth-" + uuid.NewString(), Provider: "issue7720", Status: StatusActive}
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(&issue7720CanceledSuccessExecutor{cancel: cancel})
 	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: model}})
@@ -308,6 +314,8 @@ func TestIssue7720_ExecutePreservesCooldownOnCancel(t *testing.T) {
 	model := "issue7720-exec-model-" + uuid.NewString()
 	auth := &Auth{ID: "issue7720-exec-auth-" + uuid.NewString(), Provider: "issue7720", Status: StatusActive}
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	quotaErr := &issue7720RetryAfterError{status: http.StatusTooManyRequests, message: "quota exceeded", retryAfter: 10 * time.Minute}
 	manager.RegisterExecutor(&issue7720NonStreamExecutor{cancel: cancel, err: quotaErr})
@@ -337,6 +345,8 @@ func TestIssue7720_CountTokensPreservesCooldownOnCancel(t *testing.T) {
 	model := "issue7720-count-model-" + uuid.NewString()
 	auth := &Auth{ID: "issue7720-count-auth-" + uuid.NewString(), Provider: "issue7720", Status: StatusActive}
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	quotaErr := &issue7720RetryAfterError{status: http.StatusTooManyRequests, message: "quota exceeded", retryAfter: 10 * time.Minute}
 	manager.RegisterExecutor(&issue7720NonStreamExecutor{cancel: cancel, err: quotaErr})

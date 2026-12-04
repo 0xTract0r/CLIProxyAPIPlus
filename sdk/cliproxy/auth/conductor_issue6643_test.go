@@ -280,6 +280,8 @@ func TestManager_Issue6643_InFlightSuccessesKeepFreshQuotaCooldown(t *testing.T)
 		}
 	}}
 	manager := NewManager(nil, &RoundRobinSelector{}, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(executor)
 	if _, errRegister := manager.Register(WithSkipPersist(context.Background()), &Auth{
 		ID:       authID,

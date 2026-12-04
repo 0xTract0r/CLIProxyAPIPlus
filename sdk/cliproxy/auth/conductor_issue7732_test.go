@@ -389,6 +389,8 @@ func TestExecuteStream_ZeroPayloadOnlyReturnsEmptyStreamError(t *testing.T) {
 	)
 	hook := &issue7732Hook{notify: make(chan struct{}, 4)}
 	m := NewManager(nil, nil, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	registerIssue7732Auth(t, m, "cred-7732-only", provider, "token-only", model)
 
 	exec := &issue7732Executor{
@@ -427,6 +429,8 @@ func TestExecuteStream_ZeroPayloadAfterUnauthorizedRefreshReturnsEmptyStream(t *
 	)
 	hook := &issue7732Hook{notify: make(chan struct{}, 4)}
 	m := NewManager(nil, nil, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	registerIssue7732Auth(t, m, "cred-7732-refresh", provider, "token-initial", model)
 
 	exec := &issue7732Executor{
@@ -482,6 +486,8 @@ func TestExecuteStream_LeadingZeroPayloadIncompleteFlagSuppressesCompletedRespon
 
 	hook := &issue7732Hook{notify: make(chan struct{}, 4)}
 	m := NewManager(nil, nil, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	registerIssue7732Auth(t, m, "cred-7732-incomplete-flag", provider, "token-flag", model)
 
 	exec := &issue7732Executor{

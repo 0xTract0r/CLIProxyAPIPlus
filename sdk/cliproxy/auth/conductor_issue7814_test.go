@@ -44,6 +44,8 @@ func TestManager_Issue7814_MarkResult_Non429CredentialScopeBlocksSiblingModels(t
 	ctx := context.Background()
 	cdsDir := t.TempDir()
 	mgr := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	mgr.scheduler.setGlobalProxyConfigured(true)
 	mgr.SetCooldownStateStore(NewFileCooldownStateStore(cdsDir))
 
 	cred := &Auth{
@@ -116,6 +118,8 @@ func TestManager_Issue7814_MarkResult_Non429CredentialScopeBlocksSiblingModels(t
 	// Persisted cooldown state must preserve sibling blocking across restart.
 	mgr.PersistCooldownStates(ctx)
 	mgr2 := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	mgr2.scheduler.setGlobalProxyConfigured(true)
 	mgr2.SetCooldownStateStore(NewFileCooldownStateStore(cdsDir))
 	cred2 := &Auth{
 		ID:       cred.ID,

@@ -35,6 +35,8 @@ func TestWrapStreamResultDoesNotReadReusedGinContext(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	hook := &captureResultHook{done: make(chan Result, 1)}
 	manager := NewManager(nil, nil, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	const model = "gpt-5.4"
 	auth := &Auth{
 		ID:       "codex-siwc-stream",
@@ -126,6 +128,8 @@ func TestWrapStreamResultEmptyTokenDoesNotReadReusedGinContext(t *testing.T) {
 
 	hook := &captureResultHook{done: make(chan Result, 1)}
 	manager := NewManager(nil, nil, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	if _, errReg := manager.Register(context.Background(), &Auth{
 		ID:       authID,
 		Provider: "codex",

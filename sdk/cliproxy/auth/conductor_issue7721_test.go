@@ -52,6 +52,8 @@ func TestStreamInvalidRequestBootstrapPreservesHeaders(t *testing.T) {
 	model := "issue7721-model-" + uuid.NewString()
 	auth := &Auth{ID: "issue7721-auth-" + uuid.NewString(), Provider: "issue7721", Status: StatusActive}
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	wantHeaders := http.Header{"X-Trace-Id": []string{"trace-abc-123"}}
 	manager.RegisterExecutor(&issue7721Executor{headers: wantHeaders})

@@ -75,6 +75,8 @@ func TestManager_ExecuteStream_ClearHeadersDoesNotRestoreCanonicalSession_Issue7
 		}
 		executor := &issue7735StreamExecutor{identifier: "codex"}
 		m := NewManager(nil, nil, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 		m.RegisterExecutor(executor)
 		reg := registry.GetGlobalRegistry()
 		reg.RegisterClient(auth.ID, "codex", []*registry.ModelInfo{{ID: model}})
@@ -150,6 +152,8 @@ func TestManager_ExecuteStream_ClearHeadersDoesNotRestoreCanonicalSession_Issue7
 		}
 		executor := &issue7735StreamExecutor{identifier: "codex"}
 		m := NewManager(nil, nil, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 		payload := []byte(`{"model":"gpt-5.5-issue7735-pool","messages":[{"role":"user","content":"direct pool call"}]}`)
 
 		var interceptedSession any

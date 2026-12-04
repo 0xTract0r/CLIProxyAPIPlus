@@ -100,6 +100,8 @@ func TestIssue6742_RejectedUnexpiredJWTRecoversViaBackgroundRefreshAfterTransien
 	}
 
 	m := NewManager(nil, &FillFirstSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.RegisterExecutor(executor)
 
 	reg := registry.GetGlobalRegistry()
@@ -247,6 +249,8 @@ func TestIssue6742_InStreamUnauthorizedMarksRejectedTokenAndSchedulesRefresh(t *
 	}
 
 	m := NewManager(nil, &FillFirstSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.RegisterExecutor(executor)
 
 	reg := registry.GetGlobalRegistry()
@@ -353,6 +357,8 @@ func TestIssue6742_InStreamUnauthorizedBlocksSiblingModelShardUntilRefreshed(t *
 	}
 
 	m := NewManager(nil, &FillFirstSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.RegisterExecutor(executor)
 
 	reg := registry.GetGlobalRegistry()
