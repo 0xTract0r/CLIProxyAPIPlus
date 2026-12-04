@@ -430,7 +430,10 @@ func (m *Manager) finishAuthUpdate(ctx context.Context, committed *Auth, persist
 	}
 	m.structuralEpoch.Add(1)
 	m.queueRefreshReschedule(committed.ID)
-	m.hook.OnAuthUpdated(ctx, committed.Clone())
+	// MERGE-FIX: 外部 hook 永远不应继承 refresh-result 写标记。该标记只覆盖
+	// updateInternalLockedWithOptions 里那一次权威保存；若 hook 内部再发 Update（嵌套写），
+	// 必须让旧写回滚守卫（persist_policy.go 的 isRefreshResultWrite）重新生效，否则会绕过时钟跳变保护。
+	m.hook.OnAuthUpdated(withoutRefreshResultWrite(ctx), committed.Clone())
 	if persistCooldown {
 		m.persistCooldownStates(context.Background())
 	}
@@ -912,17 +915,14 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	if shouldForgetWeighted {
 		m.forgetWeightedAuthUpTo(authClone.ID, forgetEpoch, forgetGen)
 	}
-	if !shouldDeferAPIKeyModelAliasRebuild(ctx) {
-		m.rebuildAPIKeyModelAliasFromRuntimeConfig()
-	}
-	m.queueRefreshReschedule(auth.ID)
-	// The auth was already durably persisted by the save-before-publication
-	// persistLockedReleasePacingMu above (upstream persists exactly once, before
-	// publication). The fork's trailing m.persist here was a merge artifact that
-	// issued a second Store.Save per update; removing it restores single-save
-	// semantics. The refresh-result marker still only covers that single write;
-	// nested hook writes must keep the stale write-back guard.
-	m.hook.OnAuthUpdated(withoutRefreshResultWrite(ctx), auth.Clone())
+	// MERGE-FIX: 这里只保留 fork 专属的 warmup pacing / pacingMu 收尾（上方 909-910）。
+	// 合并曾把 rebuildAPIKeyModelAlias / queueRefreshReschedule / 外部 hook.OnAuthUpdated 一并内联到此，
+	// 但本函数所有调用方（updateInternalWithStatus / Modify / selection）在释放 mutation gate 后都会跑
+	// finishAuthUpdate，由它统一做这三件事（上游单点通知语义）。内联版本会让每次提交重复触发外部
+	// hook.OnAuthUpdated（RejectsReplacedAccount 观察到 updates=2），还在 gate 仍持有时就触发，与上游
+	// “hook 在 gate 释放后触发、可安全 re-enter” 的设计冲突。故移除内联三件事，交回 finishAuthUpdate
+	// （其中 hook 的 refresh-result 标记剥离见 finishAuthUpdate）。durable 持久化仍由上方
+	// persistLockedReleasePacingMu 做一次。
 	return auth.Clone(), true, baseSuperseded, cooldownStateChanged, nil
 }
 

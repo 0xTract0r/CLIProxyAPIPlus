@@ -1670,7 +1670,14 @@ func (m *Manager) refreshAuthForRequestAtVersion(ctx context.Context, id, failed
 	// loop stops hammering, and return the existing credential without calling Refresh.
 	// Edge-triggered: the terminal-error branch below only fires once because this
 	// guard swallows every later refresh attempt (#164).
-	if refreshDisabled {
+	//
+	// MERGE-FIX: fork a8ac0c20 没有 forceRefresh 概念，这个短路在合并进上游 forceRefresh-aware
+	// 的 refresh 路径时漏掉了 !forceRefresh 门。上游的同类终端守卫（hasDisabledInvalidGrantFailure /
+	// hasUnauthorizedAuthFailure / authHasUnchangedRejectedRefreshToken）都放行 forceRefresh，
+	// 因为显式 ForceRefreshAuth 是用户/管理侧的主动恢复尝试，不是自动循环的盲目重试。补上
+	// !forceRefresh 后：自动刷新循环仍被 reauth lock 挡住（anti-烧号 不变），但显式强制刷新可以尝试
+	// 恢复——这正是 Issue6819 场景（outer 仍可刷新、SIWC 可被重新签发）所要求的。
+	if refreshDisabled && !forceRefresh {
 		m.mu.Lock()
 		current := m.auths[id]
 		if current != nil {
