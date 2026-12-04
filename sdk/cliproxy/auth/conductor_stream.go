@@ -401,7 +401,18 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 		} else {
 			for chunk := range remaining {
 				if !emit(chunk) {
-					discardStreamChunks(remaining)
+					if ctx != nil && ctx.Err() != nil {
+						// 调用方已取消：异步丢弃剩余块，避免被停滞的上游阻塞收尾。
+						discardStreamChunks(remaining)
+					} else {
+						// a8ac0c20 回归修复（v8 merge）：中途错误停发后，账号在途选择必须 drain
+						// 源直到源关闭才 release（由 TestAccountedHomeStreamErrorDrainsUntilSource
+						// ClosesBeforeRelease 守护）。#7745 引入的 async discardStreamChunks 会在源关
+						// 闭前就关 out，从而提前 release。此处恢复 a8ac0c20 的同步 drain：cancelAttempt
+						// （若有）已请上游停流，故该 drain 会随源关闭而结束，不会无限阻塞。
+						for range remaining {
+						}
+					}
 					return
 				}
 			}
