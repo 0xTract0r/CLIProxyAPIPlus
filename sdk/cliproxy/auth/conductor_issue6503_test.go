@@ -58,6 +58,8 @@ func runIssue6503CanceledStream(t *testing.T, executorErr error) (*Manager, stri
 	model := "issue6503-model-" + uuid.NewString()
 	auth := &Auth{ID: "issue6503-auth-" + uuid.NewString(), Provider: "issue6503", Status: StatusActive}
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(&issue6503StreamExecutor{cancel: cancel, err: executorErr})
 	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: model}})

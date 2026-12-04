@@ -25,6 +25,8 @@ func TestIssue7740_ExecuteStream_BootstrapStopPreservesUpstreamHeaders(t *testin
 	t.Run("rule_matched_stop_preserves_headers_without_bootstrap_downgrade", func(t *testing.T) {
 		model := "claude-sonnet-4-6-7740-a-" + uuid.NewString()
 		m := NewManager(nil, &FillFirstSelector{}, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 		m.SetRetryConfig(2, 5*time.Second, 2)
 		m.SetConfig(&internalconfig.Config{
 			OAuthRequestScopedErrors: map[string][]internalconfig.RequestScopedErrorRule{
@@ -37,6 +39,8 @@ func TestIssue7740_ExecuteStream_BootstrapStopPreservesUpstreamHeaders(t *testin
 				},
 			},
 		})
+		// 声明出站意图：SetConfig 按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 
 		auth1 := &Auth{
 			ID:         "ag-7740-a1-" + uuid.NewString(),
@@ -129,6 +133,8 @@ func TestIssue7740_ExecuteStream_BootstrapStopPreservesUpstreamHeaders(t *testin
 	t.Run("pre_wrapped_stop_bootstrap_preserves_headers", func(t *testing.T) {
 		model := "claude-sonnet-4-6-7740-b-" + uuid.NewString()
 		m := NewManager(nil, &FillFirstSelector{}, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 		m.SetRetryConfig(2, 5*time.Second, 2)
 
 		auth1 := &Auth{ID: "ag-7740-b1-" + uuid.NewString(), Provider: "antigravity", Status: StatusActive}
@@ -200,6 +206,8 @@ func TestIssue7740_ExecuteStream_BootstrapStopPreservesUpstreamHeaders(t *testin
 	t.Run("terminated_bootstrap_unwraps_internal_attempt_marker_and_preserves_headers", func(t *testing.T) {
 		model := "claude-sonnet-4-6-7740-c-" + uuid.NewString()
 		m := NewManager(nil, &FillFirstSelector{}, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 		m.SetRetryConfig(2, 5*time.Second, 2)
 
 		auth1 := &Auth{ID: "ag-7740-c1-" + uuid.NewString(), Provider: "antigravity", Status: StatusActive}
