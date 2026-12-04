@@ -89,6 +89,8 @@ func newIssue7852CreditsManager(t *testing.T, authID, model string) (*Manager, *
 	m.SetConfig(&internalconfig.Config{
 		QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
 	})
+	// 声明出站意图：SetConfig 按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.RegisterExecutor(exec)
 	if _, errReg := m.Register(context.Background(), &Auth{
 		ID:       authID,

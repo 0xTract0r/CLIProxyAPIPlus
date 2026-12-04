@@ -207,7 +207,10 @@ func TestExecuteStreamWithModelPool_AccessTokenOnFailurePaths(t *testing.T) {
 
 	newManager := func() (*Manager, *issue7731Hook) {
 		hook := &issue7731Hook{notify: make(chan struct{}, 8)}
-		return NewManager(nil, nil, hook), hook
+		mgr := NewManager(nil, nil, hook)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		mgr.scheduler.setGlobalProxyConfigured(true)
+		return mgr, hook
 	}
 
 	// tamperAuth rewrites the access token on the per-attempt auth clone. The
