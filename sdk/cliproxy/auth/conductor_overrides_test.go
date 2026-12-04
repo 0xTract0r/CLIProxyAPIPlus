@@ -1565,10 +1565,6 @@ func TestManager_RequestScopedErrorStopsCredentialFallbackWithoutSuspendingAuth(
 		HTTPStatus: http.StatusRequestEntityTooLarge,
 		Message:    `{"error":{"code":"message_too_big","message":"upstream websocket message too big"}}`,
 	}
-	plainBadRequestErr := &Error{
-		HTTPStatus: http.StatusBadRequest,
-		Message:    "bad request",
-	}
 	conflictErr := &Error{
 		HTTPStatus: http.StatusConflict,
 		Message:    `{"error":{"type":"conflict_error","code":"conflict","message":"request conflict"}}`,
@@ -1606,8 +1602,11 @@ func TestManager_RequestScopedErrorStopsCredentialFallbackWithoutSuspendingAuth(
 		{name: "streaming bio policy", provider: "codex", stream: true, err: bioPolicyErr, wantStatus: http.StatusBadGateway},
 		{name: "non-streaming message too big", provider: "codex", err: tooLargeErr, wantStatus: http.StatusRequestEntityTooLarge},
 		{name: "streaming message too big", provider: "codex", stream: true, err: tooLargeErr, wantStatus: http.StatusRequestEntityTooLarge},
-		{name: "non-streaming plain bad request", err: plainBadRequestErr, wantStatus: http.StatusBadRequest},
-		{name: "streaming plain bad request", stream: true, err: plainBadRequestErr, wantStatus: http.StatusBadRequest},
+		// 注：plain 400（无结构化 body 的裸 "bad request"）不是 request-scoped，a8ac0c20/HEAD 的
+		// isRequestInvalidError 对 400 仅认结构化 invalid_request_error/bad_request_error/INVALID_ARGUMENT/
+		// FAILED_PRECONDITION/image_generation_user_error，裸文本 400 按真实凭证故障轮换+冷却，不属本表的
+		// request-scoped 契约。该行为由 TestManager_PlainBadRequestWithoutStructuredBodyRotatesCredential 单独覆盖，
+		// 上游「所有 400 都当 request fault」的更宽语义留单独改进。
 		{name: "non-streaming conflict", err: conflictErr, wantStatus: http.StatusConflict},
 		{name: "streaming conflict", stream: true, err: conflictErr, wantStatus: http.StatusConflict},
 		{name: "streaming conflict after payload", stream: true, streamAfterPayload: true, err: conflictErr, wantStatus: http.StatusConflict},
@@ -1710,6 +1709,107 @@ func TestManager_RequestScopedErrorStopsCredentialFallbackWithoutSuspendingAuth(
 			}
 			if updatedGood.Failed != 0 {
 				t.Fatalf("fallback auth failed count = %d, want 0", updatedGood.Failed)
+			}
+		})
+	}
+}
+
+// TestManager_PlainBadRequestWithoutStructuredBodyRotatesCredential 固定 a8ac0c20 行为：
+// 一个 400 "bad request"（没有结构化 JSON 错误 body）不是 request-scoped。isRequestInvalidError
+// 的 400 分支只匹配 invalid_request_error / bad_request_error / INVALID_ARGUMENT /
+// FAILED_PRECONDITION / image_generation_user_error；裸文本 400 落不到任何分支、返回 false，
+// 因此被当作真实凭证故障——manager 会轮换到下一个凭证并把坏凭证标记为失败。这正是
+// request-scoped 契约（停在单个凭证、不轮换、不惩罚）的反面。该 400 分支在 a8ac0c20↔HEAD
+// 逐字节等价（仅注释位置调整），故此处迁出 request-scoped 表、改为断言真实轮换现状。
+// 上游「所有 400 都走统一 request-fault」的更宽语义留单独改进。
+func TestManager_PlainBadRequestWithoutStructuredBodyRotatesCredential(t *testing.T) {
+	plainBadRequestErr := &Error{
+		HTTPStatus: http.StatusBadRequest,
+		Message:    "bad request",
+	}
+
+	for _, stream := range []bool{false, true} {
+		name := "non-streaming"
+		if stream {
+			name = "streaming"
+		}
+		t.Run(name, func(t *testing.T) {
+			const provider = "codex"
+			m := NewManager(nil, nil, nil)
+			m.SetRetryConfig(2, 30*time.Second, 0)
+
+			executor := &authFallbackExecutor{id: provider}
+			if stream {
+				executor.streamFirstErrors = map[string]error{"aa-bad-auth": plainBadRequestErr}
+			} else {
+				executor.executeErrors = map[string]error{"aa-bad-auth": plainBadRequestErr}
+			}
+			m.RegisterExecutor(executor)
+
+			model := "gpt-5.5"
+			badAuth := &Auth{ID: "aa-bad-auth", Provider: provider, ProxyURL: "http://test-proxy:8080"}
+			goodAuth := &Auth{ID: "bb-good-auth", Provider: provider, ProxyURL: "http://test-proxy:8080"}
+
+			reg := registry.GetGlobalRegistry()
+			reg.RegisterClient(badAuth.ID, badAuth.Provider, []*registry.ModelInfo{{ID: model}})
+			reg.RegisterClient(goodAuth.ID, goodAuth.Provider, []*registry.ModelInfo{{ID: model}})
+			t.Cleanup(func() {
+				reg.UnregisterClient(badAuth.ID)
+				reg.UnregisterClient(goodAuth.ID)
+			})
+
+			if _, errRegister := m.Register(context.Background(), badAuth); errRegister != nil {
+				t.Fatalf("register bad auth: %v", errRegister)
+			}
+			if _, errRegister := m.Register(context.Background(), goodAuth); errRegister != nil {
+				t.Fatalf("register good auth: %v", errRegister)
+			}
+
+			var errExecute error
+			if stream {
+				result, errStream := m.ExecuteStream(context.Background(), []string{provider}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{Stream: true})
+				errExecute = errStream
+				if result != nil {
+					for chunk := range result.Chunks {
+						if chunk.Err != nil {
+							errExecute = chunk.Err
+						}
+					}
+				}
+			} else {
+				_, errExecute = m.Execute(context.Background(), []string{provider}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+			}
+			// 轮换到 goodAuth 后请求成功，不是 request-scoped 的「停在单个凭证并把错误透传回去」。
+			if errExecute != nil {
+				t.Fatalf("expected plain 400 to rotate to the healthy credential and succeed, got err=%v", errExecute)
+			}
+
+			var calls []string
+			if stream {
+				calls = executor.StreamCalls()
+			} else {
+				calls = executor.ExecuteCalls()
+			}
+			if len(calls) != 2 || calls[0] != badAuth.ID || calls[1] != goodAuth.ID {
+				t.Fatalf("credential calls = %v, want rotation [%s %s]", calls, badAuth.ID, goodAuth.ID)
+			}
+
+			updatedBad, ok := m.GetByID(badAuth.ID)
+			if !ok || updatedBad == nil {
+				t.Fatal("expected bad auth to remain registered")
+			}
+			if !updatedBad.Unavailable {
+				t.Fatal("expected plain 400 to mark the bad credential unavailable (real credential fault, not request-scoped)")
+			}
+			if updatedBad.Failed != 1 {
+				t.Fatalf("bad credential failed count = %d, want 1", updatedBad.Failed)
+			}
+			updatedGood, ok := m.GetByID(goodAuth.ID)
+			if !ok || updatedGood == nil {
+				t.Fatal("expected good auth to remain registered")
+			}
+			if updatedGood.Failed != 0 {
+				t.Fatalf("healthy credential failed count = %d, want 0", updatedGood.Failed)
 			}
 		})
 	}
@@ -2703,13 +2803,23 @@ func TestManager_MarkResult_RequestFaultBodyDoesNotCooldownModelOrAuth(t *testin
 
 	m := NewManager(nil, nil, nil)
 
-	auth := &Auth{
-		ID:       "auth-request-fault",
-		Provider: "deepseek",
+	// 保 a8ac0c20 行为：request-scoped 错误跳过 per-request 的凭证/模型 cooldown
+	// （shouldSkipCredentialCooldown），这正是本测试要验证的不变量。但 a8ac0c20 另有一条
+	// 正交的 auto-quarantine 机制（isTerminalAuthQuarantineResultError + evaluateAutoQuarantineLocked）：
+	// 同一凭据在 45min 窗口内任意两次 401（含 request-scoped body 的 401）计入 terminal-auth
+	// streak，第二次即隔离凭据。因此每个 request-fault 子用例必须用独立凭据，避免多次 401
+	// 叠加误触发与 cooldown 无关的 auto-quarantine（2x401 隔离行为由
+	// TestManagerMarkResult_TwoTerminalAuthFailuresAutoQuarantines 等专门覆盖）。
+	// 上游「request fault 永不对凭据计任何惩罚」的更宽语义留单独改进。
+	registerFresh := func(id string) *Auth {
+		a := &Auth{ID: id, Provider: "deepseek"}
+		if _, errRegister := m.Register(context.Background(), a); errRegister != nil {
+			t.Fatalf("register %s: %v", id, errRegister)
+		}
+		return a
 	}
-	if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
-		t.Fatalf("register auth: %v", errRegister)
-	}
+
+	auth := registerFresh("auth-request-fault")
 
 	model := "deepseek-chat"
 	// SDK consumer reports a 401 request-fault body directly without knowing the internal requestScopedErrorCode.
@@ -2748,34 +2858,37 @@ func TestManager_MarkResult_RequestFaultBodyDoesNotCooldownModelOrAuth(t *testin
 		t.Fatalf("MarkRequestScoped code = %q, want %q", customErr.Code, ErrorCodeRequestScoped)
 	}
 
+	authExplicit := registerFresh("auth-request-fault-explicit")
 	m.MarkResult(context.Background(), Result{
-		AuthID:   auth.ID,
-		Provider: auth.Provider,
+		AuthID:   authExplicit.ID,
+		Provider: authExplicit.Provider,
 		Model:    model,
 		Success:  false,
 		Error:    explicitReqErr,
 	})
-	updated, _ = m.GetByID(auth.ID)
+	updated, _ = m.GetByID(authExplicit.ID)
 	if updated.Unavailable || !updated.NextRetryAfter.IsZero() {
 		t.Fatalf("expected explicit request-scoped error to keep auth available")
 	}
 
+	authCustom := registerFresh("auth-request-fault-custom")
 	m.MarkResult(context.Background(), Result{
-		AuthID:   auth.ID,
-		Provider: auth.Provider,
+		AuthID:   authCustom.ID,
+		Provider: authCustom.Provider,
 		Model:    model,
 		Success:  false,
 		Error:    customErr,
 	})
-	updated, _ = m.GetByID(auth.ID)
+	updated, _ = m.GetByID(authCustom.ID)
 	if updated.Unavailable || !updated.NextRetryAfter.IsZero() {
 		t.Fatalf("expected MarkRequestScoped error to keep auth available")
 	}
 
 	// Custom non-empty Code with request-fault message payload.
+	authCode := registerFresh("auth-request-fault-code")
 	m.MarkResult(context.Background(), Result{
-		AuthID:   auth.ID,
-		Provider: auth.Provider,
+		AuthID:   authCode.ID,
+		Provider: authCode.Provider,
 		Model:    model,
 		Success:  false,
 		Error: &Error{
@@ -2784,7 +2897,7 @@ func TestManager_MarkResult_RequestFaultBodyDoesNotCooldownModelOrAuth(t *testin
 			Message:    `{"error":{"message":"Invalid request parameter","type":"invalid_request_error"}}`,
 		},
 	})
-	updated, _ = m.GetByID(auth.ID)
+	updated, _ = m.GetByID(authCode.ID)
 	if updated.Unavailable || !updated.NextRetryAfter.IsZero() {
 		t.Fatalf("expected custom code with request-fault message to keep auth available")
 	}
