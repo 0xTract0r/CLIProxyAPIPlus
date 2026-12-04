@@ -401,6 +401,7 @@ fork文件-反关联支撑	farm_liveness_probe.go	file	-	internal/api/handlers/m
 scheduling-warmup-reserve	pick-entry	pattern	s\.pickWithWarmupServing\(	sdk/cliproxy/auth/adaptive_selector.go
 scheduling-warmup-reserve	guarded-keep	pattern	state\.protected.*s\.isMature\(boundAuth	sdk/cliproxy/auth/warmup_serving.go
 scheduling-warmup-reserve	child-agent-blind-root	pattern	primaryID == "claude:"\+headerRoot\+":agent:"\+agentID	sdk/cliproxy/auth/warmup_serving.go
+scheduling-warmup-reserve	child-body-root-identity-conflict	pattern	ClaudeMetadataSessionID\(opts\.OriginalRequest\)	sdk/cliproxy/auth/warmup_serving.go
 scheduling-warmup-reserve	mixed-manager-regression	symbol	^func TestWarmupServingManagerMixedClaudeRoute\(	sdk/cliproxy/auth/warmup_serving_test.go
 scheduling-warmup-reserve	invalidate-no-redraw-marker	symbol	^func TestWarmupServingInvalidationRetainsNoRedrawMarker\(	sdk/cliproxy/auth/warmup_serving_wait_test.go
 

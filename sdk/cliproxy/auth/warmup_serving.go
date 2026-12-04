@@ -10,6 +10,7 @@ import (
 
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
 
 const warmupServingCapacity = 4096
@@ -259,6 +260,22 @@ func (s *AdaptiveSelector) pickWithWarmupServing(ctx context.Context, provider, 
 	// re-attached out of band via warmupChildKey(primaryID, agentID) below.
 	if agentID != "" && headerRoot != "" && primaryID == "claude:"+headerRoot+":agent:"+agentID {
 		primaryID = "claude:" + headerRoot
+	}
+	// The merged header-first session derivation (upstream 5755d00b1, via
+	// ExtractSessionInfo) collapses a body-vs-header root disagreement onto the
+	// header root, which silently defeats the fork identityConflict guard
+	// (#110 140e487ef / #113 816bd0214): a warming subagent whose body session root
+	// (metadata.user_id.session_id) diverges from its X-Claude-Code-Session-Id header
+	// must stay on a cold warming account instead of inheriting the parent's mature
+	// one. When such a child carries a body-derived root that disagrees with the
+	// header root, bias the warmup primaryID back to the body root so identityConflict
+	// fires exactly as it did at production baseline a8ac0c20. This only rewrites the
+	// warmup reserve derivation; selector.go's header-first folding and fallbackID are
+	// left untouched.
+	if agentID != "" && headerRoot != "" {
+		if bodyRoot := cliproxysession.ClaudeMetadataSessionID(opts.OriginalRequest); bodyRoot != "" && bodyRoot != headerRoot {
+			primaryID = "claude:" + bodyRoot
+		}
 	}
 	identityConflict := headerRoot != "" && primaryID != "claude:"+headerRoot
 	if !s.sessionAffinity || s.cache == nil || primaryID == "" {
