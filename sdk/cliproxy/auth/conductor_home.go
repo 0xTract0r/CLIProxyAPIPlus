@@ -1832,7 +1832,36 @@ func shouldAttemptAntigravityCreditsFallback(m *Manager, lastErr error, provider
 	case http.StatusTooManyRequests:
 		return isAntigravityCreditsQuota429(lastErr, retryAfterFromError(lastErr))
 	case http.StatusServiceUnavailable:
-		return isAntigravityCreditsCapacity503(lastErr)
+		if isAntigravityCreditsCapacity503(lastErr) {
+			return true
+		}
+		// The aggregate auth-exhaustion error (authUnavailableError) surfaces as a
+		// 503 with code auth_unavailable/auth_not_found/model_cooldown while wrapping
+		// the real per-credential cause — e.g. a 429 carrying
+		// INSUFFICIENT_G1_CREDITS_BALANCE when the whole pool runs out of Antigravity
+		// credits with a future recovery window. extractErrorBody collapses that
+		// aggregate to "no auth available", so isAntigravityCreditsCapacity503 above
+		// cannot see the wrapped quota/credits signal and would skip the credits
+		// fallback that production performs for this form. Mirror the status-0 branch
+		// by re-evaluating the wrapped cause with the same quota/capacity recognizers;
+		// terminal / TOS / transient-rate-limit forms are already filtered by the
+		// guard above, and non-quota causes still return false.
+		switch strings.ToLower(strings.TrimSpace(errorCodeFromError(lastErr))) {
+		case "auth_unavailable", "auth_not_found", "model_cooldown":
+			if cause := errors.Unwrap(lastErr); cause != nil {
+				switch statusCodeFromError(cause) {
+				case http.StatusTooManyRequests:
+					causeRetryAfter := retryAfterFromError(cause)
+					if causeRetryAfter == nil {
+						causeRetryAfter = retryAfterFromError(lastErr)
+					}
+					return isAntigravityCreditsQuota429(cause, causeRetryAfter)
+				case http.StatusServiceUnavailable:
+					return isAntigravityCreditsCapacity503(cause)
+				}
+			}
+		}
+		return false
 	case 0:
 		var authErr *Error
 		if errors.As(lastErr, &authErr) && authErr != nil {
