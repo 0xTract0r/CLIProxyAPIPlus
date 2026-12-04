@@ -393,13 +393,21 @@ func TestManager_MarkResult_CredentialScopeBackoffPersistsAcrossWindows(t *testi
 		AuthID: auth.ID, Provider: auth.Provider, Model: "model-b", CredentialScope: true,
 		Error: &Error{HTTPStatus: http.StatusTooManyRequests, Message: "credential quota exceeded again"},
 	})
+	secondFailureCompleted := time.Now()
 
 	updated, _ = m.GetByID(auth.ID)
 	if updated.Quota.BackoffLevel != 2 {
 		t.Fatalf("second credential quota failure did not advance backoff to level 2: quota=%+v", updated.Quota)
 	}
-	if updated.Quota.NextRecoverAt.Before(secondFailureAt.Add(2 * quotaBackoffBase)) {
-		t.Fatalf("second credential quota failure did not use the next backoff window: deadline=%v", updated.Quota.NextRecoverAt)
+	// 保 a8ac0c20 行为：quota 冷却走 planQuotaCooldownJitter 的 full jitter，实际窗口 =
+	// [0.5, 1.0] × 名义值（harden ERR，防整队列同时 429 后锁步重试）。level-2 名义窗口 = 2×base，
+	// 抖动后落在 [base, 2×base]。断言取抖动下界 base 到上界 2×base（含执行耗时），既确认已
+	// 进入 level-2 窗口（配合上面的 BackoffLevel==2），又容忍抖动，避免偶发红。
+	minDeadline := secondFailureAt.Add(quotaBackoffBase)
+	maxDeadline := secondFailureCompleted.Add(2 * quotaBackoffBase)
+	if updated.Quota.NextRecoverAt.Before(minDeadline) || updated.Quota.NextRecoverAt.After(maxDeadline) {
+		t.Fatalf("second credential quota failure deadline=%v, want level-2 jittered window between %v and %v",
+			updated.Quota.NextRecoverAt, minDeadline, maxDeadline)
 	}
 }
 
@@ -407,14 +415,18 @@ func TestManager_MarkResult_CredentialScopeDoesNotInheritModelBackoffLevel(t *te
 	withQuotaCooldownEnabled(t)
 
 	retryAfter := 10 * time.Second
+	// 保 a8ac0c20 行为：无 RetryAfter 的 quota 冷却走 planQuotaCooldownJitter 的 full jitter
+	// （实际窗口 = [0.5, 1.0] × 名义值，harden ERR）；显式 RetryAfter 则精确取该值、不抖动。
+	// 故 without_retry_hint 的下界取 base/2、上界取 base；with_retry_hint 上下界都取 retryAfter。
 	tests := []struct {
-		name                 string
-		retryAfter           *time.Duration
-		wantBackoffLevel     int
-		wantCooldownDuration time.Duration
+		name             string
+		retryAfter       *time.Duration
+		wantBackoffLevel int
+		wantCooldownMin  time.Duration
+		wantCooldownMax  time.Duration
 	}{
-		{name: "without_retry_hint", wantBackoffLevel: 1, wantCooldownDuration: quotaBackoffBase},
-		{name: "with_retry_hint", retryAfter: &retryAfter, wantCooldownDuration: retryAfter},
+		{name: "without_retry_hint", wantBackoffLevel: 1, wantCooldownMin: quotaBackoffBase / 2, wantCooldownMax: quotaBackoffBase},
+		{name: "with_retry_hint", retryAfter: &retryAfter, wantCooldownMin: retryAfter, wantCooldownMax: retryAfter},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -443,8 +455,8 @@ func TestManager_MarkResult_CredentialScopeDoesNotInheritModelBackoffLevel(t *te
 			if updated.Quota.BackoffLevel != testCase.wantBackoffLevel {
 				t.Fatalf("credential cooldown inherited model backoff: got level %d, want %d", updated.Quota.BackoffLevel, testCase.wantBackoffLevel)
 			}
-			minDeadline := secondFailureStarted.Add(testCase.wantCooldownDuration)
-			maxDeadline := secondFailureCompleted.Add(testCase.wantCooldownDuration)
+			minDeadline := secondFailureStarted.Add(testCase.wantCooldownMin)
+			maxDeadline := secondFailureCompleted.Add(testCase.wantCooldownMax)
 			if updated.Quota.NextRecoverAt.Before(minDeadline) || updated.Quota.NextRecoverAt.After(maxDeadline) {
 				t.Fatalf("credential cooldown deadline=%v, want between %v and %v",
 					updated.Quota.NextRecoverAt, minDeadline, maxDeadline)
