@@ -79,7 +79,11 @@ func TestIssue6865_RequestScoped401_AccessTokenOnly_RemainsSelectable(t *testing
 				},
 			}
 			m := NewManager(nil, nil, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
 			m.SetConfig(cfg)
+			// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
 
 			authID := "issue6865-access-only-" + action
 			auth := &Auth{
@@ -503,7 +507,11 @@ func TestIssue6865_Unmatched401_StillRejectsAccessTokenOnlyCredential(t *testing
 		},
 	}
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetConfig(cfg)
+	// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth := &Auth{
 		ID:         "issue6865-unmatched-401",

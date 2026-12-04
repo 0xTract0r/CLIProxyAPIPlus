@@ -159,7 +159,11 @@ func TestAfterAuthCredentialTerminateFailover(t *testing.T) {
 				executor := &afterAuthTestExecutor{id: provider}
 				hook := &recordingResultHook{}
 				manager := NewManager(nil, &FillFirstSelector{}, hook)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: homeMode}})
+				// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(2, 0, 5)
 				manager.RegisterExecutor(executor)
 				executions := executionregistry.New()
@@ -253,7 +257,11 @@ func TestAfterAuthCredentialTerminateAllRefusedReturnsInterceptorResponse(t *tes
 				executor := &afterAuthTestExecutor{id: provider}
 				hook := &recordingResultHook{}
 				manager := NewManager(nil, &FillFirstSelector{}, hook)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: homeMode}})
+				// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(2, 0, 5)
 				manager.RegisterExecutor(executor)
 				executions := executionregistry.New()
@@ -329,7 +337,11 @@ func TestAfterAuthCredentialTerminateUpstreamErrorPrecedence(t *testing.T) {
 					markAttempt: map[string]bool{"cred-a": true},
 				}
 				manager := NewManager(nil, &FillFirstSelector{}, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: homeMode}})
+				// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(0, 0, 5)
 				manager.RegisterExecutor(executor)
 				executions := executionregistry.New()
@@ -641,9 +653,13 @@ func TestAfterAuthCredentialTerminateAntigravityCreditsFallback(t *testing.T) {
 				markAttempt: map[string]bool{"ag-a": true, "ag-b": true},
 			}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			cfg := &internalconfig.Config{}
 			cfg.QuotaExceeded.AntigravityCredits = true
 			manager.SetConfig(cfg)
+			// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.SetRetryConfig(0, 0, 5)
 			manager.RegisterExecutor(executor)
 			for _, id := range []string{"ag-a", "ag-b"} {
@@ -701,9 +717,13 @@ func TestAfterAuthCredentialTerminateAntigravityCreditsFallback(t *testing.T) {
 				markAttempt: map[string]bool{"ag-a": true},
 			}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			cfg := &internalconfig.Config{}
 			cfg.QuotaExceeded.AntigravityCredits = true
 			manager.SetConfig(cfg)
+			// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.SetRetryConfig(0, 0, 5)
 			manager.RegisterExecutor(executor)
 			registry.GetGlobalRegistry().RegisterClient("ag-a", "antigravity", []*registry.ModelInfo{{ID: model}})
@@ -770,7 +790,11 @@ func TestAfterAuthCredentialTerminateRefusedPersistsAcrossRetryRounds(t *testing
 					failErr:    &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "transient 503"},
 				}
 				manager := NewManager(nil, &FillFirstSelector{}, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: homeMode}})
+				// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(1, 0, 5)
 				manager.RegisterExecutor(executor)
 				executions := executionregistry.New()
@@ -848,7 +872,11 @@ func TestAfterAuthCredentialTerminateBeatsLocalPrepareError(t *testing.T) {
 					},
 				}
 				manager := NewManager(nil, &FillFirstSelector{}, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: homeMode}})
+				// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(0, 0, 5)
 				manager.RegisterExecutor(executor)
 				executions := executionregistry.New()
