@@ -614,6 +614,8 @@ func TestIssue7734_ExecuteStreamPreservesBootstrapAcrossRetryRounds(t *testing.T
 	headersRound0 := http.Header{"X-Trace-Id": {"trace-round-0"}}
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetRetryConfig(1, 0, 0)
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient("cred-round", provider, []*registry.ModelInfo{{ID: model}})
@@ -744,6 +746,8 @@ func TestIssue7734_ExecuteStreamDirectInvalidRequestOverridesEarlierRoundBootstr
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(nil, nil, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
 			m.SetRetryConfig(1, 0, 0)
 			authID := "cred-invalid-" + tc.name
 			reg := registry.GetGlobalRegistry()

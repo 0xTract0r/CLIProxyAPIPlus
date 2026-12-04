@@ -392,6 +392,8 @@ func TestAfterAuthCredentialTerminateCountsTowardMaxRetryCredentials(t *testing.
 			model := fmt.Sprintf("after-auth-max-retry-model-%s", mode)
 			executor := &afterAuthTestExecutor{id: provider}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.SetRetryConfig(0, 0, 2)
 			manager.RegisterExecutor(executor)
 			for _, id := range []string{"cred-a", "cred-b", "cred-c"} {
@@ -442,6 +444,8 @@ func TestAfterAuthTerminateScopeRequestAndUnknownStayRequestFinal(t *testing.T) 
 				model := fmt.Sprintf("after-auth-req-final-model-%d-%s", idx, mode)
 				executor := &afterAuthTestExecutor{id: provider}
 				manager := NewManager(nil, &FillFirstSelector{}, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(1, 0, 5)
 				manager.RegisterExecutor(executor)
 				for _, id := range []string{"cred-a", "cred-b"} {
@@ -549,6 +553,8 @@ func TestAfterAuthCredentialTerminateAllowsNormalRetryAndPreservesAcrossRounds(t
 				failErr:    &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "transient 503"},
 			}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.SetRetryConfig(1, 0, 5)
 			manager.RegisterExecutor(executor)
 			for _, id := range []string{"cred-a", "cred-b"} {
@@ -599,6 +605,8 @@ func TestAfterAuthCredentialTerminateAllowsNormalRetryAndPreservesAcrossRounds(t
 				failErr:    &Error{HTTPStatus: http.StatusServiceUnavailable, Message: "upstream 503"},
 			}
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.SetRetryConfig(1, 0, 5)
 			manager.RegisterExecutor(executor)
 			for _, id := range []string{"cred-a", "cred-b"} {
