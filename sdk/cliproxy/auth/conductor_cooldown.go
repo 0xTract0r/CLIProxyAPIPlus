@@ -4809,6 +4809,16 @@ func isRequestInvalidError(err error) bool {
 	if isModelSupportError(err) {
 		return false
 	}
+	// Fork 回归修复（v8 merge）：websocket connection pressure（503/429/400 的
+	// websocket_connection_limit_reached）是瞬时调度信号、不是请求体故障。a8ac0c20 的
+	// isRequestInvalidError 对该 503 走 default:false；v8 合入的 clienterror.IsRequestFault
+	// 兜底会凭 body 里的 invalid_request_error type 把它误判成 request-scoped，从而跳过瞬时
+	// 冷却（回归由 TestManagerConnectionPressureTransientRecovery 守护）。此处恢复 a8ac0c20 的 false，
+	// 与 resultErrorFromError 把 websocket 排在 request-scoped 分类之前的 fork 意图一致。
+	var wsErr *Error
+	if errors.As(err, &wsErr) && isWebsocketConnectionLimitResultError(wsErr) {
+		return false
+	}
 	status := statusCodeFromError(err)
 	// MERGE-DECISION: keep-both — 保 fork 对 400/404/422 的专门分类（尤其 image_generation_user_error：
 	// codex-cli 内置图像工具引用不存在的上游模型，属请求体级错误，换号/换模型都救不了，不得触发凭证轮换循环），
