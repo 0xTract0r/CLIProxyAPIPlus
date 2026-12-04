@@ -99,6 +99,8 @@ func newClaudeCancellationTestManager(t *testing.T, executor *claudeCancellation
 		},
 	}
 	manager := NewManager(nil, nil, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(executor)
 	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: model}})

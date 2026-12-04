@@ -89,6 +89,8 @@ func issue7017Setup(t *testing.T, retry int, maxWait time.Duration, execErr erro
 	t.Helper()
 	withQuotaCooldownEnabled(t)
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(retry, maxWait, 0)
 	executor := &issue7017Executor{err: execErr}
 	manager.RegisterExecutor(executor)
