@@ -217,6 +217,7 @@ func TestAntigravityPrepareRequestAuth_EmptyProjectIDFromDiscoveryCoolsAndRotate
 		ID:       brokenID,
 		Provider: "antigravity",
 		Status:   cliproxyauth.StatusActive,
+		ProxyURL: "direct", // T041 fail-closed scheduling gate: fixture needs a configured proxy
 		Metadata: map[string]any{
 			"type":         "antigravity",
 			"access_token": "broken-token",
@@ -227,6 +228,7 @@ func TestAntigravityPrepareRequestAuth_EmptyProjectIDFromDiscoveryCoolsAndRotate
 		ID:       healthyID,
 		Provider: "antigravity",
 		Status:   cliproxyauth.StatusActive,
+		ProxyURL: "direct", // T041 fail-closed scheduling gate: fixture needs a configured proxy
 		Metadata: map[string]any{
 			"type":         "antigravity",
 			"access_token": "healthy-token",
@@ -356,6 +358,7 @@ func TestAntigravityPrepareRequestAuth_NetTimeoutPreservesTransientTransportAndR
 		ID:       timeoutID,
 		Provider: "antigravity",
 		Status:   cliproxyauth.StatusActive,
+		ProxyURL: "direct", // T041 fail-closed scheduling gate: fixture needs a configured proxy
 		Metadata: map[string]any{
 			"type":         "antigravity",
 			"access_token": "timeout-token",
@@ -366,6 +369,7 @@ func TestAntigravityPrepareRequestAuth_NetTimeoutPreservesTransientTransportAndR
 		ID:       healthyID,
 		Provider: "antigravity",
 		Status:   cliproxyauth.StatusActive,
+		ProxyURL: "direct", // T041 fail-closed scheduling gate: fixture needs a configured proxy
 		Metadata: map[string]any{
 			"type":         "antigravity",
 			"access_token": "healthy-token",
@@ -545,6 +549,7 @@ func TestAntigravityPrepareRequestAuth_DiscoveryTOSViolationDisablesCredentialAn
 				ID:       tosID,
 				Provider: "antigravity",
 				Status:   cliproxyauth.StatusActive,
+				ProxyURL: "direct", // T041 fail-closed scheduling gate: fixture needs a configured proxy
 				Metadata: map[string]any{
 					"type":         "antigravity",
 					"access_token": "tos-token",
@@ -555,6 +560,7 @@ func TestAntigravityPrepareRequestAuth_DiscoveryTOSViolationDisablesCredentialAn
 				ID:       healthyID,
 				Provider: "antigravity",
 				Status:   cliproxyauth.StatusActive,
+				ProxyURL: "direct", // T041 fail-closed scheduling gate: fixture needs a configured proxy
 				Metadata: map[string]any{
 					"type":         "antigravity",
 					"access_token": "healthy-token",
@@ -859,6 +865,15 @@ func TestAntigravityPrepareRequestAuth_TransientDiscoveryFailuresTriggerRequestR
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				// synctest: Manager.Register below reaches notifyPacingAdmission ->
+				// signalLocked, which closes/recreates the pkg-global pacing admission
+				// queue's q.changed channel. Without resetting, a channel created in
+				// one bubble gets closed from the next, tripping Go's "close of
+				// synctest channel from outside bubble" fatal. Reset at bubble start
+				// drops any orphaned channel; cleanup drops this bubble's own.
+				cliproxyauth.ResetSharedPacingAdmissionQueueForTest()
+				t.Cleanup(cliproxyauth.ResetSharedPacingAdmissionQueueForTest)
+
 				exec := NewAntigravityExecutor(&config.Config{})
 				future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 
@@ -932,6 +947,8 @@ func TestAntigravityPrepareRequestAuth_TransientDiscoveryFailuresTriggerRequestR
 					ID:       authID,
 					Provider: "antigravity",
 					Status:   cliproxyauth.StatusActive,
+					ProxyURL: "direct", // T041 fail-closed scheduling gate: fixture needs a configured proxy
+
 					Metadata: map[string]any{
 						"type":         "antigravity",
 						"access_token": "retry-round-token",
