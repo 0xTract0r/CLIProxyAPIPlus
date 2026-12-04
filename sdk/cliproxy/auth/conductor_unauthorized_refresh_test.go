@@ -1285,11 +1285,40 @@ func TestManager_StaleRefreshFailureDoesNotPoisonReloggedCredential_Issue5783(t 
 	}()
 
 	<-saveStarted
-	mWithStore.refreshAuth(ctx, persistAuth.ID)
+	// Record the terminal refresh failure while the non-secret Update's Store.Save
+	// is still blocked. In production refreshAuth publishes the terminal in-memory
+	// state under m.mu (RequiresSignIn / RefreshError / RejectedRefreshToken) BEFORE
+	// its best-effort durability persist, which serializes behind the in-flight Save
+	// on the per-auth persist lock. That serialization is bounded in production
+	// because Store.Save completes on its own; here the test freezes Store.Save, so
+	// refreshAuth must run on a separate goroutine. Calling it synchronously on the
+	// goroutine that later closes releaseSave would wedge its persist on the per-auth
+	// lock the frozen Save still holds, deadlocking the test (not the production path).
+	persistRefreshDone := make(chan struct{})
+	go func() {
+		defer close(persistRefreshDone)
+		mWithStore.refreshAuth(ctx, persistAuth.ID)
+	}()
+	// Wait until the terminal renewal failure is published in-memory, proving it was
+	// recorded while the Update's Store.Save was still in flight. Bounded wait on an
+	// observable state transition, not a deadlock workaround.
+	terminalDeadline := time.Now().Add(5 * time.Second)
+	for {
+		cur, okCur := mWithStore.GetByID(persistAuth.ID)
+		if okCur && cur != nil && cur.RequiresSignIn && cur.RefreshError != nil {
+			break
+		}
+		if time.Now().After(terminalDeadline) {
+			t.Fatal("timed out waiting for terminal refresh failure to be recorded while Store.Save was in flight")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// Release the blocked Save; its delta merge-back must preserve the terminal state.
 	close(releaseSave)
 	if errU := <-updateDone; errU != nil {
 		t.Fatalf("concurrent non-secret Update error: %v", errU)
 	}
+	<-persistRefreshDone
 
 	afterPersistRace, _ := mWithStore.GetByID(persistAuth.ID)
 	if !afterPersistRace.RequiresSignIn || afterPersistRace.RefreshError == nil || afterPersistRace.RejectedRefreshToken != "persist-rt" {
