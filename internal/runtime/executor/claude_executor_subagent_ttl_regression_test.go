@@ -37,6 +37,7 @@ func TestClaudeExecutor_SubagentPreserves1hTTLAndExtendedCacheBetaWhenRequested(
 	}
 	auth := &cliproxyauth.Auth{
 		ID:       "auth-subagent-preserve-test",
+		ProxyURL: "direct",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-subagent-preserve-test",
@@ -113,6 +114,7 @@ func TestClaudeExecutor_SubagentPreserves1hTTLAndExtendedCacheBetaWhenRequested_
 	}
 	auth := &cliproxyauth.Auth{
 		ID:       "auth-subagent-preserve-stream-test",
+		ProxyURL: "direct",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-subagent-preserve-stream-test",
@@ -184,6 +186,7 @@ func TestClaudeExecutor_SubagentWithout1hKeepsDefault5m(t *testing.T) {
 	}
 	auth := &cliproxyauth.Auth{
 		ID:       "auth-subagent-5m-test",
+		ProxyURL: "direct",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-subagent-5m-test",
@@ -250,7 +253,8 @@ func TestClaudeExecutor_APIKeySubagentPreserves1hTTLAndInjectsBeta(t *testing.T)
 		}},
 	}
 	auth := &cliproxyauth.Auth{
-		ID: "auth-subagent-key-test",
+		ID:       "auth-subagent-key-test",
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-api03-subagent-key-test",
 			"base_url": server.URL,
@@ -315,7 +319,8 @@ func TestClaudeExecutor_APIKeySubagentPreserves1hTTLAndInjectsBeta_Stream(t *tes
 		}},
 	}
 	auth := &cliproxyauth.Auth{
-		ID: "auth-subagent-stream-key-test",
+		ID:       "auth-subagent-stream-key-test",
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-api03-subagent-stream-key-test",
 			"base_url": server.URL,

@@ -771,7 +771,7 @@ func TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsCondu
 			})
 
 			exec := NewAIStudioExecutor(&config.Config{}, "aistudio", relay)
-			auth := &cliproxyauth.Auth{ID: authID, Provider: "aistudio", Status: cliproxyauth.StatusActive}
+			auth := &cliproxyauth.Auth{ID: authID, Provider: "aistudio", Status: cliproxyauth.StatusActive, ProxyURL: "direct"}
 			resultHook := &malformedFunctionCallResultHook{authID: auth.ID, results: make(chan cliproxyauth.Result, 1)}
 			manager := cliproxyauth.NewManager(nil, nil, resultHook)
 			manager.RegisterExecutor(exec)

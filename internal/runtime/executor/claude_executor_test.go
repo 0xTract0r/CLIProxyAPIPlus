@@ -8389,6 +8389,7 @@ func TestClaudeExecutor_SubagentAndProbeOmit1hCacheTTLAndBeta(t *testing.T) {
 	}
 	auth := &cliproxyauth.Auth{
 		ID:       "auth-subagent-cache-test",
+		ProxyURL: "direct",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-subagent-cache-test",
@@ -12485,6 +12486,7 @@ func TestClaudeExecutor_ProbeStripsCaller1hTTLAndBetas(t *testing.T) {
 	}
 	auth := &cliproxyauth.Auth{
 		ID:       "auth-probe-ttl-test",
+		ProxyURL: "direct",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-probe-ttl-test",
@@ -12556,6 +12558,7 @@ func TestClaudeExecutor_SubagentPreservesCaller1hTTLAndExtendedCacheBeta(t *test
 	}
 	auth := &cliproxyauth.Auth{
 		ID:       "auth-subagent-ttl-test",
+		ProxyURL: "direct",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-subagent-ttl-test",
