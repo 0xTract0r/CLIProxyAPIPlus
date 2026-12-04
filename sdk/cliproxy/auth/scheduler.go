@@ -1074,6 +1074,25 @@ func (s *authScheduler) upsertAuthLifecycleLocked(auth *Auth, now time.Time) {
 	if authID == "" {
 		return
 	}
+	// MERGE-DECISION: keep-both — fork proxy_url 门控(T041 代理出站闸) 早退守卫 + 上游 lifecycle isStaleScheduledAuth 代次跟踪
+	// 与 upsertAuthRebuildLocked 的 T041 闸逐行同义：v8 把单一 upsertAuthLocked 拆成
+	// lifecycle/rebuild 两条路径时，该闸只搬进了 rebuild，这里补回 lifecycle 路径，使
+	// toggle 重评 + Register + Update 三条路全部恢复 fail-closed（防无代理账号直连 IP 暴露）。
+	// Accounts without any effective proxy_url are treated as unavailable and kept
+	// out of scheduling, so traffic falls back to healthy proxied accounts instead of
+	// failing the request or risking a direct, IP-exposing connection. When a global
+	// proxy_url is configured, an empty per-account proxy_url still routes through the
+	// global proxy and remains schedulable.
+	if !s.globalProxyConfigured && authMissingProxyURL(auth) {
+		auth.Unavailable = true
+		auth.Status = StatusError
+		if strings.TrimSpace(auth.StatusMessage) == "" {
+			auth.StatusMessage = "missing proxy_url"
+		}
+		log.Warnf("auth %q skipped from scheduling: missing proxy_url", authID)
+		s.removeAuthLocked(authID)
+		return
+	}
 
 	if s.isStaleScheduledAuth(authID, auth.RegistrationEpoch, auth.Generation, auth.UpdatedAt) {
 		return
