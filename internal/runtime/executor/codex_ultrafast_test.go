@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
@@ -19,29 +20,33 @@ func TestCodexUltrafastAccountPolicy(t *testing.T) {
 	const model = "gpt-6.2-sol"
 	for _, tc := range []struct {
 		name, claim, quota, fastModels, model, client, want string
+		enabled                                             bool
 	}{
-		{"matching raw signals", "promax", "promax", "*", model, ultra, "ultrafast"},
-		{"claim only", "proMax", "", "*", "gpt-6-astra", ultra, "ultrafast"},
-		{"quota only", "", "promax", "*", "gpt-6.1-sol", ultra, "ultrafast"},
-		{"enabled model list", "promax", "", "gpt-6.2-astra", "gpt-6.2-astra", ultra, "ultrafast"},
-		{"ordinary pro", "pro", "pro", "*", model, ultra, "priority"},
-		{"unknown raw plan", "", "", "*", model, ultra, "priority"},
-		{"quota conflicts", "promax", "pro", "*", model, ultra, "priority"},
-		{"claim conflicts", "pro", "promax", "*", model, ultra, "priority"},
-		{"fast disabled", "promax", "promax", "", model, ultra, "default"},
-		{"outside fast list", "promax", "", "gpt-6-astra", model, ultra, "default"},
-		{"unsupported model", "promax", "promax", "*", "gpt-6.2-luna", ultra, "priority"},
-		{"injected tier without client opt-in", "promax", "", "*", model, "{}", "priority"},
+		{"matching raw signals", "promax", "promax", "*", model, ultra, "ultrafast", true},
+		{"claim only", "proMax", "", "*", "gpt-6-astra", ultra, "ultrafast", true},
+		{"quota only", "", "promax", "*", "gpt-6.1-sol", ultra, "ultrafast", true},
+		{"enabled model list", "promax", "", "gpt-6.2-astra", "gpt-6.2-astra", ultra, "ultrafast", true},
+		{"ordinary pro", "pro", "pro", "*", model, ultra, "priority", true},
+		{"unknown raw plan", "", "", "*", model, ultra, "priority", true},
+		{"quota conflicts", "promax", "pro", "*", model, ultra, "priority", true},
+		{"claim conflicts", "pro", "promax", "*", model, ultra, "priority", true},
+		{"Fast and Ultrafast both disabled", "promax", "promax", "", model, ultra, "default", false},
+		{"outside fast list", "promax", "", "gpt-6-astra", model, ultra, "default", false},
+		{"unsupported model", "promax", "promax", "*", "gpt-6.2-luna", ultra, "priority", true},
+		{"omitted client tier", "promax", "", "*", model, "{}", "ultrafast", true},
+		{"Ultrafast off ignores client opt-in", "promax", "promax", "*", model, ultra, "priority", false},
+		{"independent switch", "promax", "", "", model, `{"service_tier":"auto"}`, "ultrafast", true},
+		{"unsupported with Fast off", "promax", "", "", "gpt-5.6", "{}", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			auth := &cliproxyauth.Auth{
 				Provider: "codex", Attributes: map[string]string{"plan_type": tc.claim, "fast_models": tc.fastModels},
 				Metadata: map[string]any{
-					"plan_type": "pro", "tier_override": "codex_pro",
+					"ultrafast": tc.enabled, "plan_type": "pro", "tier_override": "codex_pro",
 					"quota_snapshot": map[string]any{"usage": map[string]any{"plan_type": tc.quota}},
 				},
 			}
-			out := applyCodexServiceTierPolicy([]byte(ultra), []byte(tc.client), auth, tc.model)
+			out := applyCodexServiceTierPolicy([]byte(tc.client), auth, tc.model)
 			if got := gjson.GetBytes(out, "service_tier").String(); got != tc.want {
 				t.Fatalf("tier = %q, want %q", got, tc.want)
 			}
@@ -61,6 +66,7 @@ func TestCodexUltrafastOutbound(t *testing.T) {
 		{"WS stream", "openai-response", "promax", "*", "ultrafast", true, true, false},
 		{"WS ordinary pro", "openai-response", "pro", "*", "priority", true, false, false},
 		{"HTTP disabled", "openai-response", "promax", "", "default", false, false, false},
+		{"compact server enabled", "openai-response", "promax", "", "ultrafast", false, false, true},
 		{"compact disabled", "openai-response", "promax", "", "default", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,10 +94,14 @@ func TestCodexUltrafastOutbound(t *testing.T) {
 			defer server.Close()
 			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "codex", ProxyURL: "direct",
 				Attributes: map[string]string{"fast_models": tc.fast, "plan_type": tc.plan, "base_url": server.URL},
-				Metadata:   map[string]any{"access_token": "fixture"}}
+				Metadata:   map[string]any{"access_token": "fixture", "ultrafast": tc.want == "ultrafast"}}
 			body := `{"model":"gpt-6.2-sol","input":"hello","service_tier":"ultrafast","prompt_cache_key":"ultra-fixture"}`
 			if tc.format == "openai" {
 				body = `{"model":"gpt-6.2-sol","messages":[{"role":"user","content":"hello"}],"service_tier":"ultrafast"}`
+			}
+			if tc.want == "ultrafast" {
+				body = strings.ReplaceAll(body, `"service_tier":"ultrafast",`, "")
+				body = strings.ReplaceAll(body, `,"service_tier":"ultrafast"`, "")
 			}
 			req := cliproxyexecutor.Request{Model: model, Payload: []byte(body)}
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString(tc.format), Stream: tc.stream}

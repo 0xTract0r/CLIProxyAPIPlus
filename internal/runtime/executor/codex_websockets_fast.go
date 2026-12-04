@@ -32,6 +32,10 @@ const codexFastPrewarmWarmupText = "<session warmup>"
 // comma-separated list written by the config synthesizer) with a Metadata fallback for
 // runtimes that carry it there. An entry of "*" enables every model for the account.
 func codexFastEnabled(auth *cliproxyauth.Auth, model string) bool {
+	return codexAccountServiceTier(auth, model) != ""
+}
+
+func codexPriorityEnabled(auth *cliproxyauth.Auth, model string) bool {
 	if auth == nil {
 		return false
 	}
@@ -97,53 +101,34 @@ func codexFastSessionFallbackID(opts cliproxyexecutor.Options, req cliproxyexecu
 	return ""
 }
 
-// Ultrafast is a per-request choice on eligible Fast-enabled accounts. An
-// older client that never requests it must continue to get ordinary Fast.
-func applyCodexServiceTierPolicy(body, client []byte, auth *cliproxyauth.Auth, model string) []byte {
+// The selected credential owns the premium tier, including for clients that omit it.
+func applyCodexServiceTierPolicy(body []byte, auth *cliproxyauth.Auth, model string) []byte {
 	if len(body) == 0 {
 		return body
 	}
-	rawTier := gjson.GetBytes(body, "service_tier").String()
-	tier := strings.ToLower(strings.TrimSpace(rawTier))
-	target := ""
-	if codexFastEnabled(auth, model) {
-		target = "priority"
-		if tier == "ultrafast" && gjson.GetBytes(client, "service_tier").String() == "ultrafast" && codexUltrafastEligible(auth, model) {
-			target = "ultrafast"
+	target := codexAccountServiceTier(auth, model)
+	if target == "" {
+		switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "service_tier").String())) {
+		case "priority", "fast", "ultrafast":
+			target = "default"
+		default:
+			return body
 		}
-	} else if tier == "fast" || tier == "priority" || tier == "ultrafast" {
-		target = "default"
-	}
-	if target == "" || rawTier == target {
-		return body
 	}
 	return helps.SetStringIfDifferent(body, "service_tier", target)
 }
 
-func codexUltrafastEligible(auth *cliproxyauth.Auth, model string) bool {
-	if auth == nil || auth.Provider != "codex" || auth.Attributes["api_key"] != "" {
-		return false
-	}
-	switch model {
+func codexAccountServiceTier(auth *cliproxyauth.Auth, model string) string {
+	switch strings.ToLower(strings.TrimSpace(model)) {
 	case "gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol":
-	default:
-		return false
+		if auth.CodexUltrafastEnabled() {
+			return "ultrafast"
+		}
 	}
-	// The file synthesizer preserves the ID token's raw plan in Attributes.
-	// The quota refresh keeps the raw wham response under quota_snapshot.usage,
-	// but folds promax to pro in the top-level plan_type used for scheduling.
-	claim := strings.TrimSpace(auth.Attributes["plan_type"])
-	snapshot, _ := auth.Metadata["quota_snapshot"].(map[string]any)
-	usage, _ := snapshot["usage"].(map[string]any)
-	quotaPlan, _ := usage["plan_type"].(string)
-	quotaPlan = strings.TrimSpace(quotaPlan)
-	if claim != "" && !strings.EqualFold(claim, "promax") {
-		return false
+	if codexPriorityEnabled(auth, model) {
+		return "priority"
 	}
-	if quotaPlan != "" {
-		return strings.EqualFold(quotaPlan, "promax")
-	}
-	return strings.EqualFold(claim, "promax")
+	return ""
 }
 
 // buildCodexWebsocketPrewarmBody builds the generate:false prewarm frame from the

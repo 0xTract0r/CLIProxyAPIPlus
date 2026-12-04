@@ -286,6 +286,34 @@ var codexPlanTypeValues = map[string]CodexTier{
 	"plus": CodexPlus,
 }
 
+// CodexUltrafastEligible uses the original Codex OAuth plan signals. The
+// top-level display plan and scheduler overrides lose the Pro 500 distinction.
+func (a *Auth) CodexUltrafastEligible() bool {
+	if a == nil || a.Provider != "codex" || a.Attributes["api_key"] != "" {
+		return false
+	}
+	claim := strings.TrimSpace(a.Attributes["plan_type"])
+	quota := nestedMetadataString(a.Metadata, "quota_snapshot", "usage", "plan_type")
+	if claim != "" && !strings.EqualFold(claim, "promax") {
+		return false
+	}
+	if quota != "" {
+		return strings.EqualFold(quota, "promax")
+	}
+	return strings.EqualFold(claim, "promax")
+}
+
+const CodexUltrafastMetadataKey = "ultrafast"
+
+// CodexUltrafastEnabled rechecks eligibility so a later downgrade takes effect.
+func (a *Auth) CodexUltrafastEnabled() bool {
+	if a == nil {
+		return false
+	}
+	enabled, _ := a.Metadata[CodexUltrafastMetadataKey].(bool)
+	return enabled && a.CodexUltrafastEligible()
+}
+
 // CodexSubscriptionTier returns a's Codex subscription tier, read from
 // `Attributes["plan_type"]`. That field is populated at OAuth time directly
 // from the id_token's `chatgpt_plan_type` claim (see

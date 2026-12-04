@@ -70,7 +70,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	if errReplay != nil {
 		return nil, errReplay
 	}
-	body = applyCodexServiceTierPolicy(body, originalPayloadSource, auth, baseModel)
+	body = applyCodexServiceTierPolicy(body, auth, baseModel)
 	reporter.SetTranslatedReasoningEffort(body, to.String())
 
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"

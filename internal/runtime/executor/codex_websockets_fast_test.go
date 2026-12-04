@@ -83,13 +83,13 @@ func TestApplyCodexServiceTierPolicy(t *testing.T) {
 			if tc.enabled {
 				auth = &cliproxyauth.Auth{Attributes: map[string]string{"fast_models": "*"}}
 			}
-			out := applyCodexServiceTierPolicy([]byte(tc.input), []byte(tc.input), auth, "gpt-5.6")
+			out := applyCodexServiceTierPolicy([]byte(tc.input), auth, "gpt-5.6")
 			if got := gjson.GetBytes(out, "service_tier").String(); got != tc.want {
 				t.Fatalf("service_tier = %q, want %q; payload=%s", got, tc.want, out)
 			}
 		})
 	}
-	if applyCodexServiceTierPolicy(nil, nil, nil, "") != nil {
+	if applyCodexServiceTierPolicy(nil, nil, "") != nil {
 		t.Fatal("nil body should stay nil")
 	}
 }
