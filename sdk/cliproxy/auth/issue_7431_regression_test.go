@@ -162,14 +162,14 @@ func TestIssue7431_SchedulerRebuildPreservesUnchangedShardCursors(t *testing.T) 
 	for i := 0; i < 5; i++ {
 		id := fmt.Sprintf("rr-auth-%02d", i)
 		ids = append(ids, id)
-		auth := &Auth{ID: id, Provider: "openai", Status: StatusActive}
+		auth := &Auth{ID: id, Provider: "openai", Status: StatusActive, ProxyURL: "direct"} // T041 rebuild-path scheduling gate: fixture needs a configured proxy
 		if _, errReg := manager.Register(WithSkipPersist(ctx), auth); errReg != nil {
 			t.Fatalf("register %s: %v", id, errReg)
 		}
 		reg.RegisterClient(id, "openai", []*registry.ModelInfo{{ID: model}})
 		manager.RefreshSchedulerEntry(id)
 	}
-	otherAuth := &Auth{ID: "claude-other-01", Provider: "claude", Status: StatusActive}
+	otherAuth := &Auth{ID: "claude-other-01", Provider: "claude", Status: StatusActive, ProxyURL: "direct"} // T041 rebuild-path scheduling gate: fixture needs a configured proxy
 	if _, errReg := manager.Register(WithSkipPersist(ctx), otherAuth); errReg != nil {
 		t.Fatalf("register other auth: %v", errReg)
 	}

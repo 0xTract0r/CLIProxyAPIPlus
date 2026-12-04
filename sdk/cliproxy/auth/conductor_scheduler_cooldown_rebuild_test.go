@@ -421,6 +421,7 @@ func TestScheduler_RebuildDuringConcurrentMarkResult_PreservesLatestState(t *tes
 	auth := &Auth{
 		ID:       "auth-concurrent-mark",
 		Provider: "gemini",
+		ProxyURL: "direct", // T041 rebuild-path scheduling gate: fixture needs a configured proxy to survive rebuild
 	}
 	if _, errRegister := manager.Register(ctx, auth); errRegister != nil {
 		t.Fatalf("register auth: %v", errRegister)
@@ -627,6 +628,7 @@ func TestScheduler_ConcurrentPicks_OneSyncAllowsOthersToRetry(t *testing.T) {
 	auth := &Auth{
 		ID:       "auth-concurrent-retry",
 		Provider: "gemini",
+		ProxyURL: "direct", // T041 rebuild-path scheduling gate: fixture needs a configured proxy to survive rebuild
 	}
 	if _, errRegister := manager.Register(ctx, auth); errRegister != nil {
 		t.Fatalf("register auth: %v", errRegister)
@@ -708,6 +710,7 @@ func TestScheduler_RegisterClient_InvalidatesFastPath(t *testing.T) {
 	auth := &Auth{
 		ID:       "auth-dynamic-reg",
 		Provider: "gemini",
+		ProxyURL: "direct", // T041 rebuild-path scheduling gate: fixture needs a configured proxy to survive rebuild
 	}
 	if _, errRegister := manager.Register(ctx, auth); errRegister != nil {
 		t.Fatalf("register auth: %v", errRegister)
