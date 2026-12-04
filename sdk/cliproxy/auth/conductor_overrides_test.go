@@ -1916,10 +1916,10 @@ func TestManager_AnthropicCreditBalanceTooLowRotatesCredentialAndRebindsSession(
 
 func TestManager_DeepSeekCredentialFailuresRotateCredential(t *testing.T) {
 	tests := []struct {
-		name      string
-		status    int
-		message   string
-		wantQuota bool
+		name          string
+		status        int
+		message       string
+		wantTransient bool
 	}{
 		{
 			name:    "authentication failure",
@@ -1927,10 +1927,16 @@ func TestManager_DeepSeekCredentialFailuresRotateCredential(t *testing.T) {
 			message: `{"error":{"code":"invalid_request_error","message":"Authentication Fails, Your api key: ****heck is invalid","param":null,"type":"authentication_error"}}`,
 		},
 		{
-			name:      "rate limit with generic request error code",
-			status:    http.StatusTooManyRequests,
-			message:   `{"error":{"code":"invalid_request_error","message":"Rate Limit Reached","param":null,"type":"unknown_error"}}`,
-			wantQuota: true,
+			// F/U reconcile(fork anti-burn 429 分类):裸 429 'Rate Limit Reached'
+			// 既无 RetryAfter 也无 plan-quota 标记(见 resultIndicatesPlanQuota,
+			// provider 无关),按 fork 设计判为 transient 冷却而非翻 plan 级
+			// Quota.Exceeded。dd4f1f130 已把同族 issue6416 两用例迁成 transient、
+			// 漏了这个 DeepSeek 子用例,这里对齐:仍要求冷却已应用,凭据轮转主题
+			// 不变,不弱化配额分类。
+			name:          "rate limit with generic request error code",
+			status:        http.StatusTooManyRequests,
+			message:       `{"error":{"code":"invalid_request_error","message":"Rate Limit Reached","param":null,"type":"unknown_error"}}`,
+			wantTransient: true,
 		},
 	}
 
@@ -1994,8 +2000,8 @@ func TestManager_DeepSeekCredentialFailuresRotateCredential(t *testing.T) {
 			if state == nil || !state.Unavailable || state.NextRetryAfter.IsZero() {
 				t.Fatalf("failed auth model state = %#v, want active cooldown", state)
 			}
-			if tc.wantQuota && (!state.Quota.Exceeded || state.Quota.Reason != "quota") {
-				t.Fatalf("failed auth quota state = %#v, want exceeded quota", state.Quota)
+			if tc.wantTransient && (state.Quota.Exceeded || state.Quota.Reason != "transient") {
+				t.Fatalf("failed auth quota state = %#v, want transient cooldown", state.Quota)
 			}
 		})
 	}
