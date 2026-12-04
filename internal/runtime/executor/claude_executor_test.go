@@ -1356,8 +1356,30 @@ func TestClaudeExecutor_ConfirmedVSCodeAgentSDKRequestPreservesIdentity(t *testi
 	if got := ojson.GetBytes(seenBody, "system.#").Int(); got != 3 {
 		t.Fatalf("system block count = %d, want 3", got)
 	}
-	if got := ojson.GetBytes(seenBody, "metadata.user_id").String(); got != userID {
-		t.Fatalf("metadata.user_id = %q, want preserved %q", got, userID)
+	// fork(anticorr) F1: the device_id inside metadata.user_id is rewritten to a
+	// per-account synthetic value on EVERY claude serving request — including this
+	// confirmed VSCode/agent-sdk client (policy.Cloak=false) — matching the fork
+	// a8ac0c20 invariant (applyCloaking's unconditional device_id rewrite before the
+	// ShouldCloak gate). Preserving the real inbound device_id would let distinct
+	// upstream accounts on one server share one real device_id = cross-account
+	// correlation leak. account_uuid and session_id stay untouched. This is the same
+	// api_key serving-path rewrite asserted by
+	// TestClaudeExecutor_Execute_RewritesDeviceIDOnServingPath
+	// (InjectAccountDeviceIDDoc → SyntheticDeviceID).
+	outboundUserID := ojson.GetBytes(seenBody, "metadata.user_id").String()
+	outboundDeviceID := ojson.Get(outboundUserID, "device_id").String()
+	if outboundDeviceID == strings.Repeat("b", 64) {
+		t.Fatalf("device_id NOT rewritten: inbound sentinel reached the wire (F1 device_id rewrite missing): %q", outboundUserID)
+	}
+	wantDeviceID := helps.SyntheticDeviceID("", auth, "key-vscode-agent-sdk")
+	if outboundDeviceID != wantDeviceID {
+		t.Fatalf("outbound device_id = %q, want per-account synthetic %q", outboundDeviceID, wantDeviceID)
+	}
+	if got := ojson.Get(outboundUserID, "account_uuid").String(); got != "" {
+		t.Fatalf("metadata.user_id account_uuid = %q, want preserved empty", got)
+	}
+	if got := ojson.Get(outboundUserID, "session_id").String(); got != sessionID {
+		t.Fatalf("metadata.user_id session_id = %q, want preserved %q", got, sessionID)
 	}
 }
 
