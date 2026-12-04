@@ -2073,6 +2073,8 @@ func TestManager_Scheduler_StaleDisabledSnapshotCannotRemoveActiveEntry(t *testi
 	)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
@@ -2304,6 +2306,8 @@ func TestManager_Scheduler_Tombstone_StaleActiveSnapshotCannotReactivateDisabled
 	)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
@@ -2738,6 +2742,8 @@ func TestManager_Scheduler_Tombstone_RemoveRejectsDelayedActiveSnapshotAndRebuil
 	)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
@@ -3073,6 +3079,8 @@ func TestManager_RemoveAndReRegister_ClearsSchedulerTombstone(t *testing.T) {
 	)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
@@ -3399,6 +3407,8 @@ func TestManager_NoForkAlias_MonotonicRegistrationEpoch_RejectsOldEpochHighGener
 	)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
@@ -3804,6 +3814,8 @@ func TestManager_Remove_IncrementsAuthEpoch_AndRejectsDelayedOldEpochSnapshot(t 
 	)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
@@ -3926,6 +3938,8 @@ func TestManager_Scheduler_DelayedOldEpochRemoveTombstone_RejectedAndNewAuthSche
 	)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
@@ -4180,6 +4194,8 @@ func TestManager_Load_MonotonicEpochAssignment_AndRemovalTombstones(t *testing.T
 	})
 
 	manager := NewManager(store, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	executor := &noForkAliasTestExecutor{id: provider}
 	manager.RegisterExecutor(executor)
 
