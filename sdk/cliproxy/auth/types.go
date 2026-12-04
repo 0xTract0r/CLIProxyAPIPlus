@@ -1631,6 +1631,24 @@ var tokenOwnedMetadataKeys = map[string]struct{}{
 	"timestamp":         {},
 }
 
+// activeAccessTokenRejected reports whether the credential's active access token
+// (the outer token, or the nested SIWC token for Codex use_siwc records) is in
+// the rejected set. For such tokens ExpirationTime returns a time.Unix(0,0)
+// sentinel: it marks the token as stale/revoked, not freshly issued. That
+// sentinel must never be read as freshness (see tokenOwnedFreshness), otherwise
+// a rejected token would out-rank — and silently roll back — an admin's real
+// replacement token whose own expiry is unknown (zero value).
+func (a *Auth) activeAccessTokenRejected() bool {
+	if a == nil {
+		return false
+	}
+	if IsCodexUseSIWC(a) {
+		return a.isSIWCAccessTokenRejected(authSIWCTokenField(a, "access_token"))
+	}
+	tokenStr := authOuterAccessToken(a)
+	return tokenStr != "" && a.RejectedAccessToken != "" && a.RejectedAccessToken == tokenStr
+}
+
 // tokenOwnedFreshness returns the most recent timestamp that describes when this
 // credential's token-owned state was last issued/updated. A successful refresh
 // or re-auth advances it (newer expiry / last_refresh); a stale clone keeps an
@@ -1640,7 +1658,12 @@ func tokenOwnedFreshness(a *Auth) time.Time {
 		return time.Time{}
 	}
 	latest := a.LastRefreshedAt
-	if exp, ok := a.ExpirationTime(); ok && exp.After(latest) {
+	// A rejected access token exposes a time.Unix(0,0) sentinel through
+	// ExpirationTime. That sentinel marks staleness, not freshness, so it must
+	// not win a token-freshness comparison against a real replacement token
+	// (which would roll the admin's replacement back to the rejected token). Only
+	// genuine timestamps count for a rejected credential; its expiry is skipped.
+	if exp, ok := a.ExpirationTime(); ok && !a.activeAccessTokenRejected() && exp.After(latest) {
 		latest = exp
 	}
 	if a.Metadata != nil {
