@@ -250,6 +250,11 @@ func TestScheduler_MarkResult_OutOfOrderCrossModelUpdates(t *testing.T) {
 	// Simulate Request 1 (model-p failure): Generation 1
 	authSnapshot1 := auth.Clone()
 	authSnapshot1.Generation = 1
+	// Register records RegistrationEpoch=1 in the scheduler but does not write it
+	// back onto the caller's auth pointer, so snapshots cloned from it carry epoch
+	// 0. Without matching the recorded epoch, isStaleScheduledAuth short-circuits
+	// on epoch before the out-of-order Generation ordering under test is reached.
+	authSnapshot1.RegistrationEpoch = 1
 	authSnapshot1.UpdatedAt = now
 	authSnapshot1.ModelStates = map[string]*ModelState{
 		"model-p": {
@@ -262,6 +267,7 @@ func TestScheduler_MarkResult_OutOfOrderCrossModelUpdates(t *testing.T) {
 	// Simulate Request 2 (model-q failure): Generation 2 (contains both model-p and model-q failures)
 	authSnapshot2 := auth.Clone()
 	authSnapshot2.Generation = 2
+	authSnapshot2.RegistrationEpoch = 1
 	authSnapshot2.UpdatedAt = now.Add(time.Millisecond)
 	authSnapshot2.ModelStates = map[string]*ModelState{
 		"model-p": {
@@ -593,6 +599,10 @@ func TestScheduler_MarkResult_OutOfOrderCredentialScopedFailureUpdatesAllShards(
 	// Gen 1: Credential-scoped failure (quota exceeded on entire credential)
 	snap1 := auth.Clone()
 	snap1.Generation = 1
+	// Match the RegistrationEpoch Register recorded (1); otherwise the epoch
+	// staleness check short-circuits before the Generation-ordering guard under
+	// test. snap2 inherits this epoch via snap1.Clone() below.
+	snap1.RegistrationEpoch = 1
 	snap1.UpdatedAt = now
 	snap1.Unavailable = true
 	snap1.Quota.Exceeded = true
