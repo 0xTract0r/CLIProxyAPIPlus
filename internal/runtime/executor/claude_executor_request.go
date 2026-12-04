@@ -1770,7 +1770,47 @@ func applyClaudeHeadersWithNativeProfile(
 		if auth != nil {
 			attrs = auth.Attributes
 		}
+		// fork(anticorr): restore the a8ac0c20 "api.anthropic.com X-App is always
+		// cli" invariant on the caller-owned path. The merge adopted upstream
+		// caller-owned #5047 ("keep API keys caller-owned by default", f1b0431c7),
+		// whose early return here silently overrode it: this branch copied the
+		// caller's X-App and never re-pinned it, so a client- or operator-supplied
+		// value (e.g. "browser") leaked onto first-party Anthropic and
+		// de-anonymized the account on a low-entropy A-class identity anchor.
+		// Mirror a8ac0c20 (applyClaudeManagedProtocolHeaders forced X-App=cli) and
+		// the main CLI path (fe5e56390): force X-App to "cli" before the
+		// custom-header escape hatch, snapshot the managed identity, and re-pin it
+		// after via applyClaudeManagedHeaders. A managed account carrying structured
+		// account_settings additionally re-presents its configured CLI device
+		// profile so operator header:* overrides cannot rewrite the reconstructed
+		// identity (the structured snapshot path restores User-Agent / X-Stainless-*
+		// too); a plain caller-owned api key keeps its own User-Agent / betas and
+		// only the X-App anchor is clawed back. Caller transport
+		// (Accept/Accept-Encoding) and betas still stay caller-owned via
+		// restoreCallerTransport / applyBetaHeader below. Non-Anthropic third-party
+		// gateways and delegated providers keep upstream's caller-owned early return
+		// untouched (gated on isAnthropicBase).
+		var callerOwnedManagedSnapshot map[string]string
+		if isAnthropicBase {
+			if cliproxyauth.HasStructuredAccountSettingsMetadata(auth) {
+				if stabilizeDeviceProfile {
+					structuredProfile := resolveClaudeDeviceProfileForRequest(r.Context(), auth, apiKey, incomingHeaders, cfg)
+					helps.ApplyClaudeDeviceProfileHeaders(r, structuredProfile)
+					helps.AlignClaudeDeviceProfileUserAgentSuffix(cfg, r, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
+				} else {
+					helps.ApplyClaudeLegacyDeviceHeaders(r, incomingHeaders, cfg, false)
+				}
+				if !countTokens {
+					r.Header.Set("X-Stainless-Timeout", hdrDefault(hd.Timeout, "600"))
+				}
+			}
+			r.Header.Set("X-App", "cli")
+			callerOwnedManagedSnapshot = captureManagedHeaderSnapshot(r.Header, claudeManagedHeaderNames)
+		}
 		util.ApplyCustomHeadersFromAttrs(r, attrs, incomingHeaders)
+		if isAnthropicBase {
+			applyClaudeManagedHeaders(r, auth, callerOwnedManagedSnapshot)
+		}
 		// Scope the custom-header escape hatch exactly like the CLI path below, which
 		// claws overrides back on api.anthropic.com (an operator Anthropic-Beta reaches
 		// a first-party API that rejects unknown values) and on any streaming request

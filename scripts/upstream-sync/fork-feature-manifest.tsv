@@ -161,6 +161,17 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 #   applyClaudeHeadersWithNativeProfile。行为由 claude_executor_test.go 的
 #   TestApplyClaudeHeaders_ManagedServingRepinsManagedHeadersAfterCustomHeaders 守护。
 反关联-Claude-serving头	X-App/managed回钉调用点	pattern	applyClaudeManagedHeaders\(r, auth, managedHeaderSnapshot\)	internal/runtime/executor/claude_executor_request.go
+# === Claude serving 头构造「caller-owned anthropic-base X-App=cli 回钉」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬 #2):上游 caller-owned #5047(f1b0431c7,"keep API keys
+#   caller-owned by default")的早返回分支在 api.anthropic.com 上直接 return nil,从不
+#   回钉 X-App,使纯 api_key 账号的 client/operator X-App(如 browser)泄漏到第一方
+#   Anthropic(低熵 A 类去匿名锚点)。fix 在该分支内仅对 isAnthropicBase 强制 X-App=cli
+#   并经 applyClaudeManagedHeaders 回钉(结构化 account_settings 账号另恢复 managed 快照),
+#   非 anthropic 第三方网关保留上游 caller-owned 不动。与 managedHeaderSnapshot 的 serving
+#   主路径调用点区分靠变量名 callerOwnedManagedSnapshot。行为由 claude_executor_test.go /
+#   claude_count_tokens_normalize_and_xapp_test.go 的 ForcesXAppCliRegardlessOfClient /
+#   NonStructuredOperatorXAppCannotLeakNonCli / StructuredAccountSettingsKeepsManagedHeadersAuthoritative 守护。
+反关联-Claude-serving头	caller-owned anthropic X-App回钉调用点	pattern	applyClaudeManagedHeaders\(r, auth, callerOwnedManagedSnapshot\)	internal/runtime/executor/claude_executor_request.go
 
 # === fork 自定义模块/反关联支撑文件存在性(19) ===
 fork文件-amp模块	internal/api/modules/amp/	file	-	internal/api/modules/amp
