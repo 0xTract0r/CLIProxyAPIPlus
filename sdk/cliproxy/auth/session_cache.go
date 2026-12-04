@@ -475,6 +475,15 @@ func (c *SessionCache) Invalidate(sessionID string) {
 	if !ok {
 		return
 	}
+	// MERGE-REVIEW: restore a8ac0c20 serving-expiry evidence (merge dropped it; aligns
+	// with InvalidateAuth). Fork warmup serving entries carry no aliases, so the
+	// alias-group removal below is a no-op for them; record the no-redraw marker and
+	// delete directly so the just-invalidated serving account is not immediately redrawn.
+	if entry.serving != nil {
+		c.rememberServingExpiryLocked(sessionID, entry)
+		delete(c.entries, sessionID)
+		return
+	}
 	c.removeAliasGroupLocked(entry)
 
 	surviving := make([]string, 0, len(entry.aliases))

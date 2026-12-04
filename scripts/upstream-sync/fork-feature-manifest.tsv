@@ -402,6 +402,7 @@ scheduling-warmup-reserve	pick-entry	pattern	s\.pickWithWarmupServing\(	sdk/clip
 scheduling-warmup-reserve	guarded-keep	pattern	state\.protected.*s\.isMature\(boundAuth	sdk/cliproxy/auth/warmup_serving.go
 scheduling-warmup-reserve	child-agent-blind-root	pattern	primaryID == "claude:"\+headerRoot\+":agent:"\+agentID	sdk/cliproxy/auth/warmup_serving.go
 scheduling-warmup-reserve	mixed-manager-regression	symbol	^func TestWarmupServingManagerMixedClaudeRoute\(	sdk/cliproxy/auth/warmup_serving_test.go
+scheduling-warmup-reserve	invalidate-no-redraw-marker	symbol	^func TestWarmupServingInvalidationRetainsNoRedrawMarker\(	sdk/cliproxy/auth/warmup_serving_wait_test.go
 
 scheduling-warmup-reserve	execution-admission	pattern	m\.admitWarmupExecution\(	sdk/cliproxy/auth/conductor_execution.go
 scheduling-warmup-reserve	stream-admission	pattern	m\.admitWarmupExecution\(	sdk/cliproxy/auth/conductor_stream.go
