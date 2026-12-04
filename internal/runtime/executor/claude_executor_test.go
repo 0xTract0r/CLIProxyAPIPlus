@@ -10917,6 +10917,110 @@ func TestApplyClaudeHeaders_ManagedXAppStillWins(t *testing.T) {
 	}
 }
 
+// TestApplyClaudeHeaders_ManagedServingRepinsManagedHeadersAfterCustomHeaders
+// guards the real managed (OAuth / CLI-profile) serving path: when a managed
+// account carries header:* overrides mirrored into auth.Attributes by
+// hydrateRuntimeFields (metadata.headers / managed-header-profile), the final
+// util.ApplyCustomHeadersFromAttrs pass must NOT let those overrides survive on
+// the de-anonymization anchor set. X-App is re-pinned to "cli" on the
+// non-structured path, and the full managed snapshot (User-Agent / X-App /
+// X-Stainless-*) is restored on the structured account_settings path.
+//
+// This exercises applyClaudeHeadersWithNativeProfile's main CLI finalization
+// (an OAuth apiKey makes ProfileClaudeCodeCLI true, so preserveCallerFingerprint
+// is false and the main path runs — unlike the api_key caller-owned branch). The
+// a8ac0c20 serving collector (applyClaudeHeaders) captured the managed snapshot
+// before ApplyCustomHeadersFromAttrs and re-applied applyClaudeManagedHeaders
+// after; the merge into applyClaudeHeadersWithNativeProfile dropped it.
+func TestApplyClaudeHeaders_ManagedServingRepinsManagedHeadersAfterCustomHeaders(t *testing.T) {
+	const oauthKey = "sk-ant-oat-managed-xapp"
+
+	t.Run("non_structured_xapp_browser_cannot_leak", func(t *testing.T) {
+		resetClaudeDeviceProfileCache()
+
+		req := newClaudeHeaderTestRequest(t, http.Header{})
+		// Managed OAuth account whose header:X-App override (mirrored from the
+		// managed-header profile) tries to send a non-cli value upstream.
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
+			ID: "auth-managed-oauth-nonstruct",
+			Metadata: map[string]any{
+				"access_token": oauthKey,
+			},
+			Attributes: map[string]string{
+				"header:X-App": "browser",
+			},
+		}
+		if cliproxyauth.HasStructuredAccountSettingsMetadata(auth) {
+			t.Fatal("test setup error: auth should take the non-structured managed-header path")
+		}
+
+		if err := applyClaudeHeaders(req, auth, oauthKey, false, nil, nil, nil, nil, false); err != nil {
+			t.Fatalf("applyClaudeHeaders() error = %v", err)
+		}
+
+		if got := req.Header.Get("X-App"); got != "cli" {
+			t.Fatalf("X-App = %q, want %q (managed header:X-App must not leak a non-cli value on the serving path)", got, "cli")
+		}
+	})
+
+	t.Run("structured_account_settings_restores_managed_snapshot", func(t *testing.T) {
+		resetClaudeDeviceProfileCache()
+		stabilize := true
+
+		cfg := &config.Config{
+			ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{
+				UserAgent:              "claude-cli/2.9.9 (external, cli)",
+				PackageVersion:         "0.99.0",
+				RuntimeVersion:         "v30.0.0",
+				OS:                     "MacOS",
+				Arch:                   "arm64",
+				Timeout:                "777",
+				StabilizeDeviceProfile: &stabilize,
+			},
+		}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
+			ID: "auth-managed-oauth-structured",
+			Metadata: map[string]any{
+				"access_token": oauthKey,
+				"account_settings": map[string]any{
+					"schema_version": 1,
+					"extra_headers": map[string]any{
+						"X-Extra-Debug": "enabled",
+					},
+				},
+			},
+			Attributes: map[string]string{
+				"header:User-Agent":    "legacy-managed-override/0.1",
+				"header:X-App":         "browser",
+				"header:X-Extra-Debug": "enabled",
+			},
+		}
+		if !cliproxyauth.HasStructuredAccountSettingsMetadata(auth) {
+			t.Fatal("test setup error: auth should take the structured managed-header path")
+		}
+
+		req := newClaudeHeaderTestRequest(t, http.Header{})
+		if err := applyClaudeHeaders(req, auth, oauthKey, false, nil, nil, cfg, nil, false); err != nil {
+			t.Fatalf("applyClaudeHeaders() error = %v", err)
+		}
+
+		if got := req.Header.Get("X-App"); got != "cli" {
+			t.Fatalf("X-App = %q, want %q (managed snapshot must re-pin the de-anonymization anchor)", got, "cli")
+		}
+		if got := req.Header.Get("User-Agent"); got != "claude-cli/2.9.9 (external, cli)" {
+			t.Fatalf("User-Agent = %q, want %q (managed snapshot must override header:User-Agent)", got, "claude-cli/2.9.9 (external, cli)")
+		}
+		if got := req.Header.Get("X-Stainless-Timeout"); got != "777" {
+			t.Fatalf("X-Stainless-Timeout = %q, want %q (managed snapshot authoritative)", got, "777")
+		}
+		// A non-managed operator header keeps the escape hatch: it is outside
+		// claudeManagedHeaderNames, so the snapshot restore must not clobber it.
+		if got := req.Header.Get("X-Extra-Debug"); got != "enabled" {
+			t.Fatalf("X-Extra-Debug = %q, want %q (non-managed operator override must still apply)", got, "enabled")
+		}
+	})
+}
+
 // TestApplyClaudeHeaders_AnthropicBetaUnionsClientWithFloor verifies A6.2:
 // baseBetas is unioned with the client's real anthropic-beta set (not replaced),
 // so baseBetas-only floor entries survive, client-only entries are preserved,

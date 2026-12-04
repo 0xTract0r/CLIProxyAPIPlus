@@ -1984,7 +1984,24 @@ func applyClaudeHeadersWithNativeProfile(
 	if auth != nil {
 		attrs = auth.Attributes
 	}
+	// fork(anticorr): snapshot the managed identity headers (User-Agent / X-App /
+	// X-Stainless-*) before the custom-header escape hatch runs, then restore them
+	// afterward. a8ac0c20's serving collector (applyClaudeHeaders) ran exactly this
+	// captureManagedHeaderSnapshot -> ApplyCustomHeadersFromAttrs ->
+	// applyClaudeManagedHeaders sequence, but the merge dropped it here: X-App was
+	// only forced once above (before the custom headers) and nothing re-pinned it
+	// afterward. A managed header:X-App override (mirrored into auth.Attributes by
+	// hydrateRuntimeFields from metadata.headers / the managed-header profile, e.g.
+	// "browser") therefore survived ApplyCustomHeadersFromAttrs and leaked onto
+	// api.anthropic.com, de-anonymizing the account on a low-entropy A-class anchor.
+	// Restore the a8ac0c20 behavior: re-pin X-App to "cli" when a header:X-App
+	// override exists (non-structured path) and restore the full managed snapshot on
+	// the structured account_settings path, while leaving non-managed operator
+	// headers as the escape hatch. Mirrors the deliberate managed-snapshot authority
+	// kept on the Codex WS path (codex_websockets_request.go).
+	managedHeaderSnapshot := captureManagedHeaderSnapshot(r.Header, claudeManagedHeaderNames)
 	util.ApplyCustomHeadersFromAttrs(r, attrs, incomingHeaders)
+	applyClaudeManagedHeaders(r, auth, managedHeaderSnapshot)
 	// Custom credential headers are a configuration escape hatch for third-party
 	// gateways, so they keep the last word there. On api.anthropic.com they must
 	// not rewrite the reconstructed identity: an overridden Anthropic-Beta yields a

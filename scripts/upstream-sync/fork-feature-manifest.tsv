@@ -151,6 +151,17 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 反关联-管理端api-call	codex托管头复用serving构造	pattern	applyCodexHeaders\(probe, auth, "", false, e\.cfg\)	internal/runtime/executor/codex_executor_request.go
 反关联-管理端api-call	codex auto委派托管头	pattern	e\.httpExec\.ManagedIdentityHeaders\(target, auth\)	internal/runtime/executor/codex_websockets_executor.go
 
+# === Claude serving 头构造「X-App/managed-header 回钉」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬):a8ac0c20 的 serving 收尾(applyClaudeHeaders)在
+#   util.ApplyCustomHeadersFromAttrs 之后调用 applyClaudeManagedHeaders 回钉 X-App=cli /
+#   恢复结构化 managed-header 快照。重构成 applyClaudeHeadersWithNativeProfile 后符号仍
+#   在(见核心符号段的 applyClaudeManagedHeaders),但 serving 构造器丢了这个调用点,导致
+#   账号 header:X-App=browser 经 serving 出站泄漏(defined-but-not-called 漏搬)。这里钉
+#   serving 构造器里的回钉调用点本身,不是符号定义。execute/stream/count_tokens 三路径均走
+#   applyClaudeHeadersWithNativeProfile。行为由 claude_executor_test.go 的
+#   TestApplyClaudeHeaders_ManagedServingRepinsManagedHeadersAfterCustomHeaders 守护。
+反关联-Claude-serving头	X-App/managed回钉调用点	pattern	applyClaudeManagedHeaders\(r, auth, managedHeaderSnapshot\)	internal/runtime/executor/claude_executor_request.go
+
 # === fork 自定义模块/反关联支撑文件存在性(19) ===
 fork文件-amp模块	internal/api/modules/amp/	file	-	internal/api/modules/amp
 fork文件-反关联支撑	provider_tls_probe.go(helps)	file	-	internal/runtime/executor/helps/provider_tls_probe.go
