@@ -2769,7 +2769,21 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 	}
 
 	fp := resolveClaudeFingerprintPolicy(cfg, auth, apiKey)
-	cloakConfigured := cloakCfg != nil || attrMode != "" || attrStrict || len(attrWords) > 0 || len(attrWordsReplace) > 0 || len(attrPatternsReplace) > 0 || attrCache
+	// MERGE-DECISION: a defaulted or explicit "auto" cloak mode is NOT an explicit
+	// cloak opt-in. getCloakConfigFromAuth (fork a8ac0c20) defaults attrMode to "auto"
+	// for every credential without a cloak_mode, so the upstream eb6a768d1 gate
+	// `attrMode != ""` (which assumed an empty default) reported cloakConfigured=true for
+	// every plain delegated api_key and force-cloaked it unconditionally — injecting the
+	// billing header + CLI identity system block + date-pin reminder even onto a headless
+	// caller that sent no client identity, shifting its client cache_control breakpoints
+	// (the prompt-cache guards). Require an EXPLICIT non-auto mode here instead. This only
+	// changes the BASE cloak gate for plain api_keys: OAuth / fingerprint-profile
+	// credentials still cloak via fp.ProfileClaudeCodeCLI below (anti-correlation core
+	// unaffected), and a plain api_key carrying a FOREIGN non-claude-cli client UA is
+	// still cloaked by the auto-mode branch below (fork ShouldCloak("auto", nonClaudeUA)=
+	// true). The net effect: only a plain api_key with NO inbound client identity keeps
+	// its caller shape, matching the documented "other API keys keep the caller shape".
+	cloakConfigured := cloakCfg != nil || (explicitMode != "" && explicitMode != "auto") || attrStrict || len(attrWords) > 0 || len(attrWordsReplace) > 0 || len(attrPatternsReplace) > 0 || attrCache
 	trimmedMode := strings.ToLower(strings.TrimSpace(cloakMode))
 	uncloak := !fp.ProfileClaudeCodeCLI && (explicitMode == "never" || explicitMode == "uncloak")
 	explicitNever := trimmedMode == "never" && !uncloak
@@ -2811,6 +2825,20 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 		// "never"/"uncloak" already skip; confirmed native already returned above.
 		if helps.IsClaudeCodeClient(clientUserAgent) {
 			policy.Cloak = false
+		} else if !fp.ProfileClaudeCodeCLI && !cloakConfigured && strings.TrimSpace(clientUserAgent) != "" {
+			// MERGE-DECISION: a plain delegated api_key (no OAuth/profile, no explicit
+			// cloak config) that carries a FOREIGN, non-claude-cli client identity must
+			// still be cloaked to the native CLI shape so the third-party User-Agent
+			// never reaches Anthropic — the fork ShouldCloak("auto", <non-claude UA>)=true
+			// behavior (TestApplyCloaking_CloakedPathStillInjectsAndFloors). The
+			// cloakConfigured gate above only turned cloak ON for OAuth/profile/explicit
+			// credentials, so without this an api_key request from e.g.
+			// "some-third-party-agent/1.0" leaked its foreign UA. A request with NO inbound
+			// client identity (empty UA — a translated/headless caller) has nothing foreign
+			// to hide and keeps its caller shape instead of acquiring a synthetic claude-cli
+			// system block, matching the documented "other API keys keep the caller shape"
+			// auto semantics and the prompt-cache breakpoint-preservation guards.
+			policy.Cloak = true
 		}
 	}
 	// DisableClaudeCloakMode is the global cloak kill switch ("globally disables

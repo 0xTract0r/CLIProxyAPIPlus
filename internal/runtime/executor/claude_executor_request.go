@@ -1925,10 +1925,23 @@ func applyClaudeHeadersWithNativeProfile(
 			if errDeviceProfile != nil {
 				return errDeviceProfile
 			}
-			// Confirmed native clients keep the stable device-profile suffix plus their
-			// own (ordered) request-extension fields; ApplyClaudeDeviceProfileHeaders
-			// already merges the inbound UA, so no separate suffix mirroring is applied.
+			// Confirmed native clients keep the stabilized high-water device-profile
+			// version/platform plus their own (ordered) request-extension fields, which
+			// ApplyClaudeDeviceProfileHeaders merges from the inbound UA.
 			helps.ApplyClaudeDeviceProfileHeaders(r, deviceProfile, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
+			// fork(anticorr): realign the outbound UA parenthetical suffix to the
+			// confirmed caller's GENUINE inbound entrypoint ("(external, claude-vscode,
+			// agent-sdk/0.3.220)" etc.), folded per config.NormalizeSdkCliEntrypointEnabled,
+			// exactly as the unconfirmed branch below. ApplyClaudeDeviceProfileHeaders alone
+			// keeps the stabilized profile's own "(external, cli)" entrypoint (it only merges
+			// the inbound request-extension fields, never the inbound entrypoint), so a
+			// confirmed claude-vscode / agent-sdk caller egressed "(external, cli)" while its
+			// body billing cc_entrypoint stayed claude-vscode — the UA/entrypoint divergence
+			// a real claude-code client never produces. The version prefix and X-Stainless
+			// fields set above stay at the stabilized high-water values; only the suffix is
+			// realigned (sdk-cli still folds to cli so the pair stays consistent with the
+			// body cc_entrypoint).
+			helps.AlignClaudeDeviceProfileUserAgentSuffix(cfg, r, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
 		} else {
 			// fork(anticorr) #5: cloaked/unconfirmed clients must still egress at the
 			// per-account device-profile HIGH-WATER version, not the frozen baseline.
