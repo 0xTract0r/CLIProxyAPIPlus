@@ -72,7 +72,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	if errReplay != nil {
 		return resp, errReplay
 	}
-	body = applyCodexServiceTierPolicy(body, originalPayloadSource, auth, baseModel)
+	body = applyCodexServiceTierPolicy(body, auth, baseModel)
 	reporter.SetTranslatedReasoningEffort(body, to.String())
 
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
@@ -232,8 +232,8 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	body = helps.SetStringIfDifferent(body, "model", baseModel)
 	body, _ = sjson.DeleteBytes(body, "stream")
 	// Compact historically passes other tiers through. Gate only its new premium tier.
-	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "service_tier").String()), "ultrafast") {
-		body = applyCodexServiceTierPolicy(body, originalPayloadSource, auth, baseModel)
+	if codexAccountServiceTier(auth, baseModel) == "ultrafast" || strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "service_tier").String()), "ultrafast") {
+		body = applyCodexServiceTierPolicy(body, auth, baseModel)
 	}
 	body = normalizeCodexInstructions(body)
 	// (No image-generation policy here: compact/summarization must not carry a tools
