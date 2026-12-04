@@ -267,7 +267,14 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 						failed = true
 						return false
 					}
-					if !isRequestScopedError(chunk.Err) {
+					// 收窄上游 3ad507bf1 的 ctx-cancelled skip（按 prod-first 决策重采纳记账）：
+					// 仅当 chunk.Err 本身是纯客户端取消（context.Canceled/DeadlineExceeded）沿上游
+					// 冒泡时才跳过 conductor failure 记账，保留 3ad507bf1「纯取消不误记为凭证失败」
+					// 初衷（由 TestIssue7720_MidStreamPlainCancelDoesNotRecordFailure 守护）。对已浮现
+					// 的真实上游错误（如 502/transient，非 request-scoped）即便撞上客户端取消，仍落入
+					// 下方无条件记账，恢复 a8ac0c20 行为（由 aistudio/gemini 的
+					// MalformedFunctionCallCancelAfterErrorRecordsConductorFailure 守护）。
+					if !isRequestScopedError(chunk.Err) && (errors.Is(chunk.Err, context.Canceled) || errors.Is(chunk.Err, context.DeadlineExceeded)) {
 						failed = true
 						return false
 					}
