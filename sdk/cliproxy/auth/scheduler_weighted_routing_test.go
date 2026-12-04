@@ -15,6 +15,8 @@ func TestWeightedWebsocketPreferenceAcrossPriorities(t *testing.T) {
 		for _, mixed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/mixed=%t", provider, mixed), func(t *testing.T) {
 				manager := NewManager(nil, &WeightedRoundRobinSelector{}, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(schedulerTestExecutor{provider: provider})
 				ctx := cliproxyexecutor.WithDownstreamWebsocket(t.Context())
 				const model = "weighted-ws-priority"
@@ -54,6 +56,8 @@ func TestWeightedSchedulerAndLegacyShareCredits(t *testing.T) {
 			t.Run(fmt.Sprintf("mixed=%t/pinViaLegacy=%t", mixed, pinViaLegacy), func(t *testing.T) {
 				weighted := &WeightedRoundRobinSelector{}
 				manager := NewManager(nil, weighted, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				const provider, model = "weighted-shared", "weighted-shared-model"
 				manager.RegisterExecutor(schedulerTestExecutor{provider: provider})
 				for _, auth := range []*Auth{

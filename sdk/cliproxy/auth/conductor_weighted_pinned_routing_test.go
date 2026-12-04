@@ -16,6 +16,8 @@ func TestManagerWeightedPinsShareCreditsWithoutAffinity(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			weighted := &WeightedRoundRobinSelector{}
 			manager := NewManager(nil, weighted, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			const model = "weighted-pin-routing"
 			providers := []string{"codex"}
 			if scenario == "xai-websocket" || scenario == "mixed-single-xai" {

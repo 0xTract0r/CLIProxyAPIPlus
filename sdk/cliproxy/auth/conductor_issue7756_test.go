@@ -394,6 +394,8 @@ func TestSelectionLoops_ExcludeStatusDisabledWithoutDisabledFlag_Issue7756(t *te
 
 	t.Run("pickNextLegacy and pickNextMixedLegacy ignore StatusDisabled for error classification", func(t *testing.T) {
 		manager := NewManager(nil, &RoundRobinSelector{}, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		manager.scheduler.setGlobalProxyConfigured(true)
 		provider := "issue7756-legacy-provider"
 		model := "issue7756-legacy-model"
 		manager.RegisterExecutor(&issue7756DummyExecutor{id: provider})
@@ -462,6 +464,8 @@ func TestSelectionLoops_ExcludeStatusDisabledWithoutDisabledFlag_Issue7756(t *te
 	t.Run("pickNext and pickNextMixed skip StatusDisabled when checking fast-path bailout", func(t *testing.T) {
 		rr := &RoundRobinSelector{}
 		manager := NewManager(nil, rr, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		manager.scheduler.setGlobalProxyConfigured(true)
 		provider := "issue7756-fastpath-provider"
 		otherProvider := "issue7756-fastpath-other"
 		model := "issue7756-fastpath-model"
@@ -527,6 +531,8 @@ func TestSelectionLoops_ExcludeStatusDisabledWithoutDisabledFlag_Issue7756(t *te
 	t.Run("HasAlternativeTargetForModel, earliestPoolCooldownForModelAt, and warnLogAuthUnavailable exclude StatusDisabled", func(t *testing.T) {
 		hook := setupTestLoggerHook(t)
 		manager := NewManager(nil, &RoundRobinSelector{}, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		manager.scheduler.setGlobalProxyConfigured(true)
 		provider := "issue7756-inspect-provider"
 		model := "issue7756-inspect-model"
 		manager.RegisterExecutor(&issue7756DummyExecutor{id: provider})
