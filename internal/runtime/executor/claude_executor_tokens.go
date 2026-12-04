@@ -231,8 +231,13 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 		normalizeCacheControlTTLDoc(doc)
 	}
 
-	// MERGE-REVIEW: fork=count_tokens account-scoped device_id normalization (helps.InjectAccountDeviceIDWithOptions, rewrites existing metadata.user_id.device_id only) + cch backfill (signAnthropicMessagesBody).
-	// upstream Doc path deletes metadata on the anthropic/CLI count_tokens shape (see doc.Delete("metadata") below) and does not backfill cch. Verify device_id/cch behavior for non-anthropic gateways against docs/fingerprint before prod.
+	// fork(anticorr) C1: the non-anthropic / non-CLI count_tokens else branch below
+	// restores baseline a8ac0c20's account-scoped device_id normalization
+	// (helps.InjectAccountDeviceIDDoc), rewriting an existing
+	// metadata.user_id.device_id only and never fabricating one. See that branch.
+	// MERGE-REVIEW (cch only, NOT device_id): the non-anthropic else branch still
+	// does not backfill the billing-header cch the way the OAuth messages path does;
+	// verify messages-vs-count_tokens cch parity against docs/fingerprint before prod.
 	if fp.MCPAlias && cloaked {
 		mcpAliases := resolveClaudeMCPAliasOptions(ctx, opts.Metadata, req.Metadata)
 		prepareClaudeOAuthToolNamesForUpstreamDoc(doc, mcpAliases)
@@ -259,6 +264,33 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 		_ = doc.Delete("metadata")
 		_ = doc.Delete("context_management")
 		_ = doc.Delete("diagnostics")
+	} else if userIDStr := doc.Get("metadata.user_id").String(); userIDStr != "" && ojson.Get(userIDStr, "device_id").Exists() {
+		// fork(anticorr) C1: device_id normalization is gateway-agnostic. The serving
+		// path (claude_executor_cloaking.go F1) rewrites metadata.user_id.device_id on
+		// EVERY claude request for a non-OAuth / non-claude-code-cli credential, gated
+		// only by !ProfileClaudeCodeCLI, never by the upstream origin. count_tokens
+		// must hold the same invariant so the same account that normalizes its
+		// device_id when serving never leaks a client-controlled device_id when
+		// counting tokens (a cross-endpoint fingerprint tell + a cross-account
+		// correlation vector). This is the non-anthropic, non-CLI api_key path (the
+		// live caller is Kimi, which enters countTokensUpstream directly with a Kimi
+		// base URL). The "caller owns body" rationale above only covers fields that
+		// change the token count (context_management / system shape); device_id does
+		// not affect counting, so it is not shielded by it.
+		//
+		// Restores baseline a8ac0c20's dropped InjectAccountDeviceIDWithOptions call,
+		// with fabricate=false semantics: only an EXISTING metadata.user_id.device_id
+		// is swapped to the per-account synthetic value (== Execute). The outer guard
+		// requires an inbound device_id so an opaque caller-owned user_id (or a missing
+		// one) is never rewritten — the real claude-cli count_tokens fingerprint is
+		// unknown, so we must not fabricate a metadata.user_id the client did not send
+		// (that itself would be a detection signal). A parse failure is a safe
+		// pass-through (never a 400).
+		countTokensAuthDir := ""
+		if e.cfg != nil {
+			countTokensAuthDir = e.cfg.AuthDir
+		}
+		_ = helps.InjectAccountDeviceIDDoc(doc, countTokensAuthDir, auth, apiKey, false)
 	}
 	if alignCLICountTokensShape {
 		stripClaudeCodeAttributionSystemDoc(doc)
