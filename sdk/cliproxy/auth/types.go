@@ -1649,6 +1649,28 @@ func (a *Auth) activeAccessTokenRejected() bool {
 	return tokenStr != "" && a.RejectedAccessToken != "" && a.RejectedAccessToken == tokenStr
 }
 
+// rejectedGrantFakeFutureExpiry reports whether this credential is a terminal
+// rejected grant that still requires sign-in yet no longer carries an outer
+// access token. In that state OuterExpirationTime has no live token to read and
+// falls back to the "expired" metadata placeholder written when the credential
+// was first registered — a fake future timestamp describing a token that has
+// since been dropped. Like the time.Unix(0,0) sentinel handled by
+// activeAccessTokenRejected (which covers the present-but-rejected token), that
+// placeholder marks a dead grant, not freshness. tokenOwnedFreshness must not
+// let it out-rank — and silently roll back — an admin's real replacement grant
+// whose own expiry is already in the past, which would otherwise leave the
+// replacement unscheduled for refresh. Codex SIWC credentials keep their own
+// nested expiry structure and are left untouched.
+func (a *Auth) rejectedGrantFakeFutureExpiry() bool {
+	if a == nil {
+		return false
+	}
+	if a.RejectedRefreshToken == "" || !a.RequiresSignIn {
+		return false
+	}
+	return !IsCodexUseSIWC(a) && authOuterAccessToken(a) == ""
+}
+
 // tokenOwnedFreshness returns the most recent timestamp that describes when this
 // credential's token-owned state was last issued/updated. A successful refresh
 // or re-auth advances it (newer expiry / last_refresh); a stale clone keeps an
@@ -1661,9 +1683,13 @@ func tokenOwnedFreshness(a *Auth) time.Time {
 	// A rejected access token exposes a time.Unix(0,0) sentinel through
 	// ExpirationTime. That sentinel marks staleness, not freshness, so it must
 	// not win a token-freshness comparison against a real replacement token
-	// (which would roll the admin's replacement back to the rejected token). Only
-	// genuine timestamps count for a rejected credential; its expiry is skipped.
-	if exp, ok := a.ExpirationTime(); ok && !a.activeAccessTokenRejected() && exp.After(latest) {
+	// (which would roll the admin's replacement back to the rejected token). The
+	// same is true when a rejected grant has dropped its outer access token
+	// entirely: ExpirationTime then falls back to the registration-era "expired"
+	// placeholder (a fake future time) that describes a token which no longer
+	// exists (see rejectedGrantFakeFutureExpiry). Only genuine timestamps count
+	// for a rejected credential; its expiry is skipped in both cases.
+	if exp, ok := a.ExpirationTime(); ok && !a.activeAccessTokenRejected() && !a.rejectedGrantFakeFutureExpiry() && exp.After(latest) {
 		latest = exp
 	}
 	if a.Metadata != nil {
