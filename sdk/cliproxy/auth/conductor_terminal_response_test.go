@@ -47,7 +47,11 @@ func TestManagerTerminalResponsePolicy(t *testing.T) {
 					metadata := map[string]any{"request_scoped_errors": rules}
 					executor := &retryContractHomeExecutor{failure: failure, streamBootstrap: mode == "bootstrap"}
 					manager := NewManager(nil, &FillFirstSelector{}, nil)
+					// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+					manager.scheduler.setGlobalProxyConfigured(true)
 					manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: homeMode}})
+					// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+					manager.scheduler.setGlobalProxyConfigured(true)
 					manager.SetRetryConfig(1, 0, 2)
 					manager.RegisterExecutor(executor)
 					executions := executionregistry.New()
