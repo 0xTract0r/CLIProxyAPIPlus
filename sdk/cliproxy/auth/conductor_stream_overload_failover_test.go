@@ -24,6 +24,7 @@ func registerOverloadAuths(t *testing.T, m *Manager, n int) []string {
 			ID:       id,
 			Provider: "codex",
 			Status:   StatusActive,
+			ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 			// Higher priority is picked first, so descending values keep the order stable.
 			Attributes: map[string]string{"priority": fmt.Sprintf("%d", 100-i)},
 		}
