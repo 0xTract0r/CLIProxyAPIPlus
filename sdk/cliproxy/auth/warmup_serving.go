@@ -266,12 +266,17 @@ func (s *AdaptiveSelector) pickWithWarmupServing(ctx context.Context, provider, 
 	// header root, which silently defeats the fork identityConflict guard
 	// (#110 140e487ef / #113 816bd0214): a warming subagent whose body session root
 	// (metadata.user_id.session_id) diverges from its X-Claude-Code-Session-Id header
-	// must stay on a cold warming account instead of inheriting the parent's mature
-	// one. When such a child carries a body-derived root that disagrees with the
-	// header root, bias the warmup primaryID back to the body root so identityConflict
-	// fires exactly as it did at production baseline a8ac0c20. This only rewrites the
-	// warmup reserve derivation; selector.go's header-first folding and fallbackID are
-	// left untouched.
+	// is a suspicious/inconsistent signal, so the guard keeps it conservatively
+	// parent-affine on the already-known (parent) account rather than letting it draw
+	// a fresh cold warming reserve (fresh suppressed, pacingReliable=false). That stops
+	// forged or churned inconsistent signals from burning the cold warming pool; only
+	// consistent signals (body == header) reserve a cold warming account. Folding the
+	// disagreement onto the header root makes identityConflict always false, which
+	// defeats the guard and wrongly lets a divergent child grab a cold reserve. When
+	// such a child carries a body-derived root that disagrees with the header root,
+	// bias the warmup primaryID back to the body root so identityConflict fires exactly
+	// as it did at production baseline a8ac0c20. This only rewrites the warmup reserve
+	// derivation; selector.go's header-first folding and fallbackID are left untouched.
 	if agentID != "" && headerRoot != "" {
 		if bodyRoot := cliproxysession.ClaudeMetadataSessionID(opts.OriginalRequest); bodyRoot != "" && bodyRoot != headerRoot {
 			primaryID = "claude:" + bodyRoot
