@@ -1339,7 +1339,12 @@ selectionLoop:
 		}
 		entry := logEntryWithRequestID(ctx)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
-		publishSelectedAuthMetadata(opts.Metadata, auth)
+		// NOTE: do NOT publish selected-auth metadata here. The merge kept both the
+		// pre-gate "early publish" (upstream fe4ae4989c) and upstream's fixed
+		// post-gate publish (0399de380, #7730); the pre-gate copy leaked skipped
+		// credentials (zero executable models) to SelectedAuthCallback and
+		// double-reported executed ones. Adopt upstream 0399de380: publish only
+		// after the len(models)==0 gate below.
 
 		// Fork warmup send-serial: snapshot at selection so a later warmup
 		// reselect can tell whether this credential was re-dispatched in the
@@ -2231,7 +2236,11 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				return nil, errRuntimeAuth
 			}
 		}
-		publishSelectedAuthMetadata(opts.Metadata, auth)
+		// NOTE: do NOT publish selected-auth metadata here. Same merge keep-both
+		// defect as executeMixedOnce: the pre-gate "early publish" (upstream
+		// fe4ae4989c) leaked skipped credentials (zero executable models) to
+		// SelectedAuthCallback and double-reported executed ones. Adopt upstream
+		// 0399de380 (#7730): publish only after the len(models)==0 gate below.
 
 		// Fork warmup send-serial snapshot (see executeMixedOnce): captured at selection
 		// so a later warmup reselect clears the right tried/attempted bookkeeping.
