@@ -430,8 +430,9 @@ func TestManagerLoad_WeightedRoundRobinUsesPersistedMetadataWeight(t *testing.T)
 	t.Parallel()
 
 	manager := NewManager(&schedulerLoadStore{auths: []*Auth{
-		{ID: "a", Provider: "gemini", Metadata: map[string]any{AttributeWeight: float64(5)}},
-		{ID: "b", Provider: "gemini", Metadata: map[string]any{AttributeWeight: float64(1)}},
+		// 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
+		{ID: "a", Provider: "gemini", ProxyURL: "direct", Metadata: map[string]any{AttributeWeight: float64(5)}},
+		{ID: "b", Provider: "gemini", ProxyURL: "direct", Metadata: map[string]any{AttributeWeight: float64(1)}},
 	}}, &WeightedRoundRobinSelector{}, nil)
 	if errLoad := manager.Load(context.Background()); errLoad != nil {
 		t.Fatalf("Load() error = %v", errLoad)
@@ -1258,6 +1259,8 @@ func TestManagerRoundRobinPreservesSuccessorAcrossCooldown(t *testing.T) {
 	t.Parallel()
 
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	model := "test-successor-model"
 	authIDs := []string{"successor-auth-a", "successor-auth-b", "successor-auth-c"}
 	registerSchedulerModels(t, "gemini", model, authIDs...)
@@ -1850,6 +1853,8 @@ func TestManagerWeightedRoundRobinDisallowFreeAuthIgnoresFreeWeight(t *testing.T
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			manager := NewManager(nil, &WeightedRoundRobinSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.executors["codex"] = schedulerTestExecutor{}
 			lightProvider := "codex"
 			if tt.mixed {
@@ -2806,6 +2811,8 @@ func TestManager_PickNextMixed_UsesSchedulerRotation(t *testing.T) {
 
 func TestManager_SchedulerSharesThinkingSuffixCooldownAndRegistryState(t *testing.T) {
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	baseModel := "scheduler-thinking-model"
 	reg.RegisterClient("thinking-auth-a", "gemini", []*registry.ModelInfo{{ID: baseModel}})
@@ -4690,6 +4697,8 @@ func TestManagerPluginSchedulerExcludeCandidatesDelegateBuiltinPromotesLowerTier
 	} {
 		t.Run(tc.name+"/mixed", func(t *testing.T) {
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.executors["antigravity"] = schedulerTestExecutor{}
 			manager.executors["claude"] = schedulerTestExecutor{}
 
@@ -4727,6 +4736,8 @@ func TestManagerPluginSchedulerExcludeCandidatesDelegateBuiltinPromotesLowerTier
 
 		t.Run(tc.name+"/single", func(t *testing.T) {
 			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.executors["antigravity"] = schedulerTestExecutor{}
 
 			for _, candidate := range []*Auth{
@@ -4845,6 +4856,8 @@ func TestManagerPluginSchedulerExcludeCandidatesRemainingInCooldownReturnsCooldo
 			})
 
 			manager := NewManager(nil, &RoundRobinSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.executors["antigravity"] = schedulerTestExecutor{}
 			manager.executors["claude"] = schedulerTestExecutor{}
 
