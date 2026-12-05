@@ -279,6 +279,8 @@ func TestManager_TerminalOAuthFailure_ReturnsTerminalAuthError(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manager := NewManager(nil, tc.selector, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.RegisterExecutor(unauthorizedRefreshTestExecutor{
 				schedulerProviderTestExecutor: schedulerProviderTestExecutor{provider: "codex"},
 			})
@@ -382,6 +384,8 @@ func TestManager_TerminalOAuthFailure_OverridesPreexistingModelStateError(t *tes
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manager := NewManager(nil, tc.selector, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.RegisterExecutor(unauthorizedRefreshTestExecutor{
 				schedulerProviderTestExecutor: schedulerProviderTestExecutor{provider: "codex"},
 			})
@@ -535,6 +539,8 @@ func TestManager_DevinPublishedRoutesRequireExactSelectionWhenNeeded(t *testing.
 func TestManager_DevinNativeRoutePreservesMixedSchedulerOrder(t *testing.T) {
 	const model = "devin/swe-2"
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	reg := registry.GetGlobalRegistry()
 	for _, provider := range []string{"devin", "claude"} {
 		manager.executors[provider] = schedulerTestExecutor{provider: provider}
