@@ -324,6 +324,8 @@ func TestManagerExecute_CPASessionID_AffinityOnAndOff(t *testing.T) {
 
 			exec := &captureHeadersTestExecutor{}
 			mgr := NewManager(nil, selector, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			mgr.scheduler.setGlobalProxyConfigured(true)
 			mgr.RegisterExecutor(exec)
 
 			authObj := &Auth{
@@ -379,6 +381,8 @@ func TestManagerExecuteStream_CPASessionID_AffinityOnAndOff(t *testing.T) {
 
 			exec := &captureHeadersTestExecutor{}
 			mgr := NewManager(nil, selector, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			mgr.scheduler.setGlobalProxyConfigured(true)
 			mgr.RegisterExecutor(exec)
 
 			authObj := &Auth{
@@ -426,6 +430,8 @@ func TestManagerExecuteStream_CPASessionID_AffinityOnAndOff(t *testing.T) {
 func TestManagerExecute_CPASessionID_InterceptorClearsSession(t *testing.T) {
 	exec := &captureHeadersTestExecutor{}
 	mgr := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	mgr.scheduler.setGlobalProxyConfigured(true)
 	mgr.RegisterExecutor(exec)
 
 	authObj := &Auth{
