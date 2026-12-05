@@ -495,6 +495,8 @@ func TestManagerExecute_PrepareAuth403TriggersCooldown(t *testing.T) {
 		prepareErr: customStatusError{code: http.StatusForbidden, msg: "forbidden"},
 	}
 	manager := NewManager(store, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.RegisterExecutor(executor)
 
 	auth := &Auth{
