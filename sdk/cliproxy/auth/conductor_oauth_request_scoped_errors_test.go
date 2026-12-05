@@ -35,7 +35,11 @@ func TestOAuthRequestScopedErrors_AppliesToOAuthAuth(t *testing.T) {
 	}
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetConfig(cfg)
+	// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-vertex-oauth",
@@ -116,7 +120,11 @@ func TestOAuthRequestScopedErrors_DoesNotApplyToAPIKey(t *testing.T) {
 	}
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetConfig(cfg)
+	// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	// API key auth must not use oauth-request-scoped-errors
 	auth1 := &Auth{
@@ -198,7 +206,11 @@ func TestOAuthRequestScopedErrors_AppliesToMetaOAuth(t *testing.T) {
 	}
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetConfig(cfg)
+	// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:       "auth-meta-oauth",

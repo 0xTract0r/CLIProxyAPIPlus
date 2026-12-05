@@ -98,6 +98,8 @@ func TestRequestScopedErrors_ActionStop(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-claude-1",
@@ -180,6 +182,8 @@ func TestRequestScopedErrors_ActionStopAndCooldown(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-claude-stop-cool",
@@ -253,6 +257,8 @@ func TestRequestScopedErrors_ActionContinue(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-claude-continue-1",
@@ -332,6 +338,8 @@ func TestRequestScopedErrors_ActionContinueAndCooldown(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-claude-continue-cool-1",
@@ -411,6 +419,8 @@ func TestRequestScopedErrors_MatchRegexr(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-regex-1",
@@ -501,6 +511,8 @@ func TestRequestScopedErrors_Stream_ActionStop(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-stream-1",
@@ -571,6 +583,8 @@ func TestRequestScopedErrors_StreamBootstrap_StopAndCooldown(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-stream-boot-1",
@@ -643,6 +657,8 @@ func TestRequestScopedErrors_Stop_StopsOuterRetryOn429(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	retryDelay := 100 * time.Millisecond
 	m.SetRetryConfig(3, 5*time.Second, 5)
 
@@ -701,6 +717,8 @@ func TestRequestScopedErrors_Cooldown_OverridesDisableCooling(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-disable-cooling-override",
@@ -756,6 +774,8 @@ func TestRequestScopedErrors_CountTokens_StopAndCooldown(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-count-1",
@@ -841,7 +861,11 @@ func TestRequestScopedErrors_ResolvedFromManagerConfig(t *testing.T) {
 		},
 	}
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetConfig(cfg)
+	// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-config-resolve-1",
@@ -915,6 +939,8 @@ func TestRequestScopedErrors_NonMatching_FallsBackToDefault(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-nomatch-1",
@@ -971,6 +997,8 @@ func TestRequestScopedErrors_StreamSubsequentChunkError(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-stream-subsequent-1",
@@ -1036,6 +1064,8 @@ func TestRequestScopedErrors_UnmatchedBootstrapError_PreservesDefault(t *testing
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-unmatched-boot-1",
@@ -1098,6 +1128,8 @@ func TestRequestScopedErrors_TransientCooldownDisabled_ForceCooldownStillApplies
 	t.Cleanup(func() { transientErrorCooldownSeconds.Store(prevTransient) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-transient-disabled-1",
@@ -1164,7 +1196,11 @@ func TestRequestScopedErrors_OpenAICompat_BareProviderKeyFallback(t *testing.T) 
 		},
 	}
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetConfig(cfg)
+	// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	authCompat := &Auth{
 		ID:       "auth-bare-compat",
@@ -1241,6 +1277,8 @@ func TestRequestScopedErrors_ResponseBodyProvider_MatchesUnderlyingPayload(t *te
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth1 := &Auth{
 		ID:         "auth-fast-wrapped-1",
@@ -1305,7 +1343,11 @@ func TestHomeExecutionAttachesRequestScopedErrorConfigToContext(t *testing.T) {
 		},
 	}
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetConfig(cfg)
+	// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	var observedAction string
 	var observedMatched bool
