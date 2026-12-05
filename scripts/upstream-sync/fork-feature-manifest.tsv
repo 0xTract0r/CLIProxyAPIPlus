@@ -87,6 +87,14 @@
 反关联-farm死代理熔断	熔断非饿死兜底接线到调度器	pattern	pickDialBreakerFallbackLocked	sdk/cliproxy/auth/scheduler.go
 反关联-farm死代理熔断	farm_dial_breaker.go	file	-	sdk/cliproxy/auth/farm_dial_breaker.go
 
+# === T041 调度层出站代理闸「无全局代理且账号无 proxy_url 则踢出调度」result 路径回归(1) ===
+# 背景(T041 / v8 三路拆分回归):单一 upsertAuthLocked 被拆成 lifecycle/rebuild/result 三条调度
+#   插入路径,fail-closed 闸(!globalProxyConfigured && authMissingProxyURL → removeAuthLocked)只
+#   搬进前两条,result 路径(每次请求结果回写 conductor_cooldown MarkResult → upsertAuthResult)
+#   曾漏搬,导致 in-flight 期间 proxy_url 被 reload 清掉的账号经结果回写被重新放回调度 → 直连 IP
+#   暴露。这里钉 result 路径专属行为回归测试,确保该测试不被静默删除(闸被删则该测试 go test 变红)。
+反关联-调度代理闸	result路径T041出站闸回归	symbol	^func TestScheduler_SkipsAuthWithoutProxyURLOnResultPathWhenNoGlobalProxy\(	sdk/cliproxy/auth/scheduler_test.go
+
 # === G1 关键回退守护(2 条必须成对读:一条必须命中,一条必须不命中) ===
 G1-反关联回退守护	codex_openai_images使用uTLS客户端	pattern	helps\.NewUtlsHTTPClient	internal/runtime/executor/codex_openai_images.go
 G1-反关联回退守护	codex_openai_images禁止裸ProxyAware回退	pattern_absent	helps\.NewProxyAwareHTTPClient	internal/runtime/executor/codex_openai_images.go

@@ -294,6 +294,87 @@ func TestScheduler_GlobalProxyToggleReevaluatesSchedulability(t *testing.T) {
 	}
 }
 
+// TestScheduler_SkipsAuthWithoutProxyURLOnResultPathWhenNoGlobalProxy pins the
+// third T041 egress gate (upsertAuthResultLocked). An account scheduled while it
+// still had a per-account proxy_url can have that proxy_url cleared by a config
+// reload while a request is in flight. When the in-flight result completes it
+// flows through the result path (conductor_cooldown MarkResult -> upsertAuthResult);
+// without a gate there, the now-proxyless account is re-synced back into scheduling
+// and can be picked for a direct, IP-exposing connection.
+func TestScheduler_SkipsAuthWithoutProxyURLOnResultPathWhenNoGlobalProxy(t *testing.T) {
+	t.Parallel()
+
+	registerSchedulerModels(t, "claude", "claude-3", "inflight-proxy")
+
+	scheduler := newAuthScheduler(&RoundRobinSelector{})
+	// No global proxy configured (default false): the account is schedulable only
+	// while it carries its own per-account proxy_url.
+	scheduler.rebuild([]*Auth{
+		{ID: "inflight-proxy", Provider: "claude", ProxyURL: "http://acc-proxy:8080"},
+	})
+
+	// Sanity: it is pickable while proxied.
+	if got, errPick := scheduler.pickSingle(context.Background(), "claude", "claude-3", cliproxyexecutor.Options{}, nil); errPick != nil || got == nil {
+		t.Fatalf("expected proxied auth to be schedulable before the result update (got=%v err=%v)", got, errPick)
+	}
+
+	// Simulate a config reload that cleared proxy_url while the request was in flight,
+	// then the in-flight result completing and flowing through the result path. A
+	// higher Generation keeps it off the stale branch so it exercises the re-sync path.
+	resultSnapshot := &Auth{ID: "inflight-proxy", Provider: "claude", Generation: 1}
+	scheduler.upsertAuthResult(resultSnapshot, []string{"claude-3"}, false)
+
+	// With the result-path T041 gate, the now-proxyless account must be dropped.
+	if got, errPick := scheduler.pickSingle(context.Background(), "claude", "claude-3", cliproxyexecutor.Options{}, nil); errPick == nil {
+		t.Fatalf("auth without proxy_url must be dropped after a result-path update when no global proxy is configured (got=%v)", got)
+	}
+}
+
+// TestScheduler_KeepsProxiedAuthOnResultPathWhenNoGlobalProxy proves the result-path
+// gate only targets the "no global proxy AND no per-account proxy" case: a normal
+// account whose result snapshot still carries a proxy_url must stay schedulable, so
+// ordinary per-request result write-back is never harmed.
+func TestScheduler_KeepsProxiedAuthOnResultPathWhenNoGlobalProxy(t *testing.T) {
+	t.Parallel()
+
+	registerSchedulerModels(t, "claude", "claude-3", "result-proxied")
+
+	scheduler := newAuthScheduler(&RoundRobinSelector{})
+	scheduler.rebuild([]*Auth{
+		{ID: "result-proxied", Provider: "claude", ProxyURL: "http://acc-proxy:8080"},
+	})
+
+	resultSnapshot := &Auth{ID: "result-proxied", Provider: "claude", ProxyURL: "http://acc-proxy:8080", Generation: 1}
+	scheduler.upsertAuthResult(resultSnapshot, []string{"claude-3"}, false)
+
+	if got, errPick := scheduler.pickSingle(context.Background(), "claude", "claude-3", cliproxyexecutor.Options{}, nil); errPick != nil || got == nil || got.ID != "result-proxied" {
+		t.Fatalf("proxied auth must remain schedulable after a result-path update (got=%v err=%v)", got, errPick)
+	}
+}
+
+// TestScheduler_KeepsAuthWithoutProxyURLOnResultPathWhenGlobalProxyConfigured proves
+// the result-path gate respects the global proxy fallback: with a global proxy set,
+// an account without a per-account proxy_url still has a safe egress path and its
+// result write-back must keep it schedulable.
+func TestScheduler_KeepsAuthWithoutProxyURLOnResultPathWhenGlobalProxyConfigured(t *testing.T) {
+	t.Parallel()
+
+	registerSchedulerModels(t, "claude", "claude-3", "result-no-proxy-global")
+
+	scheduler := newAuthScheduler(&RoundRobinSelector{})
+	scheduler.setGlobalProxyConfigured(true)
+	scheduler.rebuild([]*Auth{
+		{ID: "result-no-proxy-global", Provider: "claude"},
+	})
+
+	resultSnapshot := &Auth{ID: "result-no-proxy-global", Provider: "claude", Generation: 1}
+	scheduler.upsertAuthResult(resultSnapshot, []string{"claude-3"}, false)
+
+	if got, errPick := scheduler.pickSingle(context.Background(), "claude", "claude-3", cliproxyexecutor.Options{}, nil); errPick != nil || got == nil || got.ID != "result-no-proxy-global" {
+		t.Fatalf("auth without proxy_url must stay schedulable on the result path when a global proxy is configured (got=%v err=%v)", got, errPick)
+	}
+}
+
 func TestSchedulerPick_RoundRobinHighestPriority(t *testing.T) {
 	t.Parallel()
 
