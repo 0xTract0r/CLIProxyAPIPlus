@@ -244,6 +244,8 @@ func TestExecuteRetriesPreHTTPTransportFailureWithoutCooling(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(1, 0, 0)
 	executor := &transportThenSuccessExecutor{
 		identifier: "codex",
@@ -285,6 +287,8 @@ func TestManager_HTTP2ClosedConnectionRespectsRequestRetry(t *testing.T) {
 			for _, retries := range []int{0, 1} {
 				t.Run(fmt.Sprintf("%s/%s/retries=%d", message, kind, retries), func(t *testing.T) {
 					m := NewManager(nil, nil, nil)
+					// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+					m.scheduler.setGlobalProxyConfigured(true)
 					m.SetRetryConfig(retries, 0, 0)
 					executor := &transportThenSuccessExecutor{identifier: "openai-compatibility", fail: errors.New(message)}
 					m.RegisterExecutor(executor)
@@ -346,6 +350,8 @@ func TestExecuteDoesNotPoisonCredentialOnPreHTTPTransportFailure(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	executor := &transportThenSuccessExecutor{
 		identifier: "codex",
@@ -441,6 +447,8 @@ func TestExecuteRetriesConfiguredClaudeHandshakeTimeoutToConfiguredRounds(t *tes
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			manager := NewManager(nil, nil, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.SetRetryConfig(3, 0, 0)
 			executor := &alwaysFailExecutor{identifier: "claude", fail: tt.err}
 			manager.RegisterExecutor(executor)

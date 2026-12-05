@@ -155,6 +155,8 @@ func TestExecuteRetryRoundCredentialWindows(t *testing.T) {
 
 func TestExecuteRetryRoundMaxCredentialsAgesSkippedAuths(t *testing.T) {
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(2, 0, 3)
 	executor := &retryRoundCallExecutor{identifier: "retry-round-test"}
 	manager.RegisterExecutor(executor)
@@ -281,6 +283,8 @@ func TestExecuteSnapshotsDefaultRequestRetry(t *testing.T) {
 		for _, scenario := range scenarios {
 			t.Run(path.name+"/"+scenario.name, func(t *testing.T) {
 				manager := NewManager(nil, nil, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.SetRetryConfig(scenario.initial, 0, 0)
 				executor := &retryConfigMutationExecutor{
 					identifier:  "retry-config-snapshot",

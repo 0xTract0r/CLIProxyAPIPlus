@@ -313,6 +313,8 @@ func TestManager_RequestRetryRunsAdditionalLocalRoundWithoutCooldown(t *testing.
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(nil, nil, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
 			m.SetRetryConfig(1, 0, 0)
 			executor := &credentialRetryLimitExecutor{id: "claude"}
 			m.RegisterExecutor(executor)
@@ -2043,6 +2045,8 @@ func TestManager_DeepSeekCredentialFailuresRotateCredential(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(nil, nil, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
 			m.SetRetryConfig(2, 30*time.Second, 0)
 
 			const provider = "openai-compatibility"
@@ -2114,6 +2118,8 @@ func TestManager_DeepSeekCredentialFailuresRotateCredential(t *testing.T) {
 // models on the same credential stay selectable.
 func TestManager_UnknownUpstreamErrorRotatesAndPenalizesModelOnly(t *testing.T) {
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	m.SetRetryConfig(3, 30*time.Second, 0)
 
 	const provider = "gemini"
@@ -2287,6 +2293,8 @@ func TestManager_ExecuteCount_NotImplementedDoesNotSuspendModelOrExtendCooldown(
 
 	hook := &resultCaptureHook{}
 	m := NewManager(nil, nil, hook)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 	executor := &authFallbackExecutor{
 		id: "kiro",
 		countTokenErrors: map[string]error{

@@ -27,6 +27,8 @@ func newIssue7521Manager(
 		selector = &RoundRobinSelector{}
 	}
 	manager := NewManager(nil, selector, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(2, 30*time.Second, 0)
 	manager.RegisterExecutor(exec)
 	reg := registry.GetGlobalRegistry()
