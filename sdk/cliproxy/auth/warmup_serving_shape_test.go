@@ -216,6 +216,81 @@ func TestWarmupServingChildShapeConservativeBoundaries(t *testing.T) {
 	}
 }
 
+// TestWarmupServingBodyRootConflictRestoresIdentityGuard is a dedicated behavior
+// test for the body-vs-header root bias block in pickWithWarmupServing (fix
+// 8c273d9c5, fork #110/#113). Earlier that fix was guarded only by a fork-feature
+// manifest grep anchor plus the "identity-conflict" case inside
+// TestWarmupServingChildShapeConservativeBoundaries; this test pins the mechanism
+// directly so a future maintainer cannot silently delete the block.
+//
+// Scenario: a warming subagent (agentID set) whose body session root
+// (metadata.user_id.session_id) is its real session "root" but whose
+// X-Claude-Code-Session-Id header has been collapsed/spoofed to a different value
+// ("spoofed-root"). The merged upstream header-first derivation (5755d00b1) would
+// fold such a request onto the header root, which makes identityConflict permanently
+// false and silently defeats the warming guard. The bias block rewrites the warmup
+// primaryID back to the body root so identityConflict fires again.
+//
+// Load-bearing assertions (each flips when the bias block is removed, verified by
+// temporarily neutralizing it):
+//   - the child is keyed under its BODY root, not the spoofed HEADER root;
+//   - identityConflict fired, so the binding is marked pacing-unreliable; and
+//   - no spurious fresh warmup reserve was drawn under the spoofed header root — the
+//     child conservatively associates with its real body-root parent instead.
+//
+// Note on framing: 8c273d9c5's message describes this as keeping the child "on a
+// cold warming account instead of inheriting the parent's mature one". The code's
+// actual, verified effect is narrower — identityConflict forces the conservative
+// parent-affine path (fresh=false) and marks the identity pacing-unreliable, rather
+// than reserving a fresh cold account. This test asserts the verified mechanism, not
+// that framing.
+//
+// Level: selector-behavior.
+func TestWarmupServingBodyRootConflictRestoresIdentityGuard(t *testing.T) {
+	s, _, now, auths := servingFixture(t)
+
+	// The real parent session "root" is already bound to a mature account.
+	parent := servingOptions("root", "", "shared parent system", "history msg")
+	s.cache.Set("claude::claude:root::", "a-mature")
+	servingPick(t, s, parent, auths)
+
+	// Child: body session root "root" (== the real parent session), but its
+	// X-Claude-Code-Session-Id header has been collapsed to a different root.
+	child := servingOptions("root", "sub-agent", "child subtask system", "Do the subtask.")
+	child.Headers.Set("X-Claude-Code-Session-Id", "spoofed-root")
+
+	calls := 0
+	s.rng = func() float64 { calls++; return 0 }
+	got := servingPick(t, s, child, auths)
+
+	bodyChildKey := warmupChildKey("claude::claude:root::", "sub-agent")
+	headerChildKey := warmupChildKey("claude::claude:spoofed-root::", "sub-agent")
+	bodyEntry, okBody := s.servingEntry(bodyChildKey, *now)
+	_, okHeader := s.servingEntry(headerChildKey, *now)
+
+	// The bias block must key this child under its body root.
+	if !okBody || bodyEntry.serving == nil {
+		t.Fatalf("conflicting-identity child was not keyed under its body root (okBody=%t); the body-root bias block did not fire", okBody)
+	}
+	// It must NOT fold onto the spoofed header root.
+	if okHeader {
+		t.Fatal("conflicting-identity child folded onto the spoofed header root; the header-first collapse was not corrected")
+	}
+	// identityConflict must fire: a body!=header root makes the binding
+	// pacing-unreliable (the identityConflict guard the fix restores).
+	if bodyEntry.serving.pacingReliable {
+		t.Fatalf("identityConflict did not fire: pacingReliable=true, want false for body root != header root (state=%+v)", bodyEntry.serving)
+	}
+	// It must conservatively associate with its real body-root parent rather than
+	// draw a spurious fresh warmup reserve under the spoofed header root.
+	if calls != 0 {
+		t.Fatalf("conflicting-identity child drew a spurious warmup reserve (rng=%d); it must associate with its real body-root parent instead", calls)
+	}
+	if got != "a-mature" || bodyEntry.authID != "a-mature" || !bodyEntry.serving.parentAffine || bodyEntry.serving.reserved {
+		t.Fatalf("child did not conservatively associate with its real body-root parent: picked=%s authID=%s parentAffine=%t reserved=%t", got, bodyEntry.authID, bodyEntry.serving.parentAffine, bodyEntry.serving.reserved)
+	}
+}
+
 func TestWarmupServingChildIdentityDoesNotExpandMigration(t *testing.T) {
 	for _, kind := range []string{"tool-shape", "image", "future-block"} {
 		t.Run(kind, func(t *testing.T) {
