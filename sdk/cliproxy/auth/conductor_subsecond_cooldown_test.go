@@ -145,6 +145,8 @@ func TestManager_Execute_429SubSecondRetryAfter_PreventsRetryStorm(t *testing.T)
 	withQuotaCooldownEnabled(t)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(5, 5*time.Second, 6)
 
 	subSecond := 708 * time.Millisecond
@@ -299,6 +301,8 @@ func TestManager_Execute_SlowPoolExpiredCooldown_PreventsRetryStorm(t *testing.T
 	withQuotaCooldownEnabled(t)
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(5, 5*time.Second, 6)
 
 	model := "gemini-3.1-flash-image"

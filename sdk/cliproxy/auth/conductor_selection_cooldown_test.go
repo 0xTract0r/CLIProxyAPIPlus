@@ -332,6 +332,8 @@ func TestMixedUnavailableErrorLocked_GlobalModelErrorPriorityAcrossShards(t *tes
 	})
 
 	manager := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	if _, err := manager.Register(context.Background(), &Auth{
 		ID:            "auth-codex",
 		Provider:      "codex",
@@ -832,6 +834,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				manager := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 
 				const model = "issue-7417-claude-7d-short-"
@@ -1102,6 +1106,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				manager := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 
 				allowedWindowModel := "issue-7417-rpm-allowed-" + pathName
@@ -1228,6 +1234,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				manager := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 
 				credModel := "issue-7417-late-cred-" + pathName
@@ -1377,6 +1385,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				manager := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 
 				modelID := "issue-7417-expired-503-" + pathName
@@ -1470,6 +1480,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 				})
 
 				writerMgr := NewManager(nil, nil, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				writerMgr.scheduler.setGlobalProxyConfigured(true)
 				writerMgr.SetCooldownStateStore(store)
 				if _, errRegister := writerMgr.Register(context.Background(), &Auth{
 					ID:       authID,
@@ -1504,6 +1516,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				restoredMgr := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				restoredMgr.scheduler.setGlobalProxyConfigured(true)
 				restoredMgr.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 				restoredMgr.SetCooldownStateStore(store)
 				if _, errRegister := restoredMgr.Register(context.Background(), &Auth{
@@ -1551,6 +1565,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				manager := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 
 				credModelA := "issue-7417-ooo-cred-a-" + pathName
@@ -1701,6 +1717,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				manager := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 
 				modelA := "issue-7417-shadow-a-" + pathName
@@ -1795,6 +1813,8 @@ func TestModelCooldownError_ClaudeUnifiedRateLimitHeaders(t *testing.T) {
 					selector = NewSessionAffinitySelector(&RoundRobinSelector{})
 				}
 				manager := NewManager(nil, selector, nil)
+				// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+				manager.scheduler.setGlobalProxyConfigured(true)
 				manager.RegisterExecutor(&mockCustomErrorExecutor{identifier: "claude"})
 
 				modelA := "issue-7417-dual-quota-a-" + pathName
