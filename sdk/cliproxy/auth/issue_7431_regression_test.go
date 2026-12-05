@@ -72,6 +72,7 @@ func TestIssue7431_LargeWeightedPoolRotatesAcrossTransientExclusionsAndCooldowns
 					ID:       id,
 					Provider: providerKey,
 					Status:   StatusActive,
+					ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 					Attributes: map[string]string{
 						"auth_kind":    "apikey",
 						"api_key":      fmt.Sprintf("key-%04d", i),
@@ -244,6 +245,7 @@ func TestIssue7431_DisableCoolingPreservesActiveForceCooldownOnReloadAndUpdate(t
 		ID:       "force-cool-auth-0",
 		Provider: providerKey,
 		Status:   StatusActive,
+		ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 		Attributes: map[string]string{
 			"auth_kind":    "apikey",
 			"api_key":      "k0",
@@ -255,6 +257,7 @@ func TestIssue7431_DisableCoolingPreservesActiveForceCooldownOnReloadAndUpdate(t
 		ID:       "force-cool-auth-1",
 		Provider: providerKey,
 		Status:   StatusActive,
+		ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 		Attributes: map[string]string{
 			"auth_kind":    "apikey",
 			"api_key":      "k1",
@@ -332,6 +335,7 @@ func TestIssue7431_DisableCoolingPreservesActiveForceCooldownOnReloadAndUpdate(t
 		ID:         auth0.ID,
 		Provider:   providerKey,
 		Status:     StatusActive,
+		ProxyURL:   "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 		Attributes: auth0.Attributes,
 	}
 	if _, errReg := restoredManager.Register(ctx, freshAuth0); errReg != nil {
@@ -405,6 +409,7 @@ func TestIssue7431_LargeWeightedPoolEdgeCases(t *testing.T) {
 				ID:       id,
 				Provider: providerKey,
 				Status:   StatusActive,
+				ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 				Attributes: map[string]string{
 					"provider_key": providerKey,
 					"priority":     "10",
@@ -421,6 +426,7 @@ func TestIssue7431_LargeWeightedPoolEdgeCases(t *testing.T) {
 			ID:       "prio-lo-0000",
 			Provider: providerKey,
 			Status:   StatusActive,
+			ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 			Attributes: map[string]string{
 				"provider_key": providerKey,
 				"priority":     "0",
@@ -814,6 +820,7 @@ func TestIssue7431_DynamicPoolBoundsAndReservationLifecycle(t *testing.T) {
 				ID:         id,
 				Provider:   providerA,
 				Status:     StatusActive,
+				ProxyURL:   "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 				Attributes: map[string]string{"provider_key": providerA, "weight": "1"},
 			}
 			reg.RegisterClient(id, providerA, []*registry.ModelInfo{{ID: model}})
@@ -836,6 +843,7 @@ func TestIssue7431_DynamicPoolBoundsAndReservationLifecycle(t *testing.T) {
 			ID:         "unrelated-b-0000",
 			Provider:   providerB,
 			Status:     StatusActive,
+			ProxyURL:   "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 			Attributes: map[string]string{"provider_key": providerB, "weight": "1"},
 		}
 		reg.RegisterClient(unrelated.ID, providerB, []*registry.ModelInfo{{ID: model}})
@@ -1236,6 +1244,7 @@ func TestIssue7431_SameLayerForceCooldownAndPersistenceAndEpochRaces(t *testing.
 			ID:       "codex-http-0000",
 			Provider: "codex",
 			Status:   StatusActive,
+			ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 			Attributes: map[string]string{
 				"weight":     "1",
 				"websockets": "false",
@@ -1247,6 +1256,7 @@ func TestIssue7431_SameLayerForceCooldownAndPersistenceAndEpochRaces(t *testing.
 				ID:       fmt.Sprintf("codex-ws-%04d", i),
 				Provider: "codex",
 				Status:   StatusActive,
+				ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 				Attributes: map[string]string{
 					"weight":     "1",
 					"websockets": "true",
@@ -1488,6 +1498,7 @@ func TestIssue7431_SameLayerForceCooldownAndPersistenceAndEpochRaces(t *testing.
 			ID:       "codex-ws-sole",
 			Provider: "codex",
 			Status:   StatusActive,
+			ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 			Attributes: map[string]string{
 				"weight":     "1",
 				"websockets": "true",
@@ -1499,6 +1510,7 @@ func TestIssue7431_SameLayerForceCooldownAndPersistenceAndEpochRaces(t *testing.
 				ID:       fmt.Sprintf("codex-http-%04d", i),
 				Provider: "codex",
 				Status:   StatusActive,
+				ProxyURL: "direct", // 声明出站意图：放行 T041 出站闸，账号不关心代理用 direct 哨兵（非弱化闸）
 				Attributes: map[string]string{
 					"weight":     "1",
 					"websockets": "false",
