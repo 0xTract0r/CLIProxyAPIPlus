@@ -121,6 +121,84 @@ func TestClaudeExecutor_CountTokens_NonAnthropicGatewayNormalizesDeviceID(t *tes
 		}
 	})
 
+	t.Run("non-anthropic gateway preserves a flat-string metadata.user_id (no device_id JSON)", func(t *testing.T) {
+		// Intent lock for the device_id normalization guard in countTokensUpstream.
+		//
+		// The else branch gates the InjectAccountDeviceIDDoc call on an inbound
+		// metadata.user_id that is already a JSON string carrying a device_id field:
+		//
+		//   } else if userIDStr := doc.Get("metadata.user_id").String();
+		//            userIDStr != "" && ojson.Get(userIDStr, "device_id").Exists() {
+		//
+		// That guard is an INTENTIONAL tightening over baseline a8ac0c20, not an
+		// equivalent restoration. Literal a8ac0c20 called
+		// InjectAccountDeviceIDWithOptions(...,false) unconditionally, and
+		// fabricate=false only suppresses fabrication when metadata.user_id is
+		// ENTIRELY MISSING — for a legacy flat-string user_id (which EXISTS but is
+		// not device_id JSON), InjectAccountDeviceID* still replaces it wholesale
+		// with a synthetic JSON user_id. This project deliberately does NOT do that
+		// on count_tokens, so an opaque caller-owned user_id (the upstream PR#5045 /
+		// PR#5047 "caller owns body" contract that Kimi relies on) is preserved
+		// byte-for-byte.
+		//
+		// A future maintainer aligning count_tokens to the serving path might drop
+		// the device_id-JSON guard and call InjectAccountDeviceIDDoc unconditionally;
+		// that would silently rewrite this caller's "caller-user" into a synthetic
+		// JSON object and break the Kimi caller-owned-body contract. This subtest
+		// pins the preservation as deliberate so that regression is caught.
+		var seenBody []byte
+		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", kimiRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			seenBody, _ = io.ReadAll(req.Body)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"input_tokens":5}`)),
+			}, nil
+		}))
+
+		authDir := t.TempDir()
+		const apiKey = "kimi-count-tokens-flatstring-user-id"
+		auth := &cliproxyauth.Auth{
+			ID:         "kimi-count-tokens-flatstring-user-id-wiring",
+			Provider:   "kimi",
+			Attributes: map[string]string{},
+			Metadata:   map[string]any{"access_token": apiKey},
+		}
+
+		// Inbound metadata.user_id is a legacy flat string with no device_id field.
+		payload := []byte(`{"model":"kimi-k2.5(max)","messages":[{"role":"user","content":"hello"}],` +
+			`"metadata":{"user_id":"caller-user"}}`)
+
+		if _, errCount := NewKimiExecutor(&config.Config{AuthDir: authDir}).CountTokens(ctx, auth,
+			cliproxyexecutor.Request{Model: "kimi-k2.5(max)", Payload: payload},
+			cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, OriginalRequest: payload}); errCount != nil {
+			t.Fatalf("CountTokens() error = %v", errCount)
+		}
+		if len(seenBody) == 0 {
+			t.Fatal("expected an upstream count_tokens request")
+		}
+
+		// Positive pin first so the preservation assertions cannot pass vacuously.
+		if got := ojson.GetBytes(seenBody, "model").String(); got == "" {
+			t.Fatalf("upstream model is empty: %s", seenBody)
+		}
+
+		// The flat-string user_id survives untouched: it is neither normalized nor
+		// replaced with a synthetic JSON object.
+		if got := ojson.GetBytes(seenBody, "metadata.user_id").String(); got != "caller-user" {
+			t.Fatalf("metadata.user_id = %q, want the flat-string caller value preserved (device_id guard must not rewrite a non-device_id user_id)", got)
+		}
+
+		// Defense in depth: assert no synthetic device_id leaked in. If the guard
+		// were removed, "caller-user" would become {"device_id":"<synthetic>",...}
+		// and this inner device_id would exist.
+		userIDStr := gjson.GetBytes(seenBody, "metadata.user_id").String()
+		if gjson.Get(userIDStr, "device_id").Exists() {
+			synthetic := helps.SyntheticDeviceID(authDir, auth, apiKey)
+			t.Fatalf("flat-string user_id was fabricated into device_id JSON (synthetic=%q): %q — the device_id guard was bypassed", synthetic, userIDStr)
+		}
+	})
+
 	t.Run("anthropic gateway deletes metadata outright (stricter shape stays)", func(t *testing.T) {
 		var seenBody []byte
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(roundTripperFunc(func(req *http.Request) (*http.Response, error) {

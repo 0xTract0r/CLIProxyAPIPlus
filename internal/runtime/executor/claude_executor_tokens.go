@@ -232,9 +232,10 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 	}
 
 	// fork(anticorr) C1: the non-anthropic / non-CLI count_tokens else branch below
-	// restores baseline a8ac0c20's account-scoped device_id normalization
-	// (helps.InjectAccountDeviceIDDoc), rewriting an existing
-	// metadata.user_id.device_id only and never fabricating one. See that branch.
+	// applies account-scoped device_id normalization (helps.InjectAccountDeviceIDDoc)
+	// ONLY when metadata.user_id already carries a device_id JSON field. This is an
+	// INTENTIONAL tightening over baseline a8ac0c20, not an equivalent restoration —
+	// see that branch for why it deviates and what residual is accepted.
 	// MERGE-REVIEW (cch only, NOT device_id): the non-anthropic else branch still
 	// does not backfill the billing-header cch the way the OAuth messages path does;
 	// verify messages-vs-count_tokens cch parity against docs/fingerprint before prod.
@@ -278,14 +279,31 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 		// change the token count (context_management / system shape); device_id does
 		// not affect counting, so it is not shielded by it.
 		//
-		// Restores baseline a8ac0c20's dropped InjectAccountDeviceIDWithOptions call,
-		// with fabricate=false semantics: only an EXISTING metadata.user_id.device_id
-		// is swapped to the per-account synthetic value (== Execute). The outer guard
-		// requires an inbound device_id so an opaque caller-owned user_id (or a missing
-		// one) is never rewritten — the real claude-cli count_tokens fingerprint is
-		// unknown, so we must not fabricate a metadata.user_id the client did not send
-		// (that itself would be a detection signal). A parse failure is a safe
-		// pass-through (never a 400).
+		// INTENTIONAL tightening over baseline a8ac0c20 (NOT an equivalent restoration).
+		// Literal a8ac0c20 called helps.InjectAccountDeviceIDWithOptions(...,false)
+		// unconditionally; there fabricate=false only suppresses fabrication when
+		// metadata.user_id is ENTIRELY MISSING. For a legacy flat-string user_id — one
+		// that EXISTS but is not device_id JSON, e.g. "caller-user" — that call would
+		// still REPLACE it wholesale with a synthetic JSON user_id. This outer guard
+		// deliberately does NOT: it only enters when metadata.user_id already carries a
+		// device_id JSON field, so an opaque caller-owned user_id is passed through
+		// byte-for-byte. That preserves the upstream PR#5045 / PR#5047 "caller owns body"
+		// contract that Kimi relies on (TestKimiExecutor_DefaultCountTokensRespectsCallerBody)
+		// and avoids emitting a metadata.user_id the client never sent (itself a
+		// detection signal, since the real claude-cli count_tokens fingerprint is
+		// unknown). When the guard does enter, InjectAccountDeviceIDDoc(...,false) swaps
+		// only the EXISTING device_id to the per-account synthetic value (== Execute);
+		// a parse failure is a safe pass-through (never a 400).
+		//
+		// ACCEPTED divergence (locked by the device_id wiring tests): on a flat-string
+		// or device_id-less metadata.user_id the serving path (fabricate=true) still
+		// replaces/fabricates a synthetic JSON user_id, while this count_tokens path
+		// passes it through. The residual is a narrow client self-correlation window —
+		// a non-anthropic gateway (Kimi) client sending its own stable user_id can
+		// correlate its own count_tokens calls. Low risk: it only affects non-anthropic
+		// gateways, Anthropic's anti-correlation detection never sees that traffic, and
+		// the real threat (a client-controlled device_id JSON leaking cross-endpoint /
+		// cross-account) is closed by the guard above.
 		countTokensAuthDir := ""
 		if e.cfg != nil {
 			countTokensAuthDir = e.cfg.AuthDir
