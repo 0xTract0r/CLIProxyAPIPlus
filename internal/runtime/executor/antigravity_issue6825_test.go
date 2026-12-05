@@ -32,21 +32,41 @@ func TestIssue6825StreamToolIndicesAcrossChunks(t *testing.T) {
 		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_time","args":{"tz":"America/Santiago"}}},{"functionCall":{"name":"get_time","args":{"tz":"Asia/Tokyo"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}}`,
 	}
 	var param any
-	var indices []int64
-	var arguments []string
+	// 上游 4df055de9（#7912）将 antigravity→openai 翻译改为分片流式 arguments：
+	// 每个 tool call 先发开口片段（如 {"tz":"UTC"），再在终止/文本切换前补闭合 "}"，
+	// 因此同一 index 会被多次观察到。该测试仍必须锁定正确行为——恰好 3 个独立 tool call、
+	// index 单调递增（不得乱序/跳号/合并不同 call），且每个 index 的 arguments 分片按
+	// 出现顺序拼接后是完整的 JSON，故把断言从「每个 index 恰出现一次」改为「分片去重后
+	// 3 个不同 index 且内容完整」。
+	distinctOrder := []int64{}
+	accumulated := map[int64]string{}
 	for _, chunk := range chunks {
 		for _, out := range sdktranslator.TranslateStream(context.Background(), sdktranslator.FormatAntigravity, sdktranslator.FormatOpenAI, "gemini-3-flash", original, translated, []byte(chunk), &param) {
 			for _, call := range ojson.GetBytes(out, "choices.0.delta.tool_calls").Array() {
-				indices = append(indices, call.Get("index").Int())
-				arguments = append(arguments, call.Get("function.arguments").String())
+				index := call.Get("index").Int()
+				if _, seen := accumulated[index]; !seen {
+					// 新 index 只能作为下一个序号出现（0,1,2...）：禁止跳号、乱序或合并不同 call。
+					if index != int64(len(distinctOrder)) {
+						t.Fatalf("unexpected new tool index %d, want %d; clients must not merge or reorder distinct calls", index, len(distinctOrder))
+					}
+					distinctOrder = append(distinctOrder, index)
+				}
+				// 按出现顺序累积该 index 的 arguments 分片。
+				accumulated[index] += call.Get("function.arguments").String()
 			}
 		}
 	}
-	if want := []int64{0, 1, 2}; !reflect.DeepEqual(indices, want) {
-		t.Errorf("stream tool indices = %v, want %v; clients must not merge distinct calls", indices, want)
+	if want := []int64{0, 1, 2}; !reflect.DeepEqual(distinctOrder, want) {
+		t.Errorf("distinct tool indices = %v, want %v; clients must not merge distinct calls", distinctOrder, want)
 	}
-	if want := []string{`{"tz":"UTC"}`, `{"tz":"America/Santiago"}`, `{"tz":"Asia/Tokyo"}`}; !reflect.DeepEqual(arguments, want) {
-		t.Errorf("tool arguments = %v, want %v", arguments, want)
+	// 每个独立 tool call 的 arguments 分片拼接后必须是完整且顺序正确的 JSON。
+	wantArgs := map[int64]string{
+		0: `{"tz":"UTC"}`,
+		1: `{"tz":"America/Santiago"}`,
+		2: `{"tz":"Asia/Tokyo"}`,
+	}
+	if !reflect.DeepEqual(accumulated, wantArgs) {
+		t.Errorf("accumulated tool arguments = %v, want %v", accumulated, wantArgs)
 	}
 }
 
@@ -141,10 +161,18 @@ func (c *issue6825Conversation) callWithContext(ctx context.Context, payload []b
 			reasoning += delta.Get("reasoning_content").String()
 			for _, call := range delta.Get("tool_calls").Array() {
 				index := int(call.Get("index").Int())
-				if index != len(calls) {
+				argsFragment := call.Get("function.arguments").String()
+				switch {
+				case index == len(calls):
+					// 新 tool call 的首个分片：index 必须是下一个序号，禁止跳号/乱序。
+					calls = append(calls, map[string]any{"id": call.Get("id").String(), "type": "function", "function": map[string]string{"name": call.Get("function.name").String(), "arguments": argsFragment}})
+				case index >= 0 && index < len(calls):
+					// 已存在 tool call 的续片（上游 4df055de9 分片流式 arguments）：按 index 累积拼接。
+					fn := calls[index]["function"].(map[string]string)
+					fn["arguments"] += argsFragment
+				default:
 					c.t.Fatalf("unexpected new tool index %d, want %d", index, len(calls))
 				}
-				calls = append(calls, map[string]any{"id": call.Get("id").String(), "type": "function", "function": map[string]string{"name": call.Get("function.name").String(), "arguments": call.Get("function.arguments").String()}})
 			}
 		}
 	}
