@@ -156,6 +156,8 @@ func TestWarnLogOnAuthUnavailable_SingleProvider(t *testing.T) {
 
 	hook := setupTestLoggerHook(t)
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	now := time.Now()
 	auth1 := &Auth{
@@ -307,6 +309,8 @@ func TestWarnLogOnAuthUnavailable_MixedProviders(t *testing.T) {
 
 	hook := setupTestLoggerHook(t)
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	now := time.Now()
 	auth1 := &Auth{
@@ -387,6 +391,8 @@ func TestWarnLogOnUpstreamFailure_NonStream(t *testing.T) {
 
 	hook := setupTestLoggerHook(t)
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth := &Auth{
 		ID:         "auth-test-upstream",
@@ -450,6 +456,8 @@ func TestWarnLogOnUpstreamFailure_401RefreshSuccess_DoesNotLogWarn(t *testing.T)
 
 	hook := setupTestLoggerHook(t)
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth := &Auth{
 		ID:         "auth-test-401-refresh",
@@ -562,6 +570,8 @@ func TestWarnLogOnStreamUpstreamFailure(t *testing.T) {
 
 	hook := setupTestLoggerHook(t)
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth := &Auth{
 		ID:         "auth-test-stream-upstream",
@@ -625,6 +635,8 @@ func TestWarnLogOnStreamBootstrapFailure(t *testing.T) {
 
 	hook := setupTestLoggerHook(t)
 	m := NewManager(nil, nil, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	m.scheduler.setGlobalProxyConfigured(true)
 
 	auth := &Auth{
 		ID:         "auth-test-bootstrap-upstream",
