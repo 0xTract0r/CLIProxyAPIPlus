@@ -194,26 +194,21 @@ func BuildHTTPTransport(raw string) (*http.Transport, Mode, error) {
 			}
 			transport := cloneDefaultTransport()
 			transport.Proxy = nil
-			// MERGE-REVIEW: SOCKS5 DialContext 取 fork（goroutine+select 保证 ctx 取消/截止），
-			// 丢上游 ContextDialer 断言版；fork 版始终可取消但 ctx 取消后 goroutine 会驻留至 Dial 返回，待复核。
-			transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if err := ctx.Err(); err != nil {
-					return nil, err
+			// 恢复上游取消语义（cec8a7f39/#7819）：x/net 的 SOCKS5 dialer 实现了
+			// proxy.ContextDialer，走 DialContext 让调用方 ctx 的取消/截止直接传入握手并
+			// 关闭底层 conn。旧 fork 版用 goroutine+select+dialer.Dial(无 ctx)，取消后把已
+			// 拨通的 conn 丢进 buffered chan 从不 Close，造成连接泄漏；且对 nil ctx 调用
+			// ctx.Err() 会 panic。保留对不实现 ContextDialer 的 dialer 的安全回退。
+			if contextDialer, ok := dialer.(proxy.ContextDialer); ok {
+				transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					if ctx == nil {
+						ctx = context.Background()
+					}
+					return contextDialer.DialContext(ctx, network, addr)
 				}
-				type dialResult struct {
-					conn net.Conn
-					err  error
-				}
-				resultCh := make(chan dialResult, 1)
-				go func() {
-					conn, err := dialer.Dial(network, addr)
-					resultCh <- dialResult{conn: conn, err: err}
-				}()
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case result := <-resultCh:
-					return result.conn, result.err
+			} else {
+				transport.DialContext = func(_ context.Context, network, addr string) (net.Conn, error) {
+					return dialer.Dial(network, addr)
 				}
 			}
 			applyTestRootCA(transport)
