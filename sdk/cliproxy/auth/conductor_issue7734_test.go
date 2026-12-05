@@ -542,6 +542,8 @@ func TestIssue7734_Bootstrap401RefreshUsesPostRefreshOutcome(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(nil, nil, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
 			m.SetRetryConfig(0, 0, 0)
 			registerIssue7734Auth(t, m, "cred-401-"+t.Name(), provider, "expired-token", model)
 

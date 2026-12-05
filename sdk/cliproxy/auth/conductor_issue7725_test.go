@@ -223,6 +223,8 @@ func TestManager_ExecuteAndCount_UnauthorizedRefreshPublishesSelectedAuthMetadat
 			}
 		}
 		m = NewManager(nil, nil, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 		m.RegisterExecutor(executor)
 		reg := registry.GetGlobalRegistry()
 		reg.RegisterClient(auth.ID, "codex", []*registry.ModelInfo{{ID: model}})
