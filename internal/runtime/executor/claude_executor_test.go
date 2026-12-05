@@ -3774,7 +3774,7 @@ func TestClaudeExecutor_Explicit1MAliasUsesOfficialModelWithoutLegacyContextBeta
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "sk-ant-oat-test",
 		"base_url": server.URL,
-	}}
+	}, Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}
 	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 
 	tests := []struct {
@@ -3847,6 +3847,7 @@ func TestClaudeExecutor_AlignsBillingVersionWithStabilizedUserAgent(t *testing.T
 			"cloak_mode":  "always",
 			"tool_prefix": "disabled",
 		},
+		Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
 	}
 	ctx := contextWithGinHeaders(map[string]string{
 		"User-Agent":                  "claude-cli/2.1.80 (external, cli)",
@@ -3906,6 +3907,7 @@ func TestClaudeExecutor_RewritesStaleBillingVersionToStabilizedUserAgent(t *test
 			"cloak_mode":  "always",
 			"tool_prefix": "disabled",
 		},
+		Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
 	}
 	ctx := contextWithGinHeaders(map[string]string{
 		"User-Agent":                  "claude-cli/2.1.83 (external, cli)",
@@ -4161,6 +4163,7 @@ func TestClaudeExecutor_AlignsBillingVersionWithSavedManagedUserAgent(t *testing
 			"cloak_mode": "always",
 		},
 		Metadata: map[string]any{
+			"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 			"headers": map[string]any{
 				"User-Agent": "claude-cli/2.1.77 (external, cli)",
 			},
@@ -4402,6 +4405,7 @@ func TestClaudeExecutor_UsesOptionsHeadersForClientVersionObservation(t *testing
 			"base_url":    server.URL,
 			"tool_prefix": "disabled",
 		},
+		Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
 	}
 	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 	headers := http.Header{
@@ -4466,6 +4470,7 @@ func TestClaudeExecutorStream_AlignsBillingVersionWithStabilizedUserAgent(t *tes
 			"cloak_mode":  "always",
 			"tool_prefix": "disabled",
 		},
+		Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
 	}
 	ctx := contextWithGinHeaders(map[string]string{
 		"User-Agent":                  "claude-cli/2.1.81 (external, cli)",
@@ -4530,6 +4535,7 @@ func TestClaudeExecutorStream_RewritesStaleBillingVersionToStabilizedUserAgent(t
 			"cloak_mode":  "always",
 			"tool_prefix": "disabled",
 		},
+		Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
 	}
 	ctx := contextWithGinHeaders(map[string]string{
 		"User-Agent":                  "claude-cli/2.1.84 (external, cli)",
