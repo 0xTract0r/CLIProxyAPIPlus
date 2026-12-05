@@ -1424,8 +1424,17 @@ func TestClaudeExecutor_OfficialAPIKeyCloakNeverStripsClaudeCodeIdentity(t *test
 			if !strings.HasPrefix(ua, tc.wantUserAgent) {
 				t.Fatalf("User-Agent = %q, want prefix %q", ua, tc.wantUserAgent)
 			}
+			// fork(anticorr) invariant: api.anthropic.com (the default base when no
+			// base_url is configured) always pins X-App=cli, even in cloak=never /
+			// uncloak mode for a plain caller-owned official API key. This is the
+			// a8ac0c20 "X-App is always cli for first-party Anthropic" anchor restored
+			// by b00c5086c: a client/operator X-App (e.g. "browser") must never leak
+			// onto first-party Anthropic. cloak=never still strips the Claude Code
+			// identity headers below, but the generic X-App anchor stays cli.
+			if got := claudeFingerprintHeaderValue(seenHeaders, "X-App"); got != "cli" {
+				t.Fatalf("X-App = %q, want cli (fork pins X-App=cli on first-party Anthropic even when uncloaked)", got)
+			}
 			for _, forbiddenHdr := range []string{
-				"X-App",
 				"Anthropic-Dangerous-Direct-Browser-Access",
 				"X-Claude-Code-Session-Id",
 				"X-Claude-Code-Request-Class",
