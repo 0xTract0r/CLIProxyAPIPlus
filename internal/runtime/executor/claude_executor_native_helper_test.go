@@ -56,7 +56,7 @@ func claudeNativeHelperHeaders(betas, compression string) http.Header {
 }
 
 func claudeNativeHelperOAuthAuth(baseURL string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "native-helper-oauth",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-native-helper",
@@ -83,7 +83,7 @@ func TestApplyClaudeHeadersPreservesCallerAsyncWithoutFingerprintOptIn(t *testin
 				t.Fatal(errRequest)
 			}
 			incoming := http.Header{"X-Stainless-Async": {"async"}}
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "test-api-key"}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test-api-key"}}
 			if test.profile {
 				auth.Attributes["fingerprint_profile"] = "claude-code-cli"
 			}
@@ -362,7 +362,7 @@ func TestApplyClaudeHeadersHelperRequestIDFollowsUpstreamBase(t *testing.T) {
 			}
 			if errHeaders := applyClaudeHeadersWithNativeProfile(
 				request,
-				&cliproxyauth.Auth{Attributes: map[string]string{"api_key": "test-api-key"}},
+				&cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test-api-key"}},
 				"test-api-key",
 				false,
 				nil,

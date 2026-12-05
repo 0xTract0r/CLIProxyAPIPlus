@@ -100,7 +100,7 @@ func TestCodexHostedImageRejectionDoesNotRotateCooldownOrHideModel(t *testing.T)
 					reg := registry.GetGlobalRegistry()
 					authIDs := []string{t.Name() + "/a", t.Name() + "/b"}
 					for _, id := range authIDs {
-						auth := &cliproxyauth.Auth{
+						auth := &cliproxyauth.Auth{ProxyURL: "direct",
 							ID: id, Provider: "codex", Status: cliproxyauth.StatusActive,
 							Attributes: map[string]string{"base_url": server.URL, "plan_type": "pro"},
 							Metadata:   map[string]any{"access_token": "test-token", "account_id": "test-account"},
@@ -202,7 +202,7 @@ func TestCodexHostedImageContinuationRejectsBeforeWritingUpstream(t *testing.T) 
 	reg := registry.GetGlobalRegistry()
 	authIDs := []string{t.Name() + "/a", t.Name() + "/b"}
 	for _, id := range authIDs {
-		auth := &cliproxyauth.Auth{ID: id, Provider: "codex", Status: cliproxyauth.StatusActive, Attributes: map[string]string{"base_url": server.URL, "websockets": "true"}, Metadata: map[string]any{"access_token": "test-token", "account_id": "test-account"}}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: id, Provider: "codex", Status: cliproxyauth.StatusActive, Attributes: map[string]string{"base_url": server.URL, "websockets": "true"}, Metadata: map[string]any{"access_token": "test-token", "account_id": "test-account"}}
 		if _, errRegister := m.Register(ctx, auth); errRegister != nil {
 			t.Fatal(errRegister)
 		}
@@ -312,7 +312,7 @@ func TestCodexHostedImageValidationUsesFinalPayload(t *testing.T) {
 					doc := ojson.NewDocString(body)
 					_ = doc.Set("model", model)
 					req := cliproxyexecutor.Request{Model: model, Payload: doc.Bytes()}
-					auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "codex", Attributes: map[string]string{"base_url": server.URL, "plan_type": "pro"}, Metadata: map[string]any{"access_token": "test-token", "account_id": "test-account"}}
+					auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "codex", Attributes: map[string]string{"base_url": server.URL, "plan_type": "pro"}, Metadata: map[string]any{"access_token": "test-token", "account_id": "test-account"}}
 					for key, value := range tc.attrs {
 						auth.Attributes[key] = value
 					}

@@ -233,7 +233,7 @@ func TestApplyPatchBridgeLiveHTTPPreviewMatrix(t *testing.T) {
 			} else if tc.provider == "devin" {
 				exec = NewDevinExecutor(&config.Config{})
 			}
-			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": upstream.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": upstream.URL}}
 			if tc.provider == "claude-oauth" {
 				auth.Attributes["api_key"] = "sk-ant-oat-test"
 				auth.Metadata = map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}
@@ -402,7 +402,7 @@ func newApplyPatchCompatTestExecutor(t *testing.T, reply string) (*OpenAICompatE
 		_, _ = io.WriteString(w, reply)
 	}))
 	t.Cleanup(server.Close)
-	return NewOpenAICompatExecutor("custom-compat", &config.Config{}), &cliproxyauth.Auth{Provider: "custom-compat", Attributes: map[string]string{"base_url": server.URL + "/v1", "api_key": "test"}}, bodies
+	return NewOpenAICompatExecutor("custom-compat", &config.Config{}), &cliproxyauth.Auth{ProxyURL: "direct", Provider: "custom-compat", Attributes: map[string]string{"base_url": server.URL + "/v1", "api_key": "test"}}, bodies
 }
 
 func applyPatchTestChatReply(arguments string) string {
@@ -623,7 +623,7 @@ func TestApplyPatchBridgeLiveWebsocketPreview(t *testing.T) {
 			ctx, cancel := context.WithCancel(cliproxyexecutor.WithDownstreamWebsocket(t.Context()))
 			defer cancel()
 			payload := applyPatchTestRequest()
-			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
 			model := "grok-4"
 			if native {
 				model = "gpt-5.6-sol"

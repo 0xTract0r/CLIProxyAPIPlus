@@ -97,7 +97,7 @@ func TestGeminiStream_TerminalDisconnectUsage(t *testing.T) {
 				})
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				result, errExecute := NewGeminiExecutor(&config.Config{}).ExecuteStream(ctx, &cliproxyauth.Auth{
+				result, errExecute := NewGeminiExecutor(&config.Config{}).ExecuteStream(ctx, &cliproxyauth.Auth{ProxyURL: "direct",
 					ID: capture.authID,
 					Attributes: map[string]string{
 						"api_key":  "test-key",

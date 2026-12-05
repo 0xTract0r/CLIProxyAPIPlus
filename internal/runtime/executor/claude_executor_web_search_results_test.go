@@ -89,7 +89,7 @@ func runClaudeWebSearchScenario(t *testing.T, cfg *config.Config, stream bool, r
 	defer server.Close()
 
 	executor := NewClaudeExecutor(cfg)
-	defaultAuth := &cliproxyauth.Auth{ID: "claude-cred-default", Attributes: map[string]string{"api_key": "key-web-search", "base_url": server.URL}}
+	defaultAuth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-cred-default", Attributes: map[string]string{"api_key": "key-web-search", "base_url": server.URL}}
 	streamJSON := "false"
 	if stream {
 		streamJSON = "true"
@@ -303,7 +303,7 @@ func TestClaudeExecutor_CountTokensRestoresWebSearchResultsWhenEnabled(t *testin
 	server := httptest.NewServer(claudeWebSearchUpstream(t, &bodies, &mu))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-web-search", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-web-search", "base_url": server.URL}}
 	enabledExec := NewClaudeExecutor(enabledClaudeWebSearchCacheConfig())
 	disabledExec := NewClaudeExecutor(&config.Config{})
 
@@ -340,7 +340,7 @@ func TestClaudeExecutor_CountTokensRestoresWebSearchResultsWhenEnabled(t *testin
 	if enabledTokens <= disabledTokens {
 		t.Fatalf("enabled input_tokens (%d) <= disabled input_tokens (%d); want restored search results counted", enabledTokens, disabledTokens)
 	}
-	otherAuth := &cliproxyauth.Auth{ID: "other-cred", Attributes: map[string]string{"api_key": "key-other", "base_url": server.URL}}
+	otherAuth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "other-cred", Attributes: map[string]string{"api_key": "key-other", "base_url": server.URL}}
 	otherCredCountResp, errOtherCredCount := enabledExec.CountTokens(context.Background(), otherAuth, historyReq, historyOpts)
 	if errOtherCredCount != nil {
 		t.Fatalf("other credential CountTokens() error = %v", errOtherCredCount)
@@ -353,10 +353,10 @@ func TestClaudeExecutor_CountTokensRestoresWebSearchResultsWhenEnabled(t *testin
 
 func TestClaudeExecutor_WebSearchResultCacheScopesByCredential(t *testing.T) {
 	cfg := enabledClaudeWebSearchCacheConfig()
-	credA := &cliproxyauth.Auth{ID: "claude-cred-a"}
-	credB := &cliproxyauth.Auth{ID: "claude-cred-b"}
-	keyA := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-a"}}
-	keyB := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-b"}}
+	credA := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-cred-a"}
+	credB := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-cred-b"}
+	keyA := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-a"}}
+	keyB := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-b"}}
 	for _, stream := range []bool{false, true} {
 		t.Run(map[bool]string{false: "non-stream", true: "stream"}[stream], func(t *testing.T) {
 			bodies := runClaudeWebSearchScenario(t, cfg, stream, []claudeWebSearchExecutorRun{

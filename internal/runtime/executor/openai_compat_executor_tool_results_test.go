@@ -53,7 +53,7 @@ func TestOpenAICompatExecutorToolResultContentByInputModalities(t *testing.T) {
 					}},
 				}},
 			})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "openai-compatibility",
 				Attributes: map[string]string{
 					"base_url":     server.URL + "/v1",
@@ -137,7 +137,7 @@ func TestTextOnlyModelDoesNotReceiveImageURL(t *testing.T) {
 					}},
 				}},
 			})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "openai-compatibility",
 				Attributes: map[string]string{
 					"base_url": server.URL + "/v1", "api_key": "test",

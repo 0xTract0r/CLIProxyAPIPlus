@@ -57,7 +57,7 @@ func TestCodexExecutorSIWCRetainsRotatedTokensWhenScopeIsOmitted(t *testing.T) {
 	executor := NewCodexExecutor(&config.Config{AuthDir: dir})
 	metadata := initial
 	for wantCycle := 1; wantCycle <= 2; wantCycle++ {
-		auth := &cliproxyauth.Auth{ID: "codex.json", FileName: "codex.json", Provider: "codex", Metadata: metadata}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "codex.json", FileName: "codex.json", Provider: "codex", Metadata: metadata}
 		if _, errRefresh := executor.Refresh(cliproxyauth.WithForceRefresh(context.Background()), auth); errRefresh != nil {
 			t.Fatalf("renewal %d: %v", wantCycle, errRefresh)
 		}
@@ -97,7 +97,7 @@ func TestCodexExecutorSIWCExplicitRefreshHonorsServerWindow(t *testing.T) {
 			if force {
 				ctx = cliproxyauth.WithForceRefresh(ctx)
 			}
-			auth := &cliproxyauth.Auth{Provider: "codex", Metadata: map[string]any{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "codex", Metadata: map[string]any{
 				"siwc": map[string]any{
 					"access_token": "access", "refresh_token": "refresh", "client_id": "oaiapp_window",
 					"expires_at":          time.Now().Add(-time.Hour).Format(time.RFC3339),

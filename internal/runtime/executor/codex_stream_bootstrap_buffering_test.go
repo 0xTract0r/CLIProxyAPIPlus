@@ -41,7 +41,7 @@ func codexBufferingConfigWithTimeout(enabled bool, timeout string) *config.Confi
 }
 
 func codexTestAuth(baseURL string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{Attributes: map[string]string{"base_url": baseURL, "api_key": "test"}}
+	return &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"base_url": baseURL, "api_key": "test"}}
 }
 
 func codexTestRequest() (cliproxyexecutor.Request, cliproxyexecutor.Options) {

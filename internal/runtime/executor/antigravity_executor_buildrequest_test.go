@@ -30,14 +30,14 @@ func TestResolveAntigravityRequestBaseURL(t *testing.T) {
 	})
 
 	t.Run("custom attribute endpoint remains supported", func(t *testing.T) {
-		auth := &cliproxyauth.Auth{Attributes: map[string]string{"base_url": "https://enterprise.example.com/"}}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"base_url": "https://enterprise.example.com/"}}
 		if got := resolveAntigravityRequestBaseURL(auth); got != "https://enterprise.example.com" {
 			t.Fatalf("base URL = %q, want custom endpoint", got)
 		}
 	})
 
 	t.Run("custom auth file endpoint remains supported", func(t *testing.T) {
-		auth := &cliproxyauth.Auth{Metadata: map[string]any{"base_url": "https://enterprise.example.com/"}}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"base_url": "https://enterprise.example.com/"}}
 		if got := resolveAntigravityRequestBaseURL(auth); got != "https://enterprise.example.com" {
 			t.Fatalf("base URL = %q, want custom auth file endpoint", got)
 		}
@@ -51,8 +51,8 @@ func TestAntigravityLoadCodeAssistBaseURL(t *testing.T) {
 		want string
 	}{
 		{"default daily", &cliproxyauth.Auth{}, antigravityBaseURLDaily},
-		{"custom attribute", &cliproxyauth.Auth{Attributes: map[string]string{"base_url": antigravityBaseURLProd + "/"}}, antigravityBaseURLProd},
-		{"custom metadata", &cliproxyauth.Auth{Metadata: map[string]any{"base_url": "https://enterprise.example.com/"}}, "https://enterprise.example.com"},
+		{"custom attribute", &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"base_url": antigravityBaseURLProd + "/"}}, antigravityBaseURLProd},
+		{"custom metadata", &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"base_url": "https://enterprise.example.com/"}}, "https://enterprise.example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := antigravityLoadCodeAssistBaseURL(tc.auth); got != tc.want {
@@ -183,7 +183,7 @@ func TestAntigravityBuildRequestUsesDerivedSessionIDAndPreservesExplicit(t *test
 	t.Parallel()
 
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "project-1"}}
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 	req, err := executor.buildRequest(context.Background(), auth, "token", "gemini-3.1-pro", payload, false, "", "https://example.com", "-123456789")
 	if err != nil {
@@ -284,7 +284,7 @@ func TestShouldResolveAntigravityWebSearchGroundingURLsRequiresTypedWebSearchAnd
 
 func TestAntigravityPrepareRequestAuth_FetchesMissingProjectID(t *testing.T) {
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 		"access_token": "token",
 		"expired":      time.Now().Add(1 * time.Hour).Format(time.RFC3339),
 	}}
@@ -326,7 +326,7 @@ func TestAntigravityPrepareRequestAuth_FetchesMissingProjectID(t *testing.T) {
 
 func TestAntigravityPrepareRequestAuth_UpstreamForbiddenPreserves403(t *testing.T) {
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 		"access_token": "token",
 		"expired":      time.Now().Add(1 * time.Hour).Format(time.RFC3339),
 	}}
@@ -353,7 +353,7 @@ func TestAntigravityPrepareRequestAuth_UpstreamForbiddenPreserves403(t *testing.
 
 func TestAntigravityBuildRequest_RejectsMissingProjectID(t *testing.T) {
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{}}
 
 	_, err := executor.buildRequest(context.Background(), auth, "token", "gemini-3.1-pro", []byte(`{"request":{}}`), false, "", "https://example.com")
 	if err == nil {
@@ -409,7 +409,7 @@ func TestAntigravityExecutor_Claude55ExplicitThinkingLevelPreserved(t *testing.T
 					}))
 
 					executor := NewAntigravityExecutor(&config.Config{})
-					auth := &cliproxyauth.Auth{
+					auth := &cliproxyauth.Auth{ProxyURL: "direct",
 						ID:       "ag-claude-55-test",
 						Provider: "antigravity",
 						Metadata: map[string]any{
@@ -511,7 +511,7 @@ func TestAntigravityExecutor_Gemini4EmitsUppercaseThinkingLevelAndRespectsPayloa
 				}}
 			}
 			executor := NewAntigravityExecutor(cfg)
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID:       "ag-gemini4-thinking-level-test",
 				Provider: "antigravity",
 				Metadata: map[string]any{
@@ -640,7 +640,7 @@ func buildRequestBodyFromRawPayload(t *testing.T, modelName string, payload []by
 	t.Helper()
 
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "project-1"}}
 
 	req, err := executor.buildRequest(context.Background(), auth, "token", modelName, payload, false, "", "https://example.com")
 	if err != nil {
@@ -771,7 +771,7 @@ func TestAntigravityExecutorSynthesizedSessionIDScopedPerCredential(t *testing.T
 				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":400,"message":"captured"}}`)),
 			}, nil
 		}))
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID: authID,
 			Metadata: map[string]any{
 				"access_token": "token",
@@ -874,7 +874,7 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":400,"message":"captured"}}`)),
 			}, nil
 		}))
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID: authID,
 			Metadata: map[string]any{
 				"access_token": "token",
@@ -1002,7 +1002,7 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 			t.Fatalf("unenriched image model leaked incoming sessionId: authA=%q authB=%q", authAUnenriched, authBUnenriched)
 		}
 
-		authNoSession := &cliproxyauth.Auth{ID: "auth-a", Metadata: map[string]any{"project_id": "project-1"}}
+		authNoSession := &cliproxyauth.Auth{ProxyURL: "direct", ID: "auth-a", Metadata: map[string]any{"project_id": "project-1"}}
 		docNoSession := ojson.NewDoc([]byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"draw"}]}]}}`))
 		_, finalNoSession, errNoSession := executor.buildRequestDoc(context.Background(), authNoSession, "token", "gemini-3.1-flash-image", docNoSession, false, "", "https://example.com", "-123456789")
 		if errNoSession != nil {
@@ -1033,7 +1033,7 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 			t.Fatalf("unenriched web_search leaked incoming sessionId: authA=%q authB=%q", authAUnenriched, authBUnenriched)
 		}
 
-		authNoSession := &cliproxyauth.Auth{ID: "auth-a", Metadata: map[string]any{"project_id": "project-1"}}
+		authNoSession := &cliproxyauth.Auth{ProxyURL: "direct", ID: "auth-a", Metadata: map[string]any{"project_id": "project-1"}}
 		docNoSession := ojson.NewDoc([]byte(`{"requestType":"web_search","request":{"contents":[{"role":"user","parts":[{"text":"weather"}]}],"tools":[{"googleSearch":{}}]}}`))
 		_, finalNoSession, errNoSession := executor.buildRequestDoc(context.Background(), authNoSession, "token", "gemini-3.1-flash-lite", docNoSession, false, "", "https://example.com", "-123456789")
 		if errNoSession != nil {
@@ -1061,7 +1061,7 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":400,"message":"captured"}}`)),
 				}, nil
 			}))
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID: "auth-a",
 				Metadata: map[string]any{
 					"access_token": "token",
@@ -1112,7 +1112,7 @@ func TestAntigravityExecutorIncomingSessionIDScopedPerCredentialAndSubagent(t *t
 // credential rotation on a request that could succeed on another credential.
 func TestAntigravityPrepareRequestAuth_DiscoveryTransportErrorIsNotClientFault(t *testing.T) {
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 		"access_token": "token",
 		"expired":      time.Now().Add(1 * time.Hour).Format(time.RFC3339),
 	}}
@@ -1139,7 +1139,7 @@ func TestAntigravityPrepareRequestAuth_DiscoveryTransportErrorIsNotClientFault(t
 // outrank a genuine upstream rejection recorded earlier in the round.
 func TestAntigravityPrepareRequestAuth_MissingRefreshTokenIsNotUpstreamAttempt(t *testing.T) {
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 		// access_token present but already expired and no refresh_token: the
 		// credential fails locally before any HTTP request is issued.
 		"access_token": "expired-token",
@@ -1163,7 +1163,7 @@ func TestAntigravityPrepareRequestAuth_MissingRefreshTokenIsNotUpstreamAttempt(t
 // later local credential-preparation failures.
 func TestAntigravityPrepareRequestAuth_OAuthRefreshFailureMarksUpstreamAttempt(t *testing.T) {
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 		// expired access token + refresh token: forces the OAuth refresh path,
 		// which performs a real upstream HTTP call that fails with 403.
 		"access_token":  "expired-token",
@@ -1195,7 +1195,7 @@ func TestAntigravityPrepareRequestAuth_OAuthRefreshFailureMarksUpstreamAttempt(t
 func TestAntigravityPrepareRequestAuth_SharedRefreshFailureMarksEachTracker(t *testing.T) {
 	executor := &AntigravityExecutor{}
 	newAuth := func() *cliproxyauth.Auth {
-		return &cliproxyauth.Auth{Metadata: map[string]any{
+		return &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 			"access_token":  "expired-token",
 			"refresh_token": "shared-refresh-token",
 			"expired":       time.Now().Add(-1 * time.Hour).Format(time.RFC3339),
@@ -1374,7 +1374,7 @@ func TestAntigravityBuildRequest_CaseInsensitiveClaudeModel(t *testing.T) {
 	}`)
 
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "project-1"}}
 	for _, modelName := range []string{"Claude-Sonnet-5-5", "CLAUDE-OPUS-5-5"} {
 		t.Run(modelName, func(t *testing.T) {
 			doc := ojson.NewDoc(payload)
@@ -1414,7 +1414,7 @@ func TestAntigravityBuildRequest_CaseInsensitiveClaudeCapsMaxOutputTokens(t *tes
 	}`)
 
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "project-1"}}
 	for _, modelName := range []string{"claude-sonnet-4-6", "Claude-Sonnet-4-6"} {
 		t.Run(modelName, func(t *testing.T) {
 			doc := ojson.NewDoc(payload)
@@ -1443,7 +1443,7 @@ func TestAntigravityBuildRequest_CapsThinkingBudgetWithMaxOutputTokens(t *testin
 	}`)
 
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "project-1"}}
 	for _, modelName := range []string{"claude-sonnet-4-6", "Claude-Sonnet-4-6", "claude-opus-4-6-thinking"} {
 		t.Run(modelName, func(t *testing.T) {
 			doc := ojson.NewDoc(payload)
@@ -1465,7 +1465,7 @@ func TestAntigravityBuildRequest_CaseInsensitiveGeminiProAndImageModels(t *testi
 	t.Parallel()
 
 	executor := &AntigravityExecutor{}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "project-1"}}
 
 	proPayload := []byte(`{
 		"request": {
@@ -1557,7 +1557,7 @@ func TestAntigravityExecute_CaseInsensitiveGeminiRouteToStreamHelper(t *testing.
 			})
 			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", rt)
 			executor := &AntigravityExecutor{cfg: &config.Config{}}
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID: "auth-case-route",
 				Metadata: map[string]any{
 					"access_token": "token",

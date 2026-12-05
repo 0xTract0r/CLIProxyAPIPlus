@@ -28,7 +28,7 @@ func TestClaudeExecutor_CompactionTriggerReturnsSingleCompactionItem(t *testing.
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -58,7 +58,7 @@ func TestClaudeExecutor_CompactionTriggerStreamReturnsSingleCompactionItem(t *te
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -103,7 +103,7 @@ func TestClaudeExecutor_ReplayedCompactionCapsuleIsExpanded(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -136,7 +136,7 @@ func TestClaudeExecutor_CompactionTriggerKeepsToolsForToolHistory(t *testing.T) 
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -176,7 +176,7 @@ func TestClaudeExecutor_CompactionTriggerFlattensToolHistoryWithoutTools(t *test
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -221,7 +221,7 @@ func TestClaudeExecutor_CompactionSummaryPayloadRuleIsLast(t *testing.T) {
 			}},
 		},
 	})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -260,7 +260,7 @@ func TestClaudeExecutor_CompactionTriggerIncludesPreviousCapsule(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -294,7 +294,7 @@ func TestClaudeExecutor_ForeignCompactionCapsuleIsDropped(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -335,7 +335,7 @@ func TestClaudeExecutor_CompactionUsageMatchesResponsesAccounting(t *testing.T) 
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}
@@ -369,7 +369,7 @@ func TestClaudeExecutor_InvalidCompactionCapsuleReturns400(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-compaction",
 		"base_url": server.URL,
 	}}

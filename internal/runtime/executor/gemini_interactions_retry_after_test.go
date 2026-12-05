@@ -103,7 +103,7 @@ func TestGeminiInteractions429HonorsRetryAfterCooldown_Issue7565(t *testing.T) {
 				registry.GetGlobalRegistry().RegisterClient(authID, "gemini-interactions", []*registry.ModelInfo{{ID: model}})
 				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(authID) })
 
-				_, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{
+				_, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       authID,
 					Provider: "gemini-interactions",
 					Status:   cliproxyauth.StatusActive,
@@ -250,7 +250,7 @@ func TestGeminiAndVertexExecutors429PropagateRetryAfter_Issue7565(t *testing.T) 
 	}
 
 	gemExec := NewGeminiExecutor(&config.Config{})
-	gemAuth := &cliproxyauth.Auth{
+	gemAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "gem-apikey",
 		Provider:   "gemini",
 		Attributes: map[string]string{"api_key": "k", "base_url": server.URL},
@@ -280,12 +280,12 @@ func TestGeminiAndVertexExecutors429PropagateRetryAfter_Issue7565(t *testing.T) 
 	})
 
 	vtxExec := NewGeminiVertexExecutor(&config.Config{})
-	vtxKeyAuth := &cliproxyauth.Auth{
+	vtxKeyAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "vtx-apikey",
 		Provider:   "vertex",
 		Attributes: map[string]string{"api_key": "vk", "base_url": server.URL, "interactions": "true"},
 	}
-	vtxSAAuth := &cliproxyauth.Auth{
+	vtxSAAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vtx-sa",
 		Provider: "vertex",
 		Metadata: map[string]any{

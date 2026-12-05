@@ -380,7 +380,7 @@ func TestNewAntigravityHTTPClientIsolatesReplacedCredentialPool(t *testing.T) {
 		},
 	}
 
-	oldAuth := &cliproxyauth.Auth{
+	oldAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:                "shared-credential-file",
 		RegistrationEpoch: 1,
 		Metadata: map[string]any{
@@ -471,20 +471,20 @@ func TestAntigravityHTTP11TransportReusesPoolWithoutAuthID(t *testing.T) {
 
 	// An auth without an ID but with credential material stays isolated from both the
 	// anonymous pool and from a different credential.
-	tokenA := antigravityHTTP11Transport(&cliproxyauth.Auth{Metadata: map[string]any{"access_token": "token-a"}}, base)
-	tokenB := antigravityHTTP11Transport(&cliproxyauth.Auth{Metadata: map[string]any{"access_token": "token-b"}}, base)
+	tokenA := antigravityHTTP11Transport(&cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"access_token": "token-a"}}, base)
+	tokenB := antigravityHTTP11Transport(&cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"access_token": "token-b"}}, base)
 	if tokenA == first || tokenB == first {
 		t.Fatal("a credential with an access token must not fall back to the anonymous pool")
 	}
 	if tokenA == tokenB {
 		t.Fatal("different access tokens must not share a connection pool")
 	}
-	if again := antigravityHTTP11Transport(&cliproxyauth.Auth{Metadata: map[string]any{"access_token": "token-a"}}, base); again != tokenA {
+	if again := antigravityHTTP11Transport(&cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"access_token": "token-a"}}, base); again != tokenA {
 		t.Fatal("the same access token must resolve to the same pool across requests")
 	}
 
 	// Identified auths keep sharing their pool.
-	identified := &cliproxyauth.Auth{ID: "stable-identity"}
+	identified := &cliproxyauth.Auth{ProxyURL: "direct", ID: "stable-identity"}
 	if antigravityHTTP11Transport(identified, base) != antigravityHTTP11Transport(identified, base) {
 		t.Fatal("an auth with a stable ID must reuse its cached pool")
 	}
@@ -502,38 +502,38 @@ func TestAntigravityTransportScopeFallsBackToStableMarkers(t *testing.T) {
 	}{
 		{"nil auth", nil, antigravityAnonymousTransportScope},
 		{"empty auth", &cliproxyauth.Auth{}, antigravityAnonymousTransportScope},
-		{"blank id", &cliproxyauth.Auth{ID: " \t "}, antigravityAnonymousTransportScope},
-		{"stable id", &cliproxyauth.Auth{ID: " auth-1 "}, "id:auth-1"},
+		{"blank id", &cliproxyauth.Auth{ProxyURL: "direct", ID: " \t "}, antigravityAnonymousTransportScope},
+		{"stable id", &cliproxyauth.Auth{ProxyURL: "direct", ID: " auth-1 "}, "id:auth-1"},
 		{
 			"id wins over path",
-			&cliproxyauth.Auth{ID: "auth-1", Attributes: map[string]string{cliproxyauth.AttributePath: "/a.json"}},
+			&cliproxyauth.Auth{ProxyURL: "direct", ID: "auth-1", Attributes: map[string]string{cliproxyauth.AttributePath: "/a.json"}},
 			"id:auth-1",
 		},
 		{
 			"path fallback",
-			&cliproxyauth.Auth{Attributes: map[string]string{cliproxyauth.AttributePath: " /auths/a.json "}},
+			&cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{cliproxyauth.AttributePath: " /auths/a.json "}},
 			"path:/auths/a.json",
 		},
 		{
 			"source fallback",
-			&cliproxyauth.Auth{Attributes: map[string]string{cliproxyauth.AttributeSource: "/auths/b.json"}},
+			&cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{cliproxyauth.AttributeSource: "/auths/b.json"}},
 			"source:/auths/b.json",
 		},
 		{
 			// Auth.Label is a logging label with no uniqueness guarantee, so it must never
 			// become a pool scope on its own.
 			"label alone is not an identity",
-			&cliproxyauth.Auth{Label: "account-c"},
+			&cliproxyauth.Auth{ProxyURL: "direct", Label: "account-c"},
 			antigravityAnonymousTransportScope,
 		},
 		{
 			"refresh token preferred over access token",
-			&cliproxyauth.Auth{Metadata: map[string]any{"refresh_token": "r-1", "access_token": "a-1"}},
+			&cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"refresh_token": "r-1", "access_token": "a-1"}},
 			digest("refresh:", "r-1"),
 		},
 		{
 			"access token fallback",
-			&cliproxyauth.Auth{Metadata: map[string]any{"access_token": "secret-token"}},
+			&cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"access_token": "secret-token"}},
 			digest("token:", "secret-token"),
 		},
 	}
@@ -550,8 +550,8 @@ func TestAntigravityTransportScopeFallsBackToStableMarkers(t *testing.T) {
 // Auth.Label as an identity: two different credentials that happen to share a label
 // must not end up on the same TCP/TLS pool.
 func TestAntigravityTransportScopeIgnoresNonUniqueLabel(t *testing.T) {
-	first := &cliproxyauth.Auth{Label: "shared-label", Metadata: map[string]any{"refresh_token": "refresh-a"}}
-	second := &cliproxyauth.Auth{Label: "shared-label", Metadata: map[string]any{"refresh_token": "refresh-b"}}
+	first := &cliproxyauth.Auth{ProxyURL: "direct", Label: "shared-label", Metadata: map[string]any{"refresh_token": "refresh-a"}}
+	second := &cliproxyauth.Auth{ProxyURL: "direct", Label: "shared-label", Metadata: map[string]any{"refresh_token": "refresh-b"}}
 	if antigravityTransportScope(first) == antigravityTransportScope(second) {
 		t.Fatal("credentials sharing only a label must not share a pool scope")
 	}
@@ -566,9 +566,9 @@ func TestAntigravityTransportScopeIgnoresNonUniqueLabel(t *testing.T) {
 // refreshing an access token must not move a credential onto a new pool, and a refresh
 // request that runs before any access token exists must resolve to the same scope.
 func TestAntigravityTransportScopeSurvivesAccessTokenRotation(t *testing.T) {
-	refreshOnly := &cliproxyauth.Auth{ID: "stable-id", Metadata: map[string]any{"refresh_token": "stable-refresh"}}
-	beforeRotation := &cliproxyauth.Auth{ID: "stable-id", Metadata: map[string]any{"refresh_token": "stable-refresh", "access_token": "access-1"}}
-	afterRotation := &cliproxyauth.Auth{ID: "stable-id", Metadata: map[string]any{"refresh_token": "stable-refresh", "access_token": "access-2"}}
+	refreshOnly := &cliproxyauth.Auth{ProxyURL: "direct", ID: "stable-id", Metadata: map[string]any{"refresh_token": "stable-refresh"}}
+	beforeRotation := &cliproxyauth.Auth{ProxyURL: "direct", ID: "stable-id", Metadata: map[string]any{"refresh_token": "stable-refresh", "access_token": "access-1"}}
+	afterRotation := &cliproxyauth.Auth{ProxyURL: "direct", ID: "stable-id", Metadata: map[string]any{"refresh_token": "stable-refresh", "access_token": "access-2"}}
 
 	want := antigravityTransportScope(refreshOnly)
 	if got := antigravityTransportScope(beforeRotation); got != want {
@@ -592,8 +592,8 @@ func TestAntigravityTransportScopeNeverLeaksToken(t *testing.T) {
 		secret string
 		prefix string
 	}{
-		{"access token", &cliproxyauth.Auth{Metadata: map[string]any{"access_token": accessToken}}, accessToken, "token:"},
-		{"refresh token", &cliproxyauth.Auth{Metadata: map[string]any{"refresh_token": refreshToken}}, refreshToken, "refresh:"},
+		{"access token", &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"access_token": accessToken}}, accessToken, "token:"},
+		{"refresh token", &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"refresh_token": refreshToken}}, refreshToken, "refresh:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scope := antigravityTransportScope(tc.auth)
@@ -898,7 +898,7 @@ func TestAntigravityPoolConfigIdleTimeoutCustomAndCap(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			auth := antigravityAuthWithIDAndProxy("cfg-test-"+tc.name, "")
+			auth := antigravityAuthWithIDAndProxy("cfg-test-"+tc.name, "direct")
 			client := newAntigravityHTTPClient(context.Background(), tc.cfg, auth, 0)
 			transport, ok := client.Transport.(*http.Transport)
 			if !ok {
@@ -977,7 +977,7 @@ func TestAntigravityShortModeNeverAdvertisesConnectionCloseAndDisconnects(t *tes
 // TestCloseAntigravityAuthIdleTransportsEvictsIdlePool verifies that calling
 // closeAntigravityAuthIdleTransports cleans up cached transports for that auth.
 func TestCloseAntigravityAuthIdleTransportsEvictsIdlePool(t *testing.T) {
-	auth := antigravityAuthWithIDAndProxy("auth-to-close", "")
+	auth := antigravityAuthWithIDAndProxy("auth-to-close", "direct")
 	cfg := &config.Config{}
 
 	client := newAntigravityHTTPClient(context.Background(), cfg, auth, 0)
@@ -1019,7 +1019,7 @@ func TestAntigravityCountTokens429EvictsIdleTransports(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "auth-tokens-429-evict",
 		Provider:   "antigravity",
 		Attributes: map[string]string{"base_url": srv.URL},
@@ -1078,7 +1078,7 @@ func TestAntigravityCountTokens429EvictsIdleTransports(t *testing.T) {
 // with different connection-pool settings produce distinct cache keys and never share
 // stale transports during hot-reload under load.
 func TestAntigravityTransportKeySeparatesPoolSettingsAcrossReload(t *testing.T) {
-	auth := antigravityAuthWithIDAndProxy("auth-key-separation", "")
+	auth := antigravityAuthWithIDAndProxy("auth-key-separation", "direct")
 
 	// 1. Client with short connection mode (default enabled: false)
 	cfgShort := &config.Config{}
@@ -1188,7 +1188,7 @@ func TestAntigravityPoolConfigZeroMaxIdleActivatesShortMode(t *testing.T) {
 		},
 	}
 
-	auth := antigravityAuthWithIDAndProxy("auth-zero-max-idle", "")
+	auth := antigravityAuthWithIDAndProxy("auth-zero-max-idle", "direct")
 	t.Cleanup(func() { closeAntigravityAuthIdleTransports(auth) })
 
 	client := newAntigravityHTTPClient(context.Background(), cfgZero, auth, 0)

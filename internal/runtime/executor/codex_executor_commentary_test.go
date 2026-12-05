@@ -57,7 +57,7 @@ data: {"type":"response.completed","response":{"id":"r","model":"gpt-6.1-sol","s
 				cfg := &config.Config{}
 				cfg.Client.Claude.ShowCodexCommentary = enabled
 				exec := NewCodexExecutor(cfg)
-				auth := &cliproxyauth.Auth{Attributes: map[string]string{"base_url": server.URL, "api_key": "test"}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"base_url": server.URL, "api_key": "test"}}
 				req := cliproxyexecutor.Request{Model: "gpt-6.1-sol", Payload: []byte(`{"model":"gpt-6.1-sol","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"Previous progress","signature":"cpa:commentary:v1"},{"type":"text","text":"Previous progress"}]},{"role":"user","content":"Status?"}]}`)}
 				opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, Stream: stream}
 				var text strings.Builder

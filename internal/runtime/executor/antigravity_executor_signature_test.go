@@ -263,7 +263,7 @@ func TestAntigravityStreamObfuscatesSensitiveSystemInstruction(t *testing.T) {
 		Antigravity:  config.AntigravityConfig{SensitiveWords: []string{"Hermes", "Nous Research"}},
 		RequestRetry: 1,
 	})
-	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{
+	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -313,7 +313,7 @@ func TestAntigravityExecuteObfuscatesCodexIdentityWithCGJ(t *testing.T) {
 		Antigravity:  config.AntigravityConfig{SensitiveWords: []string{"codex", "GPT-5"}},
 		RequestRetry: 1,
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -453,7 +453,7 @@ func TestAntigravitySensitiveWordsReplaceOnlyPreservesToolsAndCountTokens(t *tes
 		t.Fatal("expected cached matcher reuse when replacements are unchanged")
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -518,7 +518,7 @@ func TestAntigravityStreamDoesNotEmitSyntheticTerminalOnReadError(t *testing.T) 
 		Antigravity:  config.AntigravityConfig{},
 		RequestRetry: 1,
 	})
-	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{
+	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-123",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -1005,7 +1005,7 @@ func TestAntigravityRequestPathsDoNotFallbackEndpoints(t *testing.T) {
 						Body:       io.NopCloser(strings.NewReader(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`)),
 					}, nil
 				}))
-				auth := &cliproxyauth.Auth{Metadata: map[string]any{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 					"access_token": "token",
 					"expired":      time.Now().Add(2 * time.Hour).Format(time.RFC3339),
 					"project_id":   "project-1",

@@ -116,7 +116,7 @@ func TestStripCodexSIWCUnsupportedFieldsConfigurationUpdates(t *testing.T) {
 }
 
 func codexSIWCAuthForUpdateTest(baseURL string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "codex-siwc-update",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": baseURL},

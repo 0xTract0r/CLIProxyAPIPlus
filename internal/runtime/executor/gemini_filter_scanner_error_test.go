@@ -26,7 +26,7 @@ func TestGeminiExecuteStreamDoesNotFlushPendingFilterOnScannerError(t *testing.T
 			defer server.Close()
 
 			exec := NewGeminiExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID:       t.Name(),
 				Provider: "gemini",
 				Attributes: map[string]string{
@@ -48,7 +48,7 @@ func TestGeminiVertexExecuteStreamDoesNotFlushPendingFilterOnScannerError(t *tes
 				defer server.Close()
 
 				ctx := context.Background()
-				auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "vertex"}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "vertex"}
 				if authMode == "api_key" {
 					auth.Attributes = map[string]string{
 						"api_key":  "test-key",

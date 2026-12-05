@@ -43,7 +43,7 @@ func newCodexRoutingHintServer(t *testing.T, captured *capturedCodexRequest) *ht
 }
 
 func codexOAuthTestAuth(baseURL string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": baseURL},
 		Metadata:   map[string]any{"type": "codex", "access_token": "oauth-token", "account_id": "acct"},
@@ -51,7 +51,7 @@ func codexOAuthTestAuth(baseURL string) *cliproxyauth.Auth {
 }
 
 func codexAPIKeyTestAuth(baseURL string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": baseURL, "api_key": "sk-test"},
 	}

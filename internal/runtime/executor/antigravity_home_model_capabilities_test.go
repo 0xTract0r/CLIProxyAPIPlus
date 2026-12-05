@@ -36,7 +36,7 @@ func (d *antigravityHomeModelCapabilityDispatcher) RPopAuth(context.Context, str
 			},
 			"user_defined": false,
 		},
-		"auth": cliproxyauth.Auth{
+		"auth": cliproxyauth.Auth{ProxyURL: "direct",
 			ID:       "home-antigravity-3.8-auth",
 			Provider: "antigravity",
 			Status:   cliproxyauth.StatusActive,

@@ -151,7 +151,7 @@ func claudeRetryContext(rt http.RoundTripper) context.Context {
 }
 
 func claudeRetryAuth() *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "claude-test",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",

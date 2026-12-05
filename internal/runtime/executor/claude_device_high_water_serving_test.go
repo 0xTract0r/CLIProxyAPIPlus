@@ -50,7 +50,7 @@ func newServingHighWaterFixture(t *testing.T, serverURL string) (*ClaudeExecutor
 	mgr := cliproxyauth.NewManager(store, nil, nil)
 
 	const authID = "claude-serving-hw-1"
-	registered := &cliproxyauth.Auth{
+	registered := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       authID,
 		Provider: "claude",
 		Metadata: map[string]any{"type": "claude"},

@@ -49,7 +49,7 @@ func TestAntigravityEnsureAccessTokenUsesFiveMinuteSafetyWindow(t *testing.T) {
 	now := time.Now()
 
 	t.Run("uses token outside safety window", func(t *testing.T) {
-		auth := &cliproxyauth.Auth{Metadata: map[string]any{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 			"access_token": "still-valid-access",
 			"expired":      now.Add(antigravityRequestTokenSafetyWindow + time.Minute).Format(time.RFC3339),
 		}}
@@ -65,7 +65,7 @@ func TestAntigravityEnsureAccessTokenUsesFiveMinuteSafetyWindow(t *testing.T) {
 
 	t.Run("uses relative expiry with issued_at seconds", func(t *testing.T) {
 		issuedAt := now.Add(-10 * time.Minute).Truncate(time.Second)
-		auth := &cliproxyauth.Auth{Metadata: map[string]any{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 			"access_token": "relative-expiry-access",
 			"expires_in":   3600,
 			"issued_at":    issuedAt.Unix(),
@@ -81,7 +81,7 @@ func TestAntigravityEnsureAccessTokenUsesFiveMinuteSafetyWindow(t *testing.T) {
 	})
 
 	t.Run("refreshes token inside safety window", func(t *testing.T) {
-		auth := &cliproxyauth.Auth{Metadata: map[string]any{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{
 			"access_token": "expiring-access",
 			"expired":      now.Add(antigravityRequestTokenSafetyWindow - time.Minute).Format(time.RFC3339),
 		}}
@@ -152,7 +152,7 @@ func TestAntigravityRefresh_DeduplicatesConcurrentRefresh(t *testing.T) {
 	refreshCtx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(testRoundTripper))
 
 	executor := &AntigravityExecutor{}
-	authA := &cliproxyauth.Auth{
+	authA := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-a",
 		Provider: "antigravity",
 		Metadata: map[string]any{
@@ -160,7 +160,7 @@ func TestAntigravityRefresh_DeduplicatesConcurrentRefresh(t *testing.T) {
 			"project_id":    "project-a",
 		},
 	}
-	authB := &cliproxyauth.Auth{
+	authB := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-b",
 		Provider: "antigravity",
 		Metadata: map[string]any{

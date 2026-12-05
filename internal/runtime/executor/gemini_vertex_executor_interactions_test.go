@@ -71,7 +71,7 @@ func TestGeminiVertexInteractions_ServiceAccount_Execute(t *testing.T) {
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-interactions",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -167,7 +167,7 @@ func TestGeminiVertexInteractions_ServiceAccount_ExecuteStream(t *testing.T) {
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-interactions-stream",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -257,7 +257,7 @@ func TestGeminiVertexInteractions_ServiceAccount_WithoutOptIn_UsesGenerateConten
 	}
 
 	// Service account has location: "global" but NO explicit interactions opt-in
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-global-no-optin",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -329,7 +329,7 @@ func TestGeminiVertexInteractions_RegionalServiceAccount_UsesStandardBridge(t *t
 	}
 
 	// Regional service account without explicit interactions opt-in
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-regional",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -387,7 +387,7 @@ func TestGeminiVertexInteractions_APIKey_Execute(t *testing.T) {
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-apikey-interactions",
 		Provider: "vertex",
 		Attributes: map[string]string{
@@ -444,7 +444,7 @@ func TestGeminiVertexInteractions_APIKey_WithoutOptIn_UsesGenerateContent(t *tes
 	defer server.Close()
 
 	// Third-party relay API key without interactions: true
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-relay-key",
 		Provider: "vertex",
 		Attributes: map[string]string{
@@ -509,7 +509,7 @@ func TestGeminiVertexInteractions_PayloadRulesOrdering(t *testing.T) {
 			},
 		},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-apikey-interactions-rules",
 		Provider: "vertex",
 		Attributes: map[string]string{

@@ -57,7 +57,7 @@ func TestGeminiVertexOpenAPI_APIKeyRequestSettings(t *testing.T) {
 						entry.Models = []config.VertexCompatModel{{Name: model, Alias: "public-model", OpenAPI: &enabled}}
 					}
 					exec := NewGeminiVertexExecutor(&config.Config{VertexCompatAPIKey: []config.VertexCompatKey{entry}})
-					auth := &cliproxyauth.Auth{ID: "vertex-key", Provider: "vertex", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
+					auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "vertex-key", Provider: "vertex", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
 					req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"messages":[{"role":"user","content":"hello"}]}`)}
 					opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI, OriginalRequest: []byte(`{"model":"public-model","messages":[{"role":"user","content":"hello"}]}`)}
 					switch method {
@@ -106,7 +106,7 @@ func TestGeminiVertexOpenAPI_APIKeyRequestSettings(t *testing.T) {
 
 func TestGeminiVertexOpenAPI_ConfigLocationFallback(t *testing.T) {
 	exec := NewGeminiVertexExecutor(&config.Config{VertexCompatAPIKey: []config.VertexCompatKey{{APIKey: "test-key", OpenAPILocation: " global "}}})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "test-key", "location": "us-central1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test-key", "location": "us-central1"}}
 	if got := exec.vertexOpenAPILocation(auth, ""); got != "global" {
 		t.Fatalf("config location = %q, want global", got)
 	}
@@ -138,7 +138,7 @@ func TestGeminiVertexOpenAPI_ConfigLocationFallback(t *testing.T) {
 			},
 		},
 	})
-	authFullBase := &cliproxyauth.Auth{
+	authFullBase := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-key-full-base",
 		Provider: "vertex",
 		Attributes: map[string]string{
@@ -183,7 +183,7 @@ func TestGeminiVertexOpenAPI_ConfigLocationFallback(t *testing.T) {
 	if errUnmarshal := json.Unmarshal(testVertexServiceAccountJSON(t, saServer.URL+"/token"), &sa); errUnmarshal != nil {
 		t.Fatal(errUnmarshal)
 	}
-	saGlobalBaseAuth := &cliproxyauth.Auth{
+	saGlobalBaseAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-global-base",
 		Provider: "vertex",
 		Attributes: map[string]string{

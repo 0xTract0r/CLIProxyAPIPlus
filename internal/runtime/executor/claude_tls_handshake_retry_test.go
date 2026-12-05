@@ -201,7 +201,7 @@ func TestClaudeExecutorManagerRetriesSilentTLSHandshakeThroughConnectProxy(t *te
 
 	authID := uuid.NewString() + "-silent-tls-handshake"
 	model := "claude-sonnet-4-6"
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       authID,
 		Provider: "claude",
 		Attributes: map[string]string{

@@ -66,7 +66,7 @@ func TestGeminiVertexStream_ClientDisconnectAfterTerminalEventIsNotFailed(t *tes
 					defer server.Close()
 
 					ctx := context.Background()
-					auth := &cliproxyauth.Auth{ID: t.Name()}
+					auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name()}
 					if provider == "api_key" {
 						auth.Attributes = map[string]string{"api_key": "test-key", "base_url": server.URL}
 					} else {

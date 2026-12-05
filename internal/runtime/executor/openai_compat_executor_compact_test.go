@@ -221,7 +221,7 @@ func TestOpenAICompatExecutorApplyPromptCacheKey(t *testing.T) {
 					SupportPromptCacheKey: test.support,
 				}},
 			})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "openai-compatibility",
 				Attributes: map[string]string{
 					"compat_name":  "compat",
@@ -261,7 +261,7 @@ func TestOpenAICompatExecutorPromptCacheKeyCallerValueWinsPayloadOverride(t *tes
 			SupportPromptCacheKey: true,
 		}},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"compat_name":  "compat",
@@ -312,7 +312,7 @@ func TestOpenAICompatExecutorPromptCacheKeyIsModelAndProtocolScoped(t *testing.T
 			SupportPromptCacheKey: true,
 		}},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"compat_name":  "compat",
@@ -366,7 +366,7 @@ func TestOpenAICompatExecutorPromptCacheKeyUsesConfigIndex(t *testing.T) {
 		{name: "second config", configIndex: "1", wantPresent: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "openai-compatibility",
 				Attributes: map[string]string{
 					"compat_name":  "duplicate",
@@ -402,7 +402,7 @@ func TestOpenAICompatExecutorPromptCacheKeyIgnoresConfigIndexForNonConfigAuth(t 
 			{Name: "duplicate", SupportPromptCacheKey: true},
 		},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"compat_name":  "duplicate",
@@ -442,7 +442,7 @@ func TestOpenAICompatExecutorPromptCacheKeyExecute(t *testing.T) {
 			SupportPromptCacheKey: true,
 		}},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url":     server.URL + "/v1",
@@ -482,7 +482,7 @@ func TestOpenAICompatExecutorPromptCacheKeyExecuteStream(t *testing.T) {
 			SupportPromptCacheKey: true,
 		}},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url":     server.URL + "/v1",
@@ -528,7 +528,7 @@ func TestOpenAICompatExecutorPromptCacheKeyStreamCompactSkipped(t *testing.T) {
 			SupportPromptCacheKey: true,
 		}},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url":     server.URL + "/v1",
@@ -918,7 +918,7 @@ func TestOpenAICompatExecutorResponsesStreamFailsOnEOFWithoutDone(t *testing.T) 
 	defer server.Close()
 
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"base_url": server.URL + "/v1",
 		"api_key":  "test",
 	}}
@@ -1033,7 +1033,7 @@ func TestOpenAICompatMissingDoneDoesNotCooldownPool(t *testing.T) {
 				id := fmt.Sprintf("minimax-compat-%s-%d", tc.name, i)
 				registry.GetGlobalRegistry().RegisterClient(id, provider, []*registry.ModelInfo{{ID: model}})
 				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
-				_, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{
+				_, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       id,
 					Provider: provider,
 					Status:   cliproxyauth.StatusActive,
@@ -1114,7 +1114,7 @@ func TestOpenAICompatExecutorResponsesStreamPreservesUpstreamDataError(t *testin
 			defer server.Close()
 
 			executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 				"base_url": server.URL + "/v1",
 				"api_key":  "test",
 			}}
@@ -1162,7 +1162,7 @@ func TestOpenAICompatExecutorResponsesStreamPreservesNamedErrorEvent(t *testing.
 	defer server.Close()
 
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"base_url": server.URL + "/v1",
 		"api_key":  "test",
 	}}
@@ -1259,7 +1259,7 @@ func TestOpenAICompatExecutorResponsesStreamHandlesAdditionalErrorShapes(t *test
 			defer server.Close()
 
 			executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{"base_url": server.URL + "/v1", "api_key": "test"}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"base_url": server.URL + "/v1", "api_key": "test"}}
 			request := []byte(`{"model":"deepseek-v4-flash","input":"hi","stream":true}`)
 			result, err := executor.ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{Model: "deepseek-v4-flash", Payload: request}, cliproxyexecutor.Options{
 				SourceFormat: sdktranslator.FormatOpenAIResponse, ResponseFormat: sdktranslator.FormatOpenAIResponse, OriginalRequest: request, Stream: true,
@@ -1305,7 +1305,7 @@ func TestOpenAICompatExecutorStreamDropsChunksAfterDone(t *testing.T) {
 	defer server.Close()
 
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"base_url": server.URL + "/v1",
 		"api_key":  "test",
 	}}
@@ -1400,7 +1400,7 @@ func TestOpenAICompatExecutor_ResponsesCompactionTriggerAndReplay_Issue7248(t *t
 			}},
 		},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url": server.URL + "/v1",

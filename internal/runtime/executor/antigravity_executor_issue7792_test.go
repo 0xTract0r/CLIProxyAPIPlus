@@ -21,7 +21,7 @@ func TestAntigravityBuildRequest_ClaudePreservesToolChoiceNoneAcrossFormats(t *t
 	t.Parallel()
 
 	exec := NewAntigravityExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-issue-7792",
 		Provider: "antigravity",
 		Metadata: map[string]any{"project_id": "project-7792"},
@@ -155,7 +155,7 @@ func TestAntigravityBuildRequest_ClaudePreservesToolChoiceNoneProtoAliases(t *te
 	t.Parallel()
 
 	exec := NewAntigravityExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-issue-7792-aliases",
 		Provider: "antigravity",
 		Metadata: map[string]any{"project_id": "project-7792"},
@@ -275,7 +275,7 @@ func TestAntigravityExecute_ClaudeToolChoiceNoneRespectsFinalPayloadRules(t *tes
 				}
 
 				exec := NewAntigravityExecutor(cfg)
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       "auth-issue-7792-rules-" + operation + "-" + ruleMode,
 					Provider: "antigravity",
 					Metadata: map[string]any{

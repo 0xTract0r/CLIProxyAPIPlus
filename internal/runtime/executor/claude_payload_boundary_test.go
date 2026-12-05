@@ -48,7 +48,7 @@ func TestClaudeAndKimiPayloadCacheOptionsAreFinal(t *testing.T) {
 				if provider == "kimi" {
 					executor = NewKimiExecutor(cfg)
 				}
-				auth := &cliproxyauth.Auth{ID: t.Name(), Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 				req := cliproxyexecutor.Request{Model: "claude-sonnet-4-5", Payload: []byte(`{"model":"claude-sonnet-4-5","betas":["obsolete-beta"],"prompt_cache_options":{"mode":"explicit"},"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)}
 				opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 				before := helps.PayloadConfigEvaluationCount()

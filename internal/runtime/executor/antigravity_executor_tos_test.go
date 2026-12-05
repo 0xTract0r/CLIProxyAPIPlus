@@ -90,8 +90,8 @@ func TestAntigravityTOSPoolPause(t *testing.T) {
 	resetAntigravityCreditsRetryState()
 	t.Cleanup(resetAntigravityCreditsRetryState)
 
-	auth := &cliproxyauth.Auth{ID: "tos-auth", Provider: "antigravity"}
-	other := &cliproxyauth.Auth{ID: "sibling-auth", Provider: "antigravity"}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "tos-auth", Provider: "antigravity"}
+	other := &cliproxyauth.Auth{ProxyURL: "direct", ID: "sibling-auth", Provider: "antigravity"}
 
 	// By default (empty TOSPauseWindow or nil config), TOS_VIOLATION must not pause the pool.
 	defaultCfg := &config.Config{}
@@ -134,7 +134,7 @@ func TestAntigravityTOSPauseWindowConfigurable(t *testing.T) {
 	resetAntigravityCreditsRetryState()
 	t.Cleanup(resetAntigravityCreditsRetryState)
 
-	auth := &cliproxyauth.Auth{ID: "tos-auth", Provider: "antigravity"}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "tos-auth", Provider: "antigravity"}
 
 	// Unset, disabled, zero, negative, and invalid windows must not pause the pool.
 	for _, raw := range []string{"", "0", "off", "false", "none", "disabled", "0s", "-1m", "invalid"} {
@@ -187,7 +187,7 @@ func TestAntigravityClaudeNonStream_SSEErrorFrameIsTerminal(t *testing.T) {
 	defer server.Close()
 
 	exec := NewAntigravityExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "tos-sse",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata: map[string]any{
@@ -238,7 +238,7 @@ func TestAntigravityClaudeNonStream_MultiLineSSEErrorIsTerminal(t *testing.T) {
 	defer server.Close()
 
 	exec := NewAntigravityExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "tos-sse-multiline",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata: map[string]any{
@@ -310,7 +310,7 @@ func TestAntigravityTOSPauseErrorIsRequestScoped(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Antigravity.TOSPauseWindow = "1h"
 	exec := NewAntigravityExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "tos-pause-unit-auth",
 		Provider: "antigravity",
 		Status:   cliproxyauth.StatusActive,
@@ -512,7 +512,7 @@ func TestAntigravityManagerTOSPauseStopsImmediatelyWithoutCoolingCredentials(t *
 			var firstAuth *cliproxyauth.Auth
 			for i := 1; i <= 3; i++ {
 				id := fmt.Sprintf("ag-tos-pause-7748-%s-cred-%d", tc.name, i)
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       id,
 					Provider: "antigravity",
 					Status:   cliproxyauth.StatusActive,

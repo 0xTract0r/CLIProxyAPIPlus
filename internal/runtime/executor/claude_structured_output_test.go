@@ -21,7 +21,7 @@ func TestClaudeExecutor_OpenAIStructuredOutputReachesOutputConfigFormat(t *testi
 	oauth := func() *cliproxyauth.Auth {
 		metadata := claudeOAuthTestMetadata()
 		metadata["access_token"] = "sk-ant-oat01-structured"
-		return &cliproxyauth.Auth{Provider: "claude", Metadata: metadata}
+		return &cliproxyauth.Auth{ProxyURL: "direct", Provider: "claude", Metadata: metadata}
 	}
 	cloakOff := &config.Config{}
 	cloakOff.DisableClaudeCloakMode = true
@@ -40,7 +40,7 @@ func TestClaudeExecutor_OpenAIStructuredOutputReachesOutputConfigFormat(t *testi
 			auth        *cliproxyauth.Auth
 			countTokens bool
 		}{
-			{name: "api key", cfg: &config.Config{}, auth: &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-structured"}}, countTokens: true},
+			{name: "api key", cfg: &config.Config{}, auth: &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-structured"}}, countTokens: true},
 			{name: "oauth, cloaking off", cfg: cloakOff, auth: oauth()},
 			{name: "oauth, cloaking auto", cfg: &config.Config{}, auth: oauth()},
 		} {
@@ -71,7 +71,7 @@ func TestClaudeExecutor_OpenAIStructuredOutputReachesOutputConfigFormat(t *testi
 
 func TestClaudeExecutor_OpenAIStructuredOutputLegacyModelKeepsInstruction(t *testing.T) {
 	const schema = `{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}`
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-structured"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-structured"}}
 	for _, model := range []string{"claude-sonnet-4-20250514", "anthropic/claude-opus-4-1", "claude-3-7-sonnet-20250219"} {
 		for _, source := range []struct {
 			name    string
@@ -108,7 +108,7 @@ func TestClaudeExecutor_OpenAIStructuredOutputLocalCountAndPayloadFinal(t *testi
 	const model = "claude-sonnet-5-5"
 	const schema = `{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 	payload := []byte(`{"model":"` + model + `","input":[{"role":"user","content":[{"type":"input_text","text":"Suggest a recipe."}]}],"text":{"format":{"type":"json_schema","name":"recipe","strict":true,"schema":` + schema + `}}}`)
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-structured"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-structured"}}
 
 	// Payload rules must see the built-in output_config.format and stay final.
 	for _, filter := range []bool{false, true} {
@@ -134,7 +134,7 @@ func TestClaudeExecutor_OpenAIStructuredOutputLocalCountAndPayloadFinal(t *testi
 	}
 
 	// Local CountTokens (custom gateway) counts output_config.format.schema without a description.
-	localAuth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-structured", "base_url": "https://gateway.invalid"}}
+	localAuth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-structured", "base_url": "https://gateway.invalid"}}
 	exec := NewClaudeExecutor(&config.Config{})
 	plainPayload := []byte(`{"model":"` + model + `","input":[{"role":"user","content":[{"type":"input_text","text":"Suggest a recipe."}]}]}`)
 	plainResp, errPlain := exec.CountTokens(context.Background(), localAuth, cliproxyexecutor.Request{Model: model, Payload: plainPayload}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})

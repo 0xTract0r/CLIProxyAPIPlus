@@ -73,7 +73,7 @@ func TestGeminiVertexOpenAPI_ServiceAccount_Execute(t *testing.T) {
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-openapi",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -181,7 +181,7 @@ func TestGeminiVertexOpenAPI_ModelNormalization_PublisherResourceAndExplicitOptI
 	exec := NewGeminiVertexExecutor(&config.Config{})
 
 	// 1. publishers/<pub>/models/<id> normalizes to <pub>/<id>
-	saAuth := &cliproxyauth.Auth{
+	saAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-norm-1",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -202,7 +202,7 @@ func TestGeminiVertexOpenAPI_ModelNormalization_PublisherResourceAndExplicitOptI
 	}
 
 	// 2. Explicit openapi=true with bare model normalizes to google/<model>
-	explicitAuth := &cliproxyauth.Auth{
+	explicitAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-norm-2",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -280,7 +280,7 @@ func TestGeminiVertexOpenAPI_ServiceAccount_ExecuteStream_AndOpenAPILocationOver
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-openapi-stream",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -404,7 +404,7 @@ func TestGeminiVertexOpenAPI_PayloadRulesOrdering(t *testing.T) {
 			},
 		},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-openapi-rules",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -483,7 +483,7 @@ func TestGeminiVertexOpenAPI_APIKey_ValidationAndThirdPartyRelay(t *testing.T) {
 
 	// 1. Static API key targeting official Google Vertex host is rejected for endpoints/openapi
 	for _, googleBase := range []string{"", "https://aiplatform.googleapis.com/v1/projects/proxy-test/locations/global"} {
-		googleKeyAuth := &cliproxyauth.Auth{
+		googleKeyAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID:       "vertex-apikey-google",
 			Provider: "vertex",
 			Attributes: map[string]string{
@@ -504,7 +504,7 @@ func TestGeminiVertexOpenAPI_APIKey_ValidationAndThirdPartyRelay(t *testing.T) {
 	}
 
 	// 2. Third-party compatible gateway with custom base_url routes non-google publisher model to endpoints/openapi/chat/completions
-	customGatewayAuth := &cliproxyauth.Auth{
+	customGatewayAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-apikey-custom-gateway",
 		Provider: "vertex",
 		Attributes: map[string]string{
@@ -537,7 +537,7 @@ func TestGeminiVertexOpenAPI_APIKey_ValidationAndThirdPartyRelay(t *testing.T) {
 	}
 
 	// 3. google/ prefix on a relay base URL keeps native generateContent path
-	relayAuth := &cliproxyauth.Auth{
+	relayAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-apikey-relay",
 		Provider: "vertex",
 		Attributes: map[string]string{
@@ -578,7 +578,7 @@ func TestGeminiVertexOpenAPI_CountTokens(t *testing.T) {
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-openapi-count",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -671,7 +671,7 @@ func TestGeminiVertexOpenAPI_ExplicitOptIn_GeminiClientToolCallThoughtSignatureR
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-openapi-sig",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -774,7 +774,7 @@ func TestGeminiVertexOpenAPI_ExplicitOptIn_GeminiClientStreamToolCallThoughtSign
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-openapi-stream-sig",
 		Provider: "vertex",
 		Metadata: map[string]any{
@@ -896,7 +896,7 @@ func TestGeminiVertexOpenAPI_PerModelOptInAndOverride(t *testing.T) {
 		t.Fatal(errUnmarshal)
 	}
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "vertex-sa-per-model-openapi",
 		Provider: "vertex",
 		Metadata: map[string]any{

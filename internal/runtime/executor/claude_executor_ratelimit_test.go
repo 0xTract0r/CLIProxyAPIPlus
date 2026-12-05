@@ -45,7 +45,7 @@ func TestClaudeExecutor_HonorsAnthropicRateLimitHeaders_Execute(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-auth-1",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -103,7 +103,7 @@ func TestClaudeExecutor_HonorsAnthropicRateLimitHeaders_ExecuteStream(t *testing
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-auth-1",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -155,7 +155,7 @@ func TestClaudeExecutor_RateLimit_BothRejectedUsesLongest(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-auth-1",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -206,7 +206,7 @@ func TestClaudeExecutor_RateLimit_CountTokensHonorsRateLimitReset(t *testing.T) 
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-auth-1",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -260,7 +260,7 @@ func TestClaudeExecutor_RateLimit_CaseInsensitiveRawHeaderMap(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-auth-1",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -323,8 +323,8 @@ func TestClaudeExecutor_RateLimit_FastModeAuthoritativeRejectionHeadersOverrideB
 	manager.RegisterExecutor(executor)
 
 	baseID := uuid.NewString()
-	auth1 := &cliproxyauth.Auth{ID: baseID + "-fast-override-1", Provider: "claude", Attributes: map[string]string{"api_key": "k1", "base_url": server1.URL}}
-	auth2 := &cliproxyauth.Auth{ID: baseID + "-fast-override-2", Provider: "claude", Attributes: map[string]string{"api_key": "k2", "base_url": server2.URL}}
+	auth1 := &cliproxyauth.Auth{ProxyURL: "direct", ID: baseID + "-fast-override-1", Provider: "claude", Attributes: map[string]string{"api_key": "k1", "base_url": server1.URL}}
+	auth2 := &cliproxyauth.Auth{ProxyURL: "direct", ID: baseID + "-fast-override-2", Provider: "claude", Attributes: map[string]string{"api_key": "k2", "base_url": server2.URL}}
 
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(auth1.ID, "claude", []*registry.ModelInfo{{ID: "claude-3-5-sonnet-20241022"}})
@@ -387,7 +387,7 @@ func TestClaudeExecutor_RateLimit_FastEntitlementWithRetryAfterRemainsRequestSco
 	manager.RegisterExecutor(executor)
 
 	baseID := uuid.NewString()
-	auth := &cliproxyauth.Auth{ID: baseID + "-fast-entitlement", Provider: "claude", Attributes: map[string]string{"api_key": "k1", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: baseID + "-fast-entitlement", Provider: "claude", Attributes: map[string]string{"api_key": "k1", "base_url": server.URL}}
 
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: "claude-3-5-sonnet-20241022"}})
@@ -444,7 +444,7 @@ func TestClaudeExecutor_AuthManager_CredentialScopeBlocksAllModelsAndAliases(t *
 	manager.RegisterExecutor(executor)
 
 	baseID := uuid.NewString()
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       baseID + "-claude-cred",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -548,7 +548,7 @@ func TestClaudeExecutor_AuthManager_OrdinaryModel429DoesNotBlockSiblingModels(t 
 	manager.RegisterExecutor(executor)
 
 	baseID := uuid.NewString()
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       baseID + "-ordinary-429",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -635,7 +635,7 @@ func TestClaudeExecutor_AuthManager_AlternativeCredentialCanBeSelected(t *testin
 	manager.RegisterExecutor(executor)
 
 	baseID := uuid.NewString()
-	auth1 := &cliproxyauth.Auth{
+	auth1 := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       baseID + "-claude-cred-1",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -643,7 +643,7 @@ func TestClaudeExecutor_AuthManager_AlternativeCredentialCanBeSelected(t *testin
 			"base_url": server1.URL,
 		},
 	}
-	auth2 := &cliproxyauth.Auth{
+	auth2 := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       baseID + "-claude-cred-2",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -744,8 +744,8 @@ func TestClaudeExecutor_AuthManager_MultiModelPoolStreamStopsProbingOn429(t *tes
 	manager.RegisterExecutor(executor)
 
 	baseID := uuid.NewString()
-	auth1 := &cliproxyauth.Auth{ID: baseID + "-pool-1", Provider: "claude", Attributes: map[string]string{"api_key": "k1", "base_url": server1.URL}}
-	auth2 := &cliproxyauth.Auth{ID: baseID + "-pool-2", Provider: "claude", Attributes: map[string]string{"api_key": "k2", "base_url": server2.URL}}
+	auth1 := &cliproxyauth.Auth{ProxyURL: "direct", ID: baseID + "-pool-1", Provider: "claude", Attributes: map[string]string{"api_key": "k1", "base_url": server1.URL}}
+	auth2 := &cliproxyauth.Auth{ProxyURL: "direct", ID: baseID + "-pool-2", Provider: "claude", Attributes: map[string]string{"api_key": "k2", "base_url": server2.URL}}
 
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(auth1.ID, "claude", []*registry.ModelInfo{

@@ -21,7 +21,7 @@ import (
 const claudeRaceProbeOAuthKey = "sk-ant-oat-beta-policy"
 
 func claudeOAuthAuthForBetaPolicy() *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-beta-policy",
 		Metadata: map[string]any{"access_token": claudeRaceProbeOAuthKey},
 	}
@@ -66,7 +66,7 @@ func TestApplyClaudeHeaders_ConfirmedAPIKeyClientKeepsPurePassthrough(t *testing
 	incoming := http.Header{}
 	incoming.Set("Anthropic-Beta", claudeCodeBeta+","+claudeEffortBeta)
 
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-passthrough"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-passthrough"}}
 	req := newClaudeHeaderTestRequest(t, nil)
 	if err := applyClaudeHeaders(req, auth, "key-passthrough", false, nil,
 		[]byte(`{"model":"claude-opus-5"}`), nil, incoming, true); err != nil {
@@ -79,7 +79,7 @@ func TestApplyClaudeHeaders_ConfirmedAPIKeyClientKeepsPurePassthrough(t *testing
 
 // Default API-key mode preserves body-lifted betas just like header betas.
 func TestApplyClaudeHeaders_UnknownBodyBetaPreservedOnAnthropic(t *testing.T) {
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-body-beta"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-body-beta"}}
 	req := newClaudeHeaderTestRequest(t, nil)
 	if err := applyClaudeHeaders(req, auth, "key-body-beta", false, []string{"unknown-body-probe-2099-01-01"},
 		[]byte(`{"model":"claude-opus-5"}`), nil, nil, false); err != nil {
@@ -91,7 +91,7 @@ func TestApplyClaudeHeaders_UnknownBodyBetaPreservedOnAnthropic(t *testing.T) {
 }
 
 func TestApplyClaudeHeaders_KnownBodyBetaStillPlacedOnAnthropic(t *testing.T) {
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-known-body-beta"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-known-body-beta"}}
 	req := newClaudeHeaderTestRequest(t, nil)
 	if err := applyClaudeHeaders(req, auth, "key-known-body-beta", false, []string{claudeContext1MBeta},
 		[]byte(`{"model":"claude-opus-5"}`), nil, nil, false); err != nil {
@@ -105,7 +105,7 @@ func TestApplyClaudeHeaders_KnownBodyBetaStillPlacedOnAnthropic(t *testing.T) {
 // Custom credential headers run after the whole header set is assembled, so they
 // could rewrite the reconstructed identity on Anthropic itself.
 func TestApplyClaudeHeaders_CustomHeadersCannotOverrideAnthropicIdentity(t *testing.T) {
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":                "key-custom-headers",
 		"header:Anthropic-Beta":  "attacker-controlled-2099-01-01",
 		"header:Accept-Encoding": "identity",
@@ -141,7 +141,7 @@ func TestClaudeExecutor_ContextManagementNeverLeaksToOtherUpstreams(t *testing.T
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "claude-non-anthropic-upstream",
 		Attributes: map[string]string{"api_key": "sk-ant-oat-non-anthropic", "base_url": server.URL},
 		Metadata:   claudeOAuthTestMetadata(),
@@ -182,7 +182,7 @@ func TestIsAnthropicUpstreamBase(t *testing.T) {
 // Streaming previously never reached the fast-mode derivation, so speed:"fast"
 // produced a 400 on every streamed request.
 func TestApplyClaudeHeaders_FastModeBetaMatchesAcrossStreamModes(t *testing.T) {
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-fast-parity"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-fast-parity"}}
 	body := []byte(`{"model":"claude-opus-5","speed":"fast"}`)
 
 	var seen []string
@@ -390,7 +390,7 @@ func TestApplyClaudeHeaders_AdvisorToolBetaInjectedWhenBodyHasTool_APIKeyPassthr
 
 	body := []byte(`{"model":"claude-opus-5","tools":[{"type":"advisor_20260301","name":"advisor"}]}`)
 
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-passthrough"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-passthrough"}}
 	for _, stream := range []bool{false, true} {
 		req := newClaudeHeaderTestRequest(t, nil)
 		if err := applyClaudeHeaders(req, auth, "key-passthrough", stream, nil,
@@ -530,7 +530,7 @@ func TestApplyClaudeHeaders_StructuredHelperBetaOrderPreservedWithAdvisor(t *tes
 func TestApplyClaudeHeaders_BlockBindingBodyAlwaysGetsBindingBeta(t *testing.T) {
 	body := []byte(`{"model":"claude-haiku-5-5","thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}},"messages":[{"role":"user","content":"hi"}]}`)
 	for _, confirmed := range []bool{false, true} {
-		auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-binding-beta"}}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-binding-beta"}}
 		req := newClaudeHeaderTestRequest(t, nil)
 		if err := applyClaudeHeaders(req, auth, "key-binding-beta", false, nil, body, nil, nil, confirmed); err != nil {
 			t.Fatalf("confirmed=%v: applyClaudeHeaders() error = %v", confirmed, err)

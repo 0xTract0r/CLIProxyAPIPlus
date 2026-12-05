@@ -102,7 +102,7 @@ func TestAntigravityAgentHTTPKeyOrder(t *testing.T) {
 				}}},
 				Filter: []config.PayloadFilterRule{{Models: models, Params: []string{"generationConfig.candidateCount"}}},
 			}})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID: t.Name(), Provider: "antigravity", Attributes: map[string]string{"base_url": server.URL},
 				Metadata: map[string]any{"project_id": "example-project", "access_token": "token", "expired": time.Now().Add(time.Hour).Format(time.RFC3339)},
 			}

@@ -886,7 +886,7 @@ func TestCodexExecutorStandardResponsesInjectsImageGenerationWithoutReasoningAnd
 					for k, v := range tc.authAttrs {
 						attrs[k] = v
 					}
-					auth := &cliproxyauth.Auth{
+					auth := &cliproxyauth.Auth{ProxyURL: "direct",
 						ID:         t.Name(),
 						Provider:   "codex",
 						Attributes: attrs,
@@ -1022,7 +1022,7 @@ func TestCodexExecutorHostedImageGenerationSIWCAndAPIKeyPreserveUpstreamModelAnd
 					if transport == "websocket" {
 						exec = NewCodexWebsocketsExecutor(cfg)
 					}
-					auth := &cliproxyauth.Auth{
+					auth := &cliproxyauth.Auth{ProxyURL: "direct",
 						ID:       t.Name(),
 						Provider: "codex",
 						Attributes: map[string]string{
@@ -1138,7 +1138,7 @@ func TestCodexExecutorHostedImageGenerationPassthroughPreservesModelAndToolParam
 				if transport == "websocket" {
 					exec = NewCodexWebsocketsExecutor(cfg)
 				}
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       t.Name(),
 					Provider: "codex",
 					Attributes: map[string]string{
@@ -1245,7 +1245,7 @@ func TestCodexExecutorOptionalImageGenerationPreservesChatModelAndGuidesOnAutoTr
 				if transport == "websocket" {
 					exec = NewCodexWebsocketsExecutor(cfg)
 				}
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       t.Name(),
 					Provider: "codex",
 					Attributes: map[string]string{

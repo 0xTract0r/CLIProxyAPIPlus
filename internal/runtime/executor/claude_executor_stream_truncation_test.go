@@ -47,7 +47,7 @@ func TestClaudeExecutorStreamTruncationReportsError(t *testing.T) {
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -123,7 +123,7 @@ func TestClaudeExecutorTranslatedStreamTruncationReportsError(t *testing.T) {
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -184,7 +184,7 @@ func TestClaudeExecutorStreamCompleteNoError(t *testing.T) {
 	defer server.Close()
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -291,7 +291,7 @@ func TestGeminiExecutorClaudeStreamTruncationReportsError(t *testing.T) {
 	defer server.Close()
 
 	exec := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "gemini",
 		Attributes: map[string]string{
 			"api_key":  "test-gemini-key",
@@ -346,7 +346,7 @@ func TestGeminiVertexExecutorClaudeStreamTruncationReportsError(t *testing.T) {
 			defer server.Close()
 
 			ctx := context.Background()
-			auth := &cliproxyauth.Auth{Provider: "vertex"}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "vertex"}
 			if authMode == "api_key" {
 				auth.Attributes = map[string]string{
 					"api_key":  "test-vertex-key",
@@ -520,7 +520,7 @@ func TestKimiExecutorStreamReadErrorDoesNotSynthesizeDoneBeforeScanError(t *test
 	}))
 
 	exec := NewKimiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-kimi-key"},
 	}
@@ -579,7 +579,7 @@ func TestGeminiAndVertexClaudeStreamWithFinishSignalCompletes(t *testing.T) {
 			defer server.Close()
 
 			exec := NewGeminiExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "gemini",
 				Attributes: map[string]string{
 					"api_key":  "test-gemini-key",
@@ -617,7 +617,7 @@ func TestGeminiAndVertexClaudeStreamWithFinishSignalCompletes(t *testing.T) {
 			defer server.Close()
 
 			exec := NewGeminiVertexExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "vertex",
 				Attributes: map[string]string{
 					"api_key":  "test-vertex-key",
@@ -663,7 +663,7 @@ func TestGeminiAndVertexClaudeStreamWithFinishSignalCompletes(t *testing.T) {
 			if errUnmarshal := json.Unmarshal(testVertexServiceAccountJSON(t, server.URL+"/token"), &serviceAccount); errUnmarshal != nil {
 				t.Fatal(errUnmarshal)
 			}
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "vertex",
 				Metadata: map[string]any{
 					"project_id":      "proxy-test",
@@ -725,7 +725,7 @@ func TestClaudeExecutorMultiLineDataMessageStopAndErrorEvents(t *testing.T) {
 	defer server.Close()
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -762,7 +762,7 @@ func TestClaudeExecutorMultiLineDataMessageStopAndErrorEvents(t *testing.T) {
 	}))
 	defer truncServer.Close()
 
-	truncResult, err := exec.ExecuteStream(context.Background(), &cliproxyauth.Auth{Attributes: map[string]string{
+	truncResult, err := exec.ExecuteStream(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": truncServer.URL,
 	}}, cliproxyexecutor.Request{
@@ -817,7 +817,7 @@ func TestTranslatedClaudeStreamTruncationPreservesBufferedUsageOnFailure(t *test
 		})
 
 		exec := NewGeminiExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "gemini",
 			Attributes: map[string]string{
 				"api_key":  "test-gemini-key",
@@ -866,7 +866,7 @@ func TestTranslatedClaudeStreamTruncationPreservesBufferedUsageOnFailure(t *test
 		})
 
 		exec := NewGeminiVertexExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "vertex",
 			Attributes: map[string]string{
 				"api_key":  "test-vertex-key",
@@ -975,7 +975,7 @@ func TestClaudeExecutorStreamCancel499RecordsLastPacketUsage(t *testing.T) {
 			})
 
 			exec := NewClaudeExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 				"api_key":  "key-123",
 				"base_url": server.URL,
 			}}

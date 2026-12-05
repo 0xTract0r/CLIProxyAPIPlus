@@ -51,7 +51,7 @@ func issue6630VertexContents(t *testing.T, cfg *config.Config, authMode string, 
 	defer server.Close()
 
 	ctx := context.Background()
-	auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "vertex"}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "vertex"}
 	if authMode == "api_key" {
 		auth.Attributes = map[string]string{"api_key": "test-key", "base_url": server.URL}
 	} else {

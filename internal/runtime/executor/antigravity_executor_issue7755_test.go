@@ -351,7 +351,7 @@ func TestExecuteClaudeNonStream_PreservesTextAndCarrierThoughtSignaturesEndToEnd
 		Antigravity:  config.AntigravityConfig{},
 		RequestRetry: 1,
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-7755",
 		Metadata: map[string]any{
 			"access_token": "token-7755",

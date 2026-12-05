@@ -43,7 +43,7 @@ func TestOpenAICompatExecutor_VideoInput(t *testing.T) {
 				defer server.Close()
 
 				executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					Provider: "openai-compatibility",
 					Attributes: map[string]string{
 						"base_url": server.URL + "/v1",

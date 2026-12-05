@@ -75,7 +75,7 @@ func TestOpenAICompatExecutor_ImageStreamChunkBoundaryObservability(t *testing.T
 					Name: "compat",
 				}},
 			})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "openai-compatibility",
 				Attributes: map[string]string{
 					"base_url":     server.URL,
@@ -136,7 +136,7 @@ func TestOpenAICompatExecutor_ImageEndpointPath_HonorsOverriddenRequestPath_Issu
 			Name: "compat",
 		}},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url":     server.URL,
@@ -205,7 +205,7 @@ func TestOpenAICompatImageStreamAccountsLargeCompletedEvents(t *testing.T) {
 				coreusage.RegisterNamedPlugin(t.Name(), multiProviderNoopUsagePlugin{})
 			})
 			exec := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider:   "openai-compatibility",
 				Attributes: map[string]string{"base_url": server.URL, "api_key": "test"},
 			}
@@ -269,7 +269,7 @@ func TestOpenAICompatAndCodexImageStreamReadFailurePreservesObservedUsage(t *tes
 			if provider == "codex" {
 				res, err = NewCodexExecutor(&config.Config{}).ExecuteStream(ctx, newCodexOpenAIImageTestAuth(server.URL), req, codexOpenAIImageTestOptions(codexImagesGenerationsPath, true))
 			} else {
-				res, err = NewOpenAICompatExecutor("openai-compatibility", &config.Config{}).ExecuteStream(ctx, &cliproxyauth.Auth{
+				res, err = NewOpenAICompatExecutor("openai-compatibility", &config.Config{}).ExecuteStream(ctx, &cliproxyauth.Auth{ProxyURL: "direct",
 					Provider:   "openai-compatibility",
 					Attributes: map[string]string{"base_url": server.URL, "api_key": "test"},
 				}, req, cliproxyexecutor.Options{
@@ -357,7 +357,7 @@ func TestOpenAICompatMultipartImageEditExtractsRequestedImageDetails(t *testing.
 			})
 			ctx := coreusage.WithRequestedModelAlias(context.Background(), alias)
 			exec := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider:   "openai-compatibility",
 				Attributes: map[string]string{"base_url": server.URL, "api_key": "test"},
 			}
@@ -415,7 +415,7 @@ func TestOpenAICompatMultilineSSEAndXAIOutputItemDoneUsage(t *testing.T) {
 		})
 		ctx := coreusage.WithRequestedModelAlias(context.Background(), alias)
 		exec := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider:   "openai-compatibility",
 			Attributes: map[string]string{"base_url": srv.URL, "api_key": "test"},
 		}
@@ -466,7 +466,7 @@ func TestOpenAICompatMultilineSSEAndXAIOutputItemDoneUsage(t *testing.T) {
 				})
 				ctx := coreusage.WithRequestedModelAlias(context.Background(), alias)
 				exec := NewXAIExecutor(&config.Config{})
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					Provider:   "xai",
 					Attributes: map[string]string{"base_url": srv.URL, "api_key": "xai-test"},
 				}

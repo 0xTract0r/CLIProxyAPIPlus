@@ -112,7 +112,7 @@ func TestCodexExecutorCompactUseSIWCAppliesSIWCRulesBeforePayloadFinalizer(t *te
 		},
 	}
 	executor := NewCodexExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "codex-siwc-compact",
 		Provider: "codex",
 		Attributes: map[string]string{
@@ -200,7 +200,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		defer server.Close()
 
 		executor := NewCodexExecutor(&config.Config{Codex: config.CodexConfig{StreamBootstrapBuffering: true}})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url":  server.URL,
@@ -244,7 +244,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		defer server.Close()
 
 		executor := NewCodexExecutor(&config.Config{SDKConfig: config.SDKConfig{DisableImageGeneration: config.DisableImageGenerationAll}})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": server.URL,
@@ -285,7 +285,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		defer server.Close()
 
 		executor := NewCodexExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": server.URL,
@@ -311,7 +311,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 
 	t.Run("prepareCodexWebsocketStream injects web_search when input replays web_search_call", func(t *testing.T) {
 		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url":  "http://127.0.0.1:1",
@@ -337,7 +337,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 	t.Run("existing web_search tool declaration is preserved without duplication", func(t *testing.T) {
 		payloadWithWebSearch := `{"model":"gpt-6.1-sol","input":[{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"q"}}],"tools":[{"type":"web_search","external_web_access":true}]}`
 		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{SDKConfig: config.SDKConfig{DisableImageGeneration: config.DisableImageGenerationAll}})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": "http://127.0.0.1:1",
@@ -365,7 +365,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 	t.Run("Responses Lite request strips replayed web_search_call items without injecting top-level tools", func(t *testing.T) {
 		litePayload := `{"model":"gpt-6.1-sol","input":[{"type":"additional_tools","role":"developer","tools":[{"type":"namespace","name":"functions","description":"","tools":[{"type":"custom","name":"exec"}]}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"search"}]},{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"q"}},{"id":"rs_1","type":"reasoning","summary":[]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]},{"type":"compaction_trigger"}],"client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true"}}`
 		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": "http://127.0.0.1:1",
@@ -422,7 +422,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 			},
 		}
 		executor := NewCodexExecutor(cfg)
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": server.URL,
@@ -489,7 +489,7 @@ func TestCodexExecutorExpandsRecognizedCPACompactionCapsules_Issue7118(t *testin
 		defer server.Close()
 
 		executor := NewCodexExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": server.URL,
@@ -534,7 +534,7 @@ func TestCodexExecutorExpandsRecognizedCPACompactionCapsules_Issue7118(t *testin
 		defer server.Close()
 
 		executor := NewCodexExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": server.URL,
@@ -570,7 +570,7 @@ func TestCodexExecutorExpandsRecognizedCPACompactionCapsules_Issue7118(t *testin
 
 	t.Run("prepareCodexWebsocketStream and CountTokens expand CPA capsule", func(t *testing.T) {
 		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": "http://127.0.0.1:1",
@@ -625,7 +625,7 @@ func TestCodexExecutorExpandsRecognizedCPACompactionCapsules_Issue7118(t *testin
 
 		executor := NewCodexExecutor(&config.Config{})
 		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"base_url": server.URL,
@@ -731,7 +731,7 @@ func TestCodexExecutorExpandsRecognizedCPACompactionCapsules_Issue7118(t *testin
 		}
 		wsExec := NewCodexWebsocketsExecutor(cfg)
 		wsExec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID:       "ws-compact-auth",
 			Provider: "codex",
 			Attributes: map[string]string{
@@ -876,7 +876,7 @@ func TestCodexExecutor_IsCompatResponsesCompactionTriggerAndReplay_Issue7406(t *
 
 	executor := NewCodexExecutor(cfg)
 	wsExecutor := NewCodexWebsocketsExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL + "/v1",
@@ -1205,7 +1205,7 @@ func TestCodexExecutor_IsCompatCompactionValidationAndUsage_Issue7406(t *testing
 	}
 	executor := NewCodexExecutor(cfg)
 	wsExecutor := NewCodexWebsocketsExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": server.URL, "api_key": "test-compat-key"},
 	}
@@ -1356,7 +1356,7 @@ func TestCodexExecutor_IsCompatCompactionMatrix_Issue7406(t *testing.T) {
 		},
 	}
 	executor := NewCodexExecutor(cfg)
-	siwcAuth := &cliproxyauth.Auth{
+	siwcAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": server.URL, "api_key": "outer-key", "use_siwc": "true"},
 		Metadata:   map[string]any{"siwc": map[string]any{"access_token": "siwc-secret-token"}},
@@ -1487,7 +1487,7 @@ func TestCodexExecutor_IsCompatCompactionDuplexSession_Issue7406(t *testing.T) {
 	const sessID = "duplex-compat-compaction-7406"
 	t.Cleanup(func() { wsExec.CloseExecutionSession(sessID) })
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "auth-duplex-compat-7406",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": server.URL, "api_key": "test-compat-key", "websockets": "true"},
@@ -1693,7 +1693,7 @@ func TestCodexExecutor_IsCompatCompactionDuplexEOFCancelsHTTP_Issue7406(t *testi
 	wsExec := NewCodexWebsocketsExecutor(cfg)
 	const sessID = "duplex-compat-eof-7406"
 	t.Cleanup(func() { wsExec.CloseExecutionSession(sessID) })
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "auth-duplex-eof-7406",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": server.URL, "api_key": "test-compat-key", "websockets": "true"},
@@ -1812,7 +1812,7 @@ func TestCodexExecutor_IsCompatCompactionDuplexDeliveryOrder_Issue7406(t *testin
 	}
 	const sessID = "duplex-compat-order-7406"
 	t.Cleanup(func() { wsExec.CloseExecutionSession(sessID) })
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "auth-duplex-order-7406",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": server.URL, "api_key": "test-compat-key", "websockets": "true"},

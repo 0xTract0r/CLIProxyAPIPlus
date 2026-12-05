@@ -109,7 +109,7 @@ func TestGeminiExecutorExecutePrependsLeadingUser(t *testing.T) {
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "test-key",
 		"base_url": server.URL,
 	}}
@@ -147,7 +147,7 @@ func TestGeminiExecutorExecutePrependsLeadingUserForIssue4959ResponsesHistory(t 
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "test-key",
 		"base_url": server.URL,
 	}}
@@ -174,7 +174,7 @@ func TestGeminiExecutorExecuteAppendsTrailingUserForTrailingModelTurn(t *testing
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "test-key",
 		"base_url": server.URL,
 	}}
@@ -212,7 +212,7 @@ func TestGeminiExecutorCountTokensPrependsLeadingUser(t *testing.T) {
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "test-key",
 		"base_url": server.URL,
 	}}
@@ -266,7 +266,7 @@ func TestGeminiExecutorAppliesPayloadRulesAfterLeadingUserNormalization(t *testi
 		Models: []config.PayloadModelRule{{Name: "gemini-3.7-flash", Protocol: "gemini"}},
 		Params: map[string]any{"contents.0.parts.0.text": "payload override"},
 	}}}})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "test-key",
 		"base_url": server.URL,
 	}}
@@ -843,7 +843,7 @@ func TestGeminiExecutorNativeInteractionsStripsClaudeToolIDsBeforeUpstream(t *te
 	defer server.Close()
 
 	exec := NewGeminiInteractionsExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "gemini-interactions",
 		Attributes: map[string]string{
 			"api_key":  "test-key",
@@ -942,7 +942,7 @@ func TestGeminiExecutorNativeInteractionsStripsPassthroughInputIDsBeforeUpstream
 			defer server.Close()
 
 			exec := NewGeminiInteractionsExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				Provider: "gemini-interactions",
 				Attributes: map[string]string{
 					"api_key":  "test-key",
@@ -1384,7 +1384,7 @@ func TestGeminiExecutor_PrepareRequest_EmptyAPIKey_OmitsAuthHeaders(t *testing.T
 	req.Header.Set("Authorization", "Bearer preexisting-bearer")
 	req.Header.Set("x-goog-api-key", "preexisting-key")
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "gemini",
 		Attributes: map[string]string{
 			"auth_kind":           "apikey",
@@ -1504,7 +1504,7 @@ func TestGeminiExecutorClaudeMalformedFunctionCallReturnsRetryableError(t *testi
 	defer server.Close()
 
 	exec := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "gemini",
 		Attributes: map[string]string{
@@ -1580,7 +1580,7 @@ func TestGeminiExecutorClaudeMalformedFunctionCallSplitUsageAndConductorFailure(
 	defer server.Close()
 
 	exec := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "gemini",
 		Status:   cliproxyauth.StatusActive,
@@ -1646,7 +1646,7 @@ func TestGeminiExecutorClaudeMalformedFunctionCallCancelAfterErrorPreservesUsage
 	defer server.Close()
 
 	exec := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "gemini",
 		Status:   cliproxyauth.StatusActive,
@@ -1742,7 +1742,7 @@ func TestGeminiExecutorPromptFeedbackBlockWithoutCandidatesReturnsError(t *testi
 			defer server.Close()
 
 			exec := NewGeminiExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID:       t.Name(),
 				Provider: "gemini",
 				Attributes: map[string]string{
@@ -1828,7 +1828,7 @@ func TestGeminiExecutorPromptFeedbackBlockWithoutCandidatesReturnsError(t *testi
 		defer server.Close()
 
 		exec := NewGeminiExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID:       t.Name(),
 			Provider: "gemini",
 			Attributes: map[string]string{
@@ -1873,7 +1873,7 @@ func TestGeminiExecutorPromptFeedbackBlockWithoutCandidatesReturnsError(t *testi
 		defer server.Close()
 
 		exec := NewGeminiExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID:       t.Name(),
 			Provider: "gemini",
 			Attributes: map[string]string{
@@ -1994,7 +1994,7 @@ func TestGeminiExecutorNativeInteractionsFromGeminiIssue7544(t *testing.T) {
 	defer server.Close()
 
 	exec := NewGeminiInteractionsExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "gemini-interactions",
 		Attributes: map[string]string{
 			"api_key":  "test-key",

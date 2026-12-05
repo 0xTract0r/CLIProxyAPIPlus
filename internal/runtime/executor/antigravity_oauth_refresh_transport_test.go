@@ -169,7 +169,7 @@ func TestAntigravityRefreshTokenSingleFlightNegotiatesHTTP2WithMatchingUserAgent
 
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(baseTransport))
 	exec := NewAntigravityExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ID: "oauth-refresh-h2"}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "oauth-refresh-h2"}
 
 	tokenResp, errRefresh := exec.refreshTokenSingleFlight(ctx, auth, "refresh-token-h2")
 	if errRefresh != nil {
@@ -212,7 +212,7 @@ func TestAntigravityRefreshTokenSingleFlightAlignsUserAgentOnHTTP11Fallback(t *t
 
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(baseTransport))
 	exec := NewAntigravityExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ID: "oauth-refresh-h1-fallback"}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "oauth-refresh-h1-fallback"}
 
 	if _, errRefresh := exec.refreshTokenSingleFlight(ctx, auth, "refresh-token-h1"); errRefresh != nil {
 		t.Fatalf("refreshTokenSingleFlight() error = %v", errRefresh)
@@ -302,8 +302,8 @@ func TestAntigravityRefreshTokenSingleFlightIsolatesDirectCredentialsAndClosesId
 	})
 
 	exec := NewAntigravityExecutor(&config.Config{})
-	authA := &cliproxyauth.Auth{ID: "oauth-direct-a"}
-	authB := &cliproxyauth.Auth{ID: "oauth-direct-b"}
+	authA := &cliproxyauth.Auth{ProxyURL: "direct", ID: "oauth-direct-a"}
+	authB := &cliproxyauth.Auth{ProxyURL: "direct", ID: "oauth-direct-b"}
 
 	if _, errA := exec.refreshTokenSingleFlight(context.Background(), authA, "refresh-a"); errA != nil {
 		t.Fatalf("refreshTokenSingleFlight(authA) error = %v", errA)
@@ -366,7 +366,7 @@ func TestAntigravityRefreshTokenSingleFlightDecoratorSeesHTTP2AndCloudCodeStaysH
 	})
 
 	exec := NewAntigravityExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ID: "oauth-decorator-check"}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "oauth-decorator-check"}
 	if _, errRefresh := exec.refreshTokenSingleFlight(ctx, auth, "refresh-decorator"); errRefresh != nil {
 		t.Fatalf("refreshTokenSingleFlight() error = %v", errRefresh)
 	}
@@ -407,7 +407,7 @@ func TestNewAntigravityOAuthHTTPClientFallbackAndCustomRoundTripper(t *testing.T
 	t.Run("typed nil context transport falls back to isolated default clone", func(t *testing.T) {
 		var typedNil *http.Transport
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(typedNil))
-		client, cleanup := newAntigravityOAuthHTTPClient(ctx, &config.Config{}, &cliproxyauth.Auth{ID: "typed-nil"}, 0)
+		client, cleanup := newAntigravityOAuthHTTPClient(ctx, &config.Config{}, &cliproxyauth.Auth{ProxyURL: "direct", ID: "typed-nil"}, 0)
 		defer cleanup()
 
 		tr, ok := client.Transport.(*http.Transport)
@@ -427,7 +427,7 @@ func TestNewAntigravityOAuthHTTPClientFallbackAndCustomRoundTripper(t *testing.T
 			return nil, io.EOF
 		})
 		ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(customRT))
-		client, cleanup := newAntigravityOAuthHTTPClient(ctx, &config.Config{}, &cliproxyauth.Auth{ID: "custom-rt"}, 0)
+		client, cleanup := newAntigravityOAuthHTTPClient(ctx, &config.Config{}, &cliproxyauth.Auth{ProxyURL: "direct", ID: "custom-rt"}, 0)
 		defer cleanup()
 
 		if _, isTransport := client.Transport.(*http.Transport); isTransport {
@@ -444,7 +444,7 @@ func TestNewAntigravityOAuthHTTPClientFallbackAndCustomRoundTripper(t *testing.T
 			http.DefaultTransport = origDefault
 		})
 
-		client, cleanup := newAntigravityOAuthHTTPClient(context.Background(), &config.Config{}, &cliproxyauth.Auth{ID: "custom-default"}, 0)
+		client, cleanup := newAntigravityOAuthHTTPClient(context.Background(), &config.Config{}, &cliproxyauth.Auth{ProxyURL: "direct", ID: "custom-default"}, 0)
 		defer cleanup()
 
 		if client.Transport != nil {
@@ -470,8 +470,8 @@ func TestAntigravityRefreshTokenSingleFlightIsolatesConfiguredHTTP2BaseTransport
 
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(baseTransport))
 	exec := NewAntigravityExecutor(&config.Config{})
-	authA := &cliproxyauth.Auth{ID: "oauth-xnet-h2-a"}
-	authB := &cliproxyauth.Auth{ID: "oauth-xnet-h2-b"}
+	authA := &cliproxyauth.Auth{ProxyURL: "direct", ID: "oauth-xnet-h2-a"}
+	authB := &cliproxyauth.Auth{ProxyURL: "direct", ID: "oauth-xnet-h2-b"}
 
 	if _, errA := exec.refreshTokenSingleFlight(ctx, authA, "refresh-xnet-a"); errA != nil {
 		t.Fatalf("refreshTokenSingleFlight(authA) error = %v", errA)

@@ -43,7 +43,7 @@ func TestOpenAICompatExecutor_MaxTokensNormalization(t *testing.T) {
 	}
 
 	executor := NewOpenAICompatExecutor("openai-compatibility", cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url":     server.URL + "/v1",
@@ -259,7 +259,7 @@ func TestOpenAICompatExecutor_MaxTokensNormalizationStream(t *testing.T) {
 	}
 
 	executor := NewOpenAICompatExecutor("openai-compatibility", cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url":     server.URL + "/v1",

@@ -99,7 +99,7 @@ func TestGeminiVertexApplyPatchExecutorReuse(t *testing.T) {
 	}))
 	defer server.Close()
 	exec := NewGeminiVertexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ID: "vertex-patch", Provider: "vertex", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "vertex-patch", Provider: "vertex", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
 	req := cliproxyexecutor.Request{Model: "gemini-3.1-pro-preview", Payload: []byte(executorPatchRequest)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, OriginalRequest: req.Payload}
 	response, errExecute := exec.Execute(context.Background(), auth, req, opts)
@@ -137,7 +137,7 @@ func TestGeminiVertexExecutorClaudeMalformedFunctionCallReturnsRetryableError(t 
 			defer server.Close()
 
 			ctx := context.Background()
-			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "vertex"}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "vertex"}
 			if authMode == "api_key" {
 				auth.Attributes = map[string]string{"api_key": "test-key", "base_url": server.URL}
 			} else {
@@ -241,7 +241,7 @@ func TestGeminiVertexExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsF
 			defer server.Close()
 
 			ctx := context.Background()
-			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "vertex", Status: cliproxyauth.StatusActive}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "vertex", Status: cliproxyauth.StatusActive}
 			if authMode == "api_key" {
 				auth.Attributes = map[string]string{"api_key": "test-key", "base_url": server.URL}
 			} else {
@@ -429,7 +429,7 @@ func TestGeminiVertexExecutorPromptFeedbackBlockWithoutCandidatesReturnsError(t 
 			defer server.Close()
 
 			ctx := context.Background()
-			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "vertex"}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "vertex"}
 			if authMode == "api_key" {
 				auth.Attributes = map[string]string{"api_key": "test-key", "base_url": server.URL}
 			} else {
@@ -587,7 +587,7 @@ func TestGeminiVertexExecutor_AliasedHydrogenPreservesNativeThinkingLevelWhenSha
 				if !okSA {
 					t.Fatal("failed to parse test service account JSON into map")
 				}
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       t.Name() + "-vertex",
 					Provider: "vertex",
 					Status:   cliproxyauth.StatusActive,

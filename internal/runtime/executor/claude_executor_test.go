@@ -146,7 +146,7 @@ func TestApplyClaudeHeaders_FastModeBetaIsConditional(t *testing.T) {
 		},
 	}
 
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-fast-mode-beta", "cloak_mode": "always"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-fast-mode-beta", "cloak_mode": "always"}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			extraBetas, body := extractAndRemoveBetas([]byte(tt.body))
@@ -960,7 +960,7 @@ func TestApplyClaudeHeaders_UnsetStabilizationUsesStableConfiguredOSArch(t *test
 }
 
 func TestApplyClaudeHeaders_UsesOAuthAuthorizationAndBrowserFingerprint(t *testing.T) {
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-header-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-header-test"}}
 	req := newClaudeHeaderTestRequest(t, nil)
 	if errHeaders := applyClaudeHeaders(req, auth, "sk-ant-oat-header-test", false, nil, nil, &config.Config{}, nil, false, "11111111-2222-4333-8444-555555555555"); errHeaders != nil {
 		t.Fatalf("applyClaudeHeaders() error = %v", errHeaders)
@@ -980,7 +980,7 @@ func TestApplyClaudeHeaders_UsesOAuthAuthorizationAndBrowserFingerprint(t *testi
 }
 
 func TestApplyClaudeHeaders_EmptyAPIKey_OmitsAuthHeaders(t *testing.T) {
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "claude",
 		Attributes: map[string]string{
 			"auth_kind":           "apikey",
@@ -1040,7 +1040,7 @@ func TestClaudeExecutor_NonClaudeRequestUsesClaudeCode220CLIFingerprint(t *testi
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":    "key-sdk-fingerprint",
 		"base_url":   server.URL,
 		"cloak_mode": "always",
@@ -1126,7 +1126,7 @@ func TestClaudeExecutor_ConfirmedNewerPatchClaudeCodeRequestPreservesInteractive
 		"X-Stainless-Arch":            {"arm64"},
 	}
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-confirmed-client",
 		"base_url": server.URL,
 	}}
@@ -1192,7 +1192,7 @@ func TestClaudeExecutor_ConfirmedClaudeCodeWithoutCacheControlPreservesContent(t
 				"X-Claude-Code-Session-Id": {sessionID},
 			}
 			executor := NewClaudeExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 				"api_key":  "key-confirmed-markerless",
 				"base_url": server.URL,
 			}}
@@ -1254,7 +1254,7 @@ func TestClaudeExecutor_ConfirmedCLIForwardsNativeOpus55Shape(t *testing.T) {
 	if detection := helps.DetectClaudeCodeRequest(incoming, payload, false); !detection.Confirmed {
 		t.Fatal("fixture must be classified as a native CLI request")
 	}
-	auth := &cliproxyauth.Auth{ID: "native-opus55", Metadata: claudeOAuthTestMetadata(), Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "native-opus55", Metadata: claudeOAuthTestMetadata(), Attributes: map[string]string{
 		"api_key": "sk-ant-oat-native-opus55", "base_url": server.URL,
 	}}
 	executor := NewClaudeExecutor(&config.Config{})
@@ -1745,7 +1745,7 @@ func TestClaudeExecutor_CloakModeNeverPreservesConfirmedShapeClaudeCodeCallerHea
 	}
 	deviceIDs := []string{"0000000000000000000000000000000000000000000000000000000000000000"}
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-cloak-never-oauth",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-cloak-never",
@@ -1801,7 +1801,7 @@ func TestClaudeExecutor_CloakModeNeverUsesConfiguredHeaderDefaultsBaseline(t *te
 	}
 	deviceIDs := []string{"0000000000000000000000000000000000000000000000000000000000000000"}
 	executor := NewClaudeExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-cloak-never-configured-baseline",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-cloak-never-cfg",
@@ -2544,7 +2544,7 @@ func TestClaudeExecutor_ExecuteStreamOAuthStartupCancellationIsRequestScoped(t *
 	defer close(release)
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "oauth-stream-startup-cancellation",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-stream-startup-cancellation",
@@ -2593,7 +2593,7 @@ func TestClaudeExecutor_ExecuteStreamOAuthCancellationIsRequestScoped(t *testing
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "oauth-stream-cancellation",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-stream-cancellation",
@@ -2806,7 +2806,7 @@ func TestClaudeExecutor_ExecuteStreamDecodesCompressedSSE(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -2945,7 +2945,7 @@ func TestClaudeExecutor_LegacySystemReminderAcrossMessagesAndStream(t *testing.T
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "oauth-legacy-reminder-paths",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-legacy-reminder-paths",
@@ -3110,7 +3110,7 @@ func TestClaudeExecutor_CountTokensCloakMatchesMeasuredDirectAnthropicShape(t *t
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"input_tokens":34}`)), Request: req}, nil
 	})
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-cloaked-count-shape"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-cloaked-count-shape"}}
 	payload := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":[{"type":"text","text":"x"}]}],"tools":[{"name":"search_web","input_schema":{"type":"object"}}],"metadata":{"user_id":"remove"},"context_management":{"edits":[]},"diagnostics":{"previous_message_id":"remove"}}`)
 	_, errCount := NewClaudeExecutor(&config.Config{}).countTokensUpstream(ctx, auth, cliproxyexecutor.Request{Model: "claude-opus-5", Payload: payload}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude})
 	if errCount != nil {
@@ -3163,7 +3163,7 @@ func TestClaudeExecutor_CountTokensCloakRelocatesCallerSystemAndObfuscates(t *te
 				}, nil
 			})
 			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 				"api_key":               "sk-ant-oat-count-relocate",
 				"cloak_sensitive_words": sensitiveWord,
 			}}
@@ -3235,7 +3235,7 @@ func TestClaudeExecutor_CountTokensCloakStrictModeDropsCallerSystem(t *testing.T
 		}, nil
 	})
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"api_key":           "sk-ant-oat-count-strict",
 		"cloak_strict_mode": "true",
 	}}
@@ -3275,7 +3275,7 @@ func TestClaudeExecutor_CountTokensConfirmedNativePreservesMeasuredOAuthBody(t *
 	})
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-native-count-shape"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-native-count-shape"}}
 	payload := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":[{"type":"text","text":"x"}]}],"tools":[]}`)
 	incomingBetas := "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,token-counting-2024-11-01"
 	wantBetas := "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,token-counting-2024-11-01"
@@ -3330,7 +3330,7 @@ func TestClaudeExecutor_CountTokensCountsLocallyWithoutUpstreamRequest(t *testin
 			defer server.Close()
 
 			executor := NewClaudeExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 				"api_key":  testCase.apiKey,
 				"base_url": server.URL,
 			}}
@@ -3400,7 +3400,7 @@ func TestClaudeExecutor_CountTokensRejectsInvalidRequests(t *testing.T) {
 
 func TestClaudeExecutor_CountTokensRebuildsMidSystemMessagesBeforeValidation(t *testing.T) {
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
 		"rebuild_mid_system_message": "true",
 	}}
 	payload := []byte(`{
@@ -3678,7 +3678,7 @@ func TestClaudeExecutor_ExecutePayloadStreamOverrideDoesNotChangeResponseParser(
 				attributes["header:Accept"] = "application/json"
 				attributes["header:Accept-Encoding"] = "gzip, deflate, br, zstd"
 			}
-			auth := &cliproxyauth.Auth{Attributes: attributes}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: attributes}
 			payload := []byte(`{"model":"claude-3-5-sonnet-20241022","stream":false,"messages":[{"role":"user","content":"hi"}]}`)
 
 			_, err := executor.Execute(context.Background(), auth, cliproxyexecutor.Request{
@@ -6124,14 +6124,14 @@ func TestClaudeCodeLocalDateMatchesNativeLocalCalendarAlgorithm(t *testing.T) {
 func TestClaudeCodeTimezoneUsesCredentialThenConfiguredProfile(t *testing.T) {
 	instant := time.Date(2026, time.August, 2, 1, 30, 0, 0, time.UTC)
 	cfg := &config.Config{ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{Timezone: "Asia/Tokyo"}}
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"timezone": "Pacific/Honolulu"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"timezone": "Pacific/Honolulu"}}
 	if got := claudeCodeLocalDate(instant.In(claudeCodeTimezone(cfg, auth))); got != "2026-08-01" {
 		t.Fatalf("credential currentDate = %q, want 2026-08-01", got)
 	}
 	if got := claudeCodeLocalDate(instant.In(claudeCodeTimezone(cfg, nil))); got != "2026-08-02" {
 		t.Fatalf("configured currentDate = %q, want 2026-08-02", got)
 	}
-	invalidAuth := &cliproxyauth.Auth{Metadata: map[string]any{"timezone": "not/a-timezone"}}
+	invalidAuth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"timezone": "not/a-timezone"}}
 	if got := claudeCodeTimezone(cfg, invalidAuth).String(); got != "Asia/Tokyo" {
 		t.Fatalf("invalid credential timezone = %q, want config fallback", got)
 	}
@@ -6172,7 +6172,7 @@ func TestClaudeCallerCurrentDateSeedsOnlyFirstAnchor(t *testing.T) {
 
 	days7 := 7
 	cfg := &config.Config{Claude: config.ClaudeConfig{SessionDatePinDays: &days7}}
-	auth := &cliproxyauth.Auth{ID: "caller-date-cred"}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "caller-date-cred"}
 	callerPayload := func(date string) []byte {
 		return []byte(`{"messages":[{"role":"user","content":[` +
 			buildTextBlock(claudeCodeCurrentDateReminder(date), nil) + `,` +
@@ -6252,7 +6252,7 @@ func TestApplyCloakingStringCallerReminderPreservesUserText(t *testing.T) {
 
 	days7 := 7
 	cfg := &config.Config{Claude: config.ClaudeConfig{SessionDatePinDays: &days7}}
-	auth := &cliproxyauth.Auth{ID: "apply-cloaking-string-reminder", Metadata: map[string]any{"cloak_mode": "always"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "apply-cloaking-string-reminder", Metadata: map[string]any{"cloak_mode": "always"}}
 	ctx := helps.WithClaudeSessionID(context.Background(), "apply-cloaking-string-session")
 
 	payload := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":""}]}`)
@@ -7366,7 +7366,7 @@ func TestClaudeExecutor_CustomBaseURLOAuthGeneratesMissingCCH(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":    "sk-ant-oat-custom-cch",
 			"base_url":   server.URL,
@@ -7520,7 +7520,7 @@ func TestResolveClaudeWirePolicy(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{"cloak_mode": test.mode}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"cloak_mode": test.mode}}
 			policy, _ := resolveClaudeWirePolicy(&config.Config{}, auth, "sk-ant-oat-test", test.confirmed, test.clientUA)
 			if !policy.OAuth {
 				t.Fatal("resolveClaudeWirePolicy() OAuth = false, want true")
@@ -7680,7 +7680,7 @@ func TestClaudeCloakSensitiveWordsReplaceFromYAML(t *testing.T) {
 	if errParse != nil {
 		t.Fatalf("ParseConfigBytes() error = %v", errParse)
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-replace-123"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-replace-123"}}
 	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"Use Claude Code through proxy."}]}]}`)
 
 	out, cloaked, errCloaking := applyCloaking(
@@ -7722,7 +7722,7 @@ func TestClaudeCloakSensitivePatternsReplaceFromYAML(t *testing.T) {
 	if errParse != nil {
 		t.Fatalf("ParseConfigBytes() error = %v", errParse)
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-pattern-123"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-pattern-123"}}
 	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"You are omp's agent.\nUse Claude  Code through proxy."}]}]}`)
 
 	out, cloaked, errCloaking := applyCloaking(
@@ -7749,7 +7749,7 @@ func TestClaudeCloakSensitivePatternsReplaceFromYAML(t *testing.T) {
 }
 
 func TestClaudeOAuthMetadataSensitiveWordsReplaceAndDisabledCloaking(t *testing.T) {
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{"api_key": "sk-ant-oat-replace-test"},
 		Metadata: map[string]any{
 			"cloak_mode": "always",
@@ -7771,7 +7771,7 @@ func TestClaudeOAuthMetadataSensitiveWordsReplaceAndDisabledCloaking(t *testing.
 		t.Fatalf("rewritten message = %q, want %q", got, "You are a coding assistant.")
 	}
 
-	authNever := &cliproxyauth.Auth{
+	authNever := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":                       "key-never-replace",
 			"cloak_mode":                    "never",
@@ -7789,7 +7789,7 @@ func TestClaudeOAuthMetadataSensitiveWordsReplaceAndDisabledCloaking(t *testing.
 		t.Fatalf("disabled cloaking should preserve cleartext, got: %s", outNever)
 	}
 
-	authPattern := &cliproxyauth.Auth{
+	authPattern := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{"api_key": "sk-ant-oat-pattern-test"},
 		Metadata: map[string]any{
 			"cloak_mode": "always",
@@ -7830,7 +7830,7 @@ func TestClaudeOAuthMetadataSensitiveWordsReplaceAndDisabledCloaking(t *testing.
 	log.SetOutput(&logBuf)
 	defer log.SetOutput(origOut)
 
-	authInvalid := &cliproxyauth.Auth{
+	authInvalid := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{"api_key": "sk-ant-oat-invalid-cache-test"},
 		Metadata: map[string]any{
 			"cloak_mode": "always",
@@ -7852,7 +7852,7 @@ func TestClaudeOAuthMetadataSensitiveWordsReplaceAndDisabledCloaking(t *testing.
 	}
 
 	// Verify Home credential_options.cloak.sensitive-patterns-replace end-to-end.
-	homeAuth := &cliproxyauth.Auth{
+	homeAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{"api_key": "sk-ant-home-pattern-test"},
 		Metadata: map[string]any{
 			"credential_options": map[string]any{
@@ -7883,7 +7883,7 @@ func TestClaudeOAuthMetadataSensitiveWordsReplaceAndDisabledCloaking(t *testing.
 func TestHomeV8ClaudeCloakCredentialOptions(t *testing.T) {
 	// Pure credential_options.cloak WITHOUT duplicate cloak_* attributes or top-level metadata,
 	// isolating resolveClaudeKeyCloakConfig's Home path directly.
-	optionsOnlyAuth := &cliproxyauth.Auth{
+	optionsOnlyAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "claude",
 		Attributes: map[string]string{
 			"api_key":   "sk-ant-home-key",
@@ -7934,7 +7934,7 @@ func TestHomeV8ClaudeCloakCredentialOptions(t *testing.T) {
 
 	// 3. Empty cloak block (cloak: {}) enables CLI cloaking when DisableClaudeCloakMode=false,
 	// and stays disabled when DisableClaudeCloakMode=true.
-	emptyCloakAuth := &cliproxyauth.Auth{
+	emptyCloakAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider:   "claude",
 		Attributes: map[string]string{"api_key": "sk-ant-empty-cloak", "auth_kind": cliproxyauth.AuthKindAPIKey},
 		Metadata:   map[string]any{"credential_options": map[string]any{"cloak": map[string]any{}}},
@@ -7947,7 +7947,7 @@ func TestHomeV8ClaudeCloakCredentialOptions(t *testing.T) {
 	}
 
 	// 4. Explicit mode="always" in credential_options.cloak overrides DisableClaudeCloakMode=true.
-	explicitAlwaysAuth := &cliproxyauth.Auth{
+	explicitAlwaysAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider:   "claude",
 		Attributes: map[string]string{"api_key": "sk-ant-explicit-always", "auth_kind": cliproxyauth.AuthKindAPIKey},
 		Metadata:   map[string]any{"credential_options": map[string]any{"cloak": map[string]any{"mode": "always"}}},
@@ -7962,7 +7962,7 @@ func TestHomeV8ClaudeCloakCredentialOptions(t *testing.T) {
 	if errStandalone != nil || didCloakStandalone {
 		t.Fatalf("standalone mode consumed Home credential_options.cloak: didCloak=%v, err=%v", didCloakStandalone, errStandalone)
 	}
-	oauthSliceAuth := &cliproxyauth.Auth{
+	oauthSliceAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider:   "claude",
 		Attributes: map[string]string{"api_key": "sk-ant-oat-slice", "auth_kind": cliproxyauth.AuthKindOAuth},
 		Metadata: map[string]any{
@@ -8006,7 +8006,7 @@ func TestApplyCloaking_Opus55FallbackOnlyForUnconfirmedClients(t *testing.T) {
 			APIKey: "sk-ant-oat-opus55-test", Cloak: &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-opus55-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-opus55-test"}}
 	for _, tt := range []struct {
 		name      string
 		payload   string
@@ -8055,7 +8055,7 @@ func TestClaudeExecutor_CloakedOpus55PairsFallbackAndBetas(t *testing.T) {
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{ID: "cloaked-opus55", Metadata: claudeOAuthTestMetadata(), Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "cloaked-opus55", Metadata: claudeOAuthTestMetadata(), Attributes: map[string]string{
 		"api_key": "sk-ant-oat-cloaked-opus55", "base_url": server.URL,
 	}}
 	payload := []byte(`{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"test"}]}`)
@@ -8124,7 +8124,7 @@ func TestApplyCloaking_FableInjectsFallbacksAndDisplayUpdates(t *testing.T) {
 			Cloak:  &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-fable-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-fable-test"}}
 	payload := []byte(`{"model":"claude-fable-5-1","thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"test"}]}`)
 
 	out, cloaked, err := applyCloaking(
@@ -8183,7 +8183,7 @@ func TestApplyCloaking_SonnetOmitsReportingOutcomes(t *testing.T) {
 			Cloak:  &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-sonnet-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-sonnet-test"}}
 	payload := []byte(`{"model":"claude-sonnet-5","messages":[{"role":"user","content":"test"}]}`)
 
 	out, cloaked, err := applyCloaking(
@@ -8217,7 +8217,7 @@ func TestApplyCloaking_DisabledByConfigLeavesFableUntouched(t *testing.T) {
 	cfg := &config.Config{
 		DisableClaudeCloakMode: true,
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-fable-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-fable-test"}}
 	originalSystem := "You are a custom assistant for my company."
 	payload := []byte(`{"model":"claude-fable-5-1","system":"` + originalSystem + `","messages":[{"role":"user","content":"test"}]}`)
 
@@ -8251,7 +8251,7 @@ func TestApplyCloaking_NativeClaudeCodeLeavesFableUntouched(t *testing.T) {
 			Cloak:  &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-fable-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-fable-test"}}
 	originalSystem := "You are a native claude code agent."
 	payload := []byte(`{"model":"claude-fable-5-1","system":"` + originalSystem + `","messages":[{"role":"user","content":"test"}]}`)
 
@@ -8282,7 +8282,7 @@ func TestApplyCloaking_Fable5OmitsFallbacksAndReportingOutcomes(t *testing.T) {
 			Cloak:  &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-fable5-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-fable5-test"}}
 	payload := []byte(`{"model":"claude-fable-5","messages":[{"role":"user","content":"test"}]}`)
 
 	out, cloaked, err := applyCloaking(
@@ -8336,7 +8336,7 @@ func TestClaudeExecutor_TitleHelperWithSystemPromptIsolated(t *testing.T) {
 			Cloak:  &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-title-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8512,7 +8512,7 @@ func TestClaudeExecutor_PayloadOverrideFableModelLeavesBuiltinsUnchanged(t *test
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8569,7 +8569,7 @@ func TestClaudeExecutor_PayloadOverrideNonFableModelDoesNotInjectFableBuiltins(t
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-test-2",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8628,7 +8628,7 @@ func TestClaudeExecutor_PayloadOverridePreservesExplicitFallbacks(t *testing.T) 
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-test-3",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8691,7 +8691,7 @@ func TestClaudeExecutor_PayloadUnrelatedRuleLeavesBuiltinFallbacksUnchanged(t *t
 			},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-test-4",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8742,7 +8742,7 @@ func TestClaudeExecutor_PayloadMaxTokensOverrideDoesNotReclassifyBuiltins(t *tes
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-probe-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8796,7 +8796,7 @@ func TestClaudeExecutor_PayloadFableProbeOverrideKeepsBuiltinAdditions(t *testin
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-probe-strip-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8852,7 +8852,7 @@ func TestClaudeExecutor_PayloadProbeToNormalDoesNotReinitializeBuiltins(t *testi
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-declassify-probe-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8893,7 +8893,7 @@ func TestClaudeExecutor_CallerOwnedDiagnosticsPreservedOnProbe(t *testing.T) {
 			Cloak:  &config.CloakConfig{Mode: "never"},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-caller-diagnostics-test",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-api-caller-diagnostics-test",
@@ -8943,7 +8943,7 @@ func TestClaudeExecutor_PayloadOverrideParentThinkingPreventsDisplayUpdates(t *t
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-parent-thinking-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -8992,7 +8992,7 @@ func TestClaudeExecutor_PayloadSystemTTLOverrideKeepsBuiltinFableReporting(t *te
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-system-ttl-fable-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9044,7 +9044,7 @@ func TestClaudeExecutor_PayloadSonnetToFableDoesNotAddReporting(t *testing.T) {
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-sonnet-to-fable-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9098,7 +9098,7 @@ func TestClaudeExecutor_PayloadOverrideProbeWithExplicitDiagnosticsPreserved(t *
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-probe-explicit-diag-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9148,7 +9148,7 @@ func TestClaudeExecutor_PayloadStringSystemFableWinsReportingBlock(t *testing.T)
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-string-system-fable-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9196,7 +9196,7 @@ func TestClaudeExecutor_PayloadStringSystemMentioningReportingOutcomesStaysExact
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-string-system-mention-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9244,7 +9244,7 @@ func TestClaudeExecutor_PayloadStringSystemWithExactReportingPromptDoesNotDuplic
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-string-system-exact-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9293,7 +9293,7 @@ func TestClaudeExecutor_PayloadFableThinkingAdaptiveToDisabledKeepsBuiltinDispla
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-fable-disabled-thinking-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9340,7 +9340,7 @@ func TestClaudeExecutor_UncloakedProbePreservesCallerBillingTags(t *testing.T) {
 			// No CloakConfig, uncloaked request
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-uncloaked-probe-test",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-api03-uncloaked-test",
@@ -9385,7 +9385,7 @@ func TestClaudeExecutor_FableWithSensitiveWordsHasSingleObfuscatedReportingBlock
 			},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-fable-sensitive-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9448,7 +9448,7 @@ func TestClaudeExecutor_PayloadSonnetToFableWithSensitiveWordsDoesNotInjectRepor
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-sonnet-to-fable-sensitive-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9511,7 +9511,7 @@ func TestClaudeExecutor_PayloadFableToSonnetPreservesObfuscatedBuiltins(t *testi
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-fable-to-sonnet-sensitive-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9556,7 +9556,7 @@ func TestClaudeExecutor_SensitiveWordsDoNotCorruptBillingHeaderTags(t *testing.T
 			},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-billing-corrupt-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9606,7 +9606,7 @@ func TestClaudeExecutor_DisabledCloakingSkipsSensitiveWordObfuscation(t *testing
 			},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-skip-obfuscate-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9653,7 +9653,7 @@ func TestClaudeExecutor_DisabledCloakingStreamSkipsSensitiveWordObfuscation(t *t
 			},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-skip-obfuscate-stream-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9705,7 +9705,7 @@ func TestClaudeExecutor_PayloadReplacesSystemOnOriginalFableWithoutReinjection(t
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-fable-replace-sys-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9746,7 +9746,7 @@ func TestClaudeExecutor_UserTitlePromptWithoutSchemaTreatedAsNormalTurn(t *testi
 			Cloak:  &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-user-title-prompt-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9814,7 +9814,7 @@ func TestClaudeExecutor_PayloadOverrideRawPreservesExplicitFallbacks(t *testing.
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-test-5",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9867,7 +9867,7 @@ func TestClaudeExecutor_PayloadFilterFallbacksPreservesRemovalOnFable(t *testing
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-filter-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -9921,7 +9921,7 @@ func TestClaudeExecutor_PayloadCustomReportingOutcomesPreservedOnRewrite(t *test
 			}},
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-payload-fable-custom-reporting-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -10429,7 +10429,7 @@ func TestClaudeExecutor_CallerScopeMetadataReproducesOAuthMCPToolAliases(t *test
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-oauth-caller-scope-replay",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -10651,7 +10651,7 @@ func TestClaudeExecutor_ExecuteOpenAINonStreamRestoresOAuthToolNames(t *testing.
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat01-test",
 			"base_url": server.URL,
@@ -10699,7 +10699,7 @@ func TestClaudeExecutor_ExecuteOAuthCustomToolMCPAliasRoundTrip(t *testing.T) {
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "oauth-mcp-round-trip",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-mcp-round-trip",
@@ -10767,7 +10767,7 @@ func TestClaudeExecutor_ExecuteStreamOAuthCustomToolMCPAliasRoundTrip(t *testing
 		"0000000000000000000000000000000000000000000000000000000000000000",
 	}
 	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "oauth-mcp-stream-round-trip",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-oat-mcp-stream-round-trip",
@@ -11697,7 +11697,7 @@ func TestWithClaudeAdvisorToolBeta_InsertsBeforeTrailingBetas(t *testing.T) {
 }
 
 func TestApplyClaudeHeaders_StreamTransportNegotiation(t *testing.T) {
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-stream-accept"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-stream-accept"}}
 	body := []byte(`{"model":"claude-opus-4-6","stream":true}`)
 
 	directReq := newClaudeHeaderTestRequest(t, http.Header{})
@@ -11726,7 +11726,7 @@ func TestApplyClaudeHeaders_StreamTransportNegotiation(t *testing.T) {
 
 func TestApplyClaudeHeaders_DefaultPreservesCallerBetas(t *testing.T) {
 	incoming := http.Header{"Anthropic-Beta": []string{"caller-only-beta"}}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-caller-betas"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-caller-betas"}}
 	body := []byte(`{"model":"claude-opus-4-6"}`)
 
 	// Default API-key mode preserves caller betas on direct Anthropic.
@@ -12207,7 +12207,7 @@ func executeClaudeContextManagementRequest(t *testing.T, cfg *config.Config, pay
 	})
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
 	executor := NewClaudeExecutor(cfg)
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-payload-rule", "cloak_mode": "always"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-payload-rule", "cloak_mode": "always"}}
 	request := cliproxyexecutor.Request{Model: "claude-opus-5", Payload: payload}
 	options := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 
@@ -12305,7 +12305,7 @@ func TestValidateClaudeCallerSystemBlocksRejectsNonTextBlock(t *testing.T) {
 
 func TestApplyCloakingRejectsNonTextCallerSystemBlock(t *testing.T) {
 	cfg := &config.Config{}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-123", "cloak_mode": "always"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-123", "cloak_mode": "always"}}
 	payload := []byte(`{"model":"claude-opus-5","system":[{"type":"text","text":"S1"},{"type":"input_image"}],"messages":[{"role":"user","content":[{"type":"text","text":"U1"}]}]}`)
 
 	out, cloaked, errCloaking := applyCloaking(context.Background(), cfg, auth, payload, "key-123", false, true)
@@ -12329,7 +12329,7 @@ func TestApplyCloakingStrictModeIgnoresNonTextCallerSystemBlock(t *testing.T) {
 			Cloak:  &config.CloakConfig{StrictMode: true},
 		}},
 	}
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-123"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-123"}}
 	payload := []byte(`{"model":"claude-opus-5","system":[{"type":"input_image"}],"messages":[{"role":"user","content":[{"type":"text","text":"U1"}]}]}`)
 
 	out, cloaked, errCloaking := applyCloaking(context.Background(), cfg, auth, payload, "key-123", false, true)
@@ -12354,7 +12354,7 @@ func TestClaudeExecutor_CountTokensRejectsNonTextCallerSystemBlock(t *testing.T)
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"input_tokens":1}`)), Request: req}, nil
 	})
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "sk-ant-oat-count-system-block"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-count-system-block"}}
 	payload := []byte(`{"model":"claude-opus-5","system":[{"type":"text","text":"S1"},{"type":"input_image"}],"messages":[{"role":"user","content":[{"type":"text","text":"x"}]}]}`)
 
 	_, errCount := NewClaudeExecutor(&config.Config{}).countTokensUpstream(ctx, auth,
@@ -12408,7 +12408,7 @@ func TestClaudeExecutor_CacheTTLIsPairedWithExtendedCacheTTLBeta(t *testing.T) {
 			defer server.Close()
 
 			executor := NewClaudeExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID: "cache-ttl-pairing",
 				Attributes: map[string]string{
 					"api_key":    test.apiKey,
@@ -12507,7 +12507,7 @@ func TestClaudeExecutor_PreservesNativeAgentAndEnvironmentHeaders(t *testing.T) 
 			defer server.Close()
 
 			executor := NewClaudeExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID: "agent-header-test",
 				Attributes: map[string]string{
 					"api_key":    "sk-ant-test-key",
@@ -12722,7 +12722,7 @@ func TestClaudeExecutor_DisabledThinkingStripsDisplayBeta(t *testing.T) {
 			APIKey: "sk-ant-oat-disabled-thinking-beta-test",
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-disabled-thinking-beta-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -12780,7 +12780,7 @@ func TestClaudeExecutor_CloakModePrefersStoredPrevReqOverCallerFake(t *testing.T
 			Cloak:  &config.CloakConfig{},
 		}},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "auth-cloak-prev-req-test",
 		Metadata: claudeOAuthTestMetadata(),
 		Attributes: map[string]string{
@@ -12850,7 +12850,7 @@ func TestClaudeExecutor_ChatCompletionsDefaultMaxTokensAndPayloadDefaultRule(t *
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "sk-ant-api-test",
 			"base_url": server.URL,
@@ -13026,7 +13026,7 @@ func runClaudeExecutorCapture(t *testing.T, cfg *config.Config, cloakMode string
 		attrs["cloak_mode"] = cloakMode
 	}
 	executor := NewClaudeExecutor(cfg)
-	auth := &cliproxyauth.Auth{Attributes: attrs}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: attrs}
 	req := cliproxyexecutor.Request{Model: model, Payload: payload}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 	if stream {
@@ -13594,7 +13594,7 @@ func TestApplyClaudeHeaders_RejectsUnmeasuredClaudeCLIFingerprints(t *testing.T)
 			StabilizeDeviceProfile: &stabilize,
 		},
 	}
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-upgrade",
 		Attributes: map[string]string{
 			"api_key":    "key-upgrade",

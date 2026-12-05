@@ -23,7 +23,7 @@ type auditTestTransport struct {
 }
 
 func TestAntigravityDecoratorRunsAfterCredentialHTTP11PoolSelection(t *testing.T) {
-	for _, proxy := range []string{"", "http://127.0.0.1:12345"} {
+	for _, proxy := range []string{"direct", "http://127.0.0.1:12345"} {
 		t.Run("proxy_"+proxy, func(t *testing.T) {
 			calls := 0
 			var selected http.RoundTripper

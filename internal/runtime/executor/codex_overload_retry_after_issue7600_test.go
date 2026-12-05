@@ -309,7 +309,7 @@ func TestIssue7600CodexWebsocketsExecuteStreamPreservesOverloadRetryAfter(t *tes
 					StreamBootstrapBuffering: tc.buffering,
 				},
 			})
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID:       "codex-issue7600",
 				Provider: "codex",
 				Attributes: map[string]string{
@@ -412,7 +412,7 @@ func TestIssue7600ManagerAppliesNestedOverloadCooldownInsteadOf60sFallback(t *te
 	manager.RegisterExecutor(NewCodexWebsocketsExecutor(cfg))
 
 	model := "gpt-6.1-sol-issue7600-mgr"
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "codex-issue7600-mgr",
 		Provider: "codex",
 		Status:   cliproxyauth.StatusActive,

@@ -68,7 +68,7 @@ func TestCodexPolicyErrorEnvelopesAcrossTransports(t *testing.T) {
 						if transport == "websocket" {
 							executor = NewCodexWebsocketsExecutor(cfg)
 						}
-						auth := &cliproxyauth.Auth{Attributes: map[string]string{"base_url": server.URL, "api_key": "test"}}
+						auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"base_url": server.URL, "api_key": "test"}}
 						payload := []byte(`{"model":"gpt-5.5","input":"hello"}`)
 						if format == "claude" {
 							payload = []byte(`{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`)

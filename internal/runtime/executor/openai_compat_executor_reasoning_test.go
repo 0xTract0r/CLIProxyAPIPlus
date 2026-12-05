@@ -69,7 +69,7 @@ func TestOpenAICompatExecutorClampsChatThinkingBudget(t *testing.T) {
 					support.Levels = append(support.Levels, "max")
 				}
 				executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-				auth := &cliproxyauth.Auth{Provider: "openai-compatibility", Attributes: map[string]string{"base_url": server.URL + "/v1"}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "openai-compatibility", Attributes: map[string]string{"base_url": server.URL + "/v1"}}
 				req := cliproxyexecutor.Request{
 					Model:   model + tt.suffix,
 					Payload: []byte(tt.body),
@@ -115,7 +115,7 @@ func TestOpenAICompatExecutorUsesCompatibleClaudeTranslation(t *testing.T) {
 	defer server.Close()
 
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -226,7 +226,7 @@ func TestOpenAICompatExecutorAddsPlaceholderReasoningForToolCallsWithoutThinking
 				t.Cleanup(server.Close)
 
 				executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{Payload: tt.payloadCfg})
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					Provider: "openai-compatibility",
 					Attributes: map[string]string{
 						"base_url": server.URL,
@@ -325,7 +325,7 @@ func TestOpenAICompatExecutorClaudeStandaloneEffortFinalPayload(t *testing.T) {
 				t.Cleanup(server.Close)
 
 				executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{Payload: tt.payload})
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					Provider: "openai-compatibility",
 					Attributes: map[string]string{
 						"base_url": server.URL,

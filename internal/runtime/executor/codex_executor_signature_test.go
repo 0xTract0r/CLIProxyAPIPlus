@@ -173,7 +173,7 @@ func TestCodexExecutorPreservesReasoningTextForCompatModelInResponsesRequest(t *
 		},
 	}
 	executor := NewCodexExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -240,7 +240,7 @@ func TestCodexExecutorExecuteStreamPreservesReasoningTextForCompatModelInRespons
 		},
 	}
 	executor := NewCodexExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -308,7 +308,7 @@ func TestCodexExecutorCompactPreservesReasoningTextForCompatModelInResponsesRequ
 		},
 	}
 	executor := NewCodexExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -375,7 +375,7 @@ func TestCodexExecutorHonorsAuthoritativeResolvedModelInfoIsCompatFalse(t *testi
 		},
 	}
 	executor := NewCodexExecutor(cfg)
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -444,7 +444,7 @@ func TestCodexExecutorDisambiguatesConfigIndex(t *testing.T) {
 	executor := NewCodexExecutor(cfg)
 
 	// Auth pointing to index 1 (IsCompat: true)
-	authCompat := &cliproxyauth.Auth{
+	authCompat := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			cliproxyauth.AttributeAuthKind:    cliproxyauth.AuthKindAPIKey,

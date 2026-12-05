@@ -75,7 +75,7 @@ func TestGeminiExecutorExecute_SanitizesClaudeCAISSignature(t *testing.T) {
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",
 			"base_url": server.URL,
@@ -119,7 +119,7 @@ func TestGeminiExecutorExecuteStream_SanitizesClaudeCAISSignature(t *testing.T) 
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",
 			"base_url": server.URL,
@@ -154,7 +154,7 @@ func TestGeminiExecutorCountTokens_SanitizesClaudeCAISSignature(t *testing.T) {
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",
 			"base_url": server.URL,
@@ -187,7 +187,7 @@ func TestGeminiExecutorExecute_FunctionCall_ReplacesClaudeSignatureWithBypass(t 
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",
 			"base_url": server.URL,
@@ -252,7 +252,7 @@ func TestGeminiExecutorExecute_PreservesNativeGeminiSignature(t *testing.T) {
 
 	nativeSig := testNativeGemini3ThoughtSignature()
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",
 			"base_url": server.URL,
@@ -316,7 +316,7 @@ func TestGeminiExecutorExecute_UnsignedRequestNotCorrupted(t *testing.T) {
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",
 			"base_url": server.URL,
@@ -366,7 +366,7 @@ func TestGeminiExecutorExecute_ClaudeToolCallsSeparatedByTextKeepBypassSignature
 	defer server.Close()
 
 	executor := NewGeminiExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "test-api-key",
 			"base_url": server.URL,
@@ -456,7 +456,7 @@ func TestGeminiVertexExecutorExecute_GeminiPayload_SanitizesClaudeCAISSignature(
 	defer server.Close()
 
 	executor := NewGeminiVertexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "vertex",
 		Attributes: map[string]string{
 			"api_key":  "test-vertex-key",
@@ -490,7 +490,7 @@ func TestGeminiVertexExecutorExecuteStream_GeminiPayload_SanitizesClaudeCAISSign
 	defer server.Close()
 
 	executor := NewGeminiVertexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "vertex",
 		Attributes: map[string]string{
 			"api_key":  "test-vertex-key",
@@ -526,7 +526,7 @@ func TestGeminiVertexExecutorCountTokens_GeminiPayload_SanitizesClaudeCAISSignat
 	defer server.Close()
 
 	executor := NewGeminiVertexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "vertex",
 		Attributes: map[string]string{
 			"api_key":  "test-vertex-key",
@@ -565,7 +565,7 @@ func TestGeminiVertexExecutorExecute_PreservesNativeGeminiSignature(t *testing.T
 
 	nativeSig := testNativeGemini3ThoughtSignature()
 	executor := NewGeminiVertexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "vertex",
 		Attributes: map[string]string{
 			"api_key":  "test-vertex-key",
@@ -630,7 +630,7 @@ func TestGeminiVertexExecutorExecute_UnsignedRequestNotCorrupted(t *testing.T) {
 	defer server.Close()
 
 	executor := NewGeminiVertexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "vertex",
 		Attributes: map[string]string{
 			"api_key":  "test-vertex-key",

@@ -61,7 +61,7 @@ func codexIncludeCaptureUpstream(t *testing.T) (*httptest.Server, <-chan []byte)
 }
 
 func codexSIWCTestAuth(baseURL string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "codex-siwc-7833-test",
 		Provider:   "codex",
 		Attributes: map[string]string{"base_url": baseURL},
@@ -393,7 +393,7 @@ func TestCodexSharedFormatNonOpenAIIncludeIsolation_Issue7833(t *testing.T) {
 
 	t.Run("meta strips openai-only output.encrypted_content and web_search_call.results", func(t *testing.T) {
 		exec := NewMetaExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider:   "meta",
 			Attributes: map[string]string{"base_url": "https://meta.example.invalid", "api_key": "test"},
 		}
@@ -421,7 +421,7 @@ func TestCodexSharedFormatNonOpenAIIncludeIsolation_Issue7833(t *testing.T) {
 			},
 		}
 		exec := NewMetaExecutor(cfg)
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider:   "meta",
 			Attributes: map[string]string{"base_url": "https://meta.example.invalid", "api_key": "test"},
 		}

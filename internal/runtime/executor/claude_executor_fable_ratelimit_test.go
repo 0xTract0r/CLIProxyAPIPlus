@@ -241,7 +241,7 @@ func TestClaudeExecutor_AuthManager_FableOnlyRejectionDoesNotBlockOpus(t *testin
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(NewClaudeExecutor(&config.Config{DisableCooling: false}))
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       uuid.NewString() + "-fable-model-scope",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -333,7 +333,7 @@ func TestClaudeExecutor_AuthManager_OverageSpendCapReachedDoesNotBlockOpus_Issue
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(NewClaudeExecutor(&config.Config{DisableCooling: false}))
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       uuid.NewString() + "-overage-model-scope",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -458,7 +458,7 @@ func TestClaudeExecutor_AuthManager_ModelLevelCoolingConfigScopesSharedRejection
 		},
 	}))
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       uuid.NewString() + "-claude-model-cooling-cfg",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -526,7 +526,7 @@ func TestClaudeExecutor_ExecuteStream_OverageRejectionIsModelScoped(t *testing.T
 	defer server.Close()
 
 	executor := NewClaudeExecutor(&config.Config{DisableCooling: false})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       uuid.NewString() + "-stream-overage",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -625,7 +625,7 @@ func TestClaudeExecutor_AuthManager_OverageSpendCapWithRetryAfter_Issue5920(t *t
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(NewClaudeExecutor(&config.Config{DisableCooling: false}))
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       uuid.NewString() + "-issue-5920-overage",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -740,7 +740,7 @@ func TestClaudeExecutor_AuthManager_OverageSpendCapFirstRequestAllowsOpus_Issue5
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(NewClaudeExecutor(&config.Config{DisableCooling: false}))
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       uuid.NewString() + "-issue-5920-first-fable",
 		Provider: "claude",
 		Attributes: map[string]string{
@@ -847,7 +847,7 @@ func TestClaudeExecutor_AuthManager_FableOnlyRejectionWithout5hHeadersAllowsOpus
 	manager.SetRetryConfig(0, 0, 0)
 	manager.RegisterExecutor(NewClaudeExecutor(&config.Config{DisableCooling: false}))
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       uuid.NewString() + "-issue-7197-no-5h",
 		Provider: "claude",
 		Attributes: map[string]string{

@@ -64,7 +64,7 @@ func renderToolSearchExecutorGolden(t *testing.T) map[string]string {
 	golden := make(map[string]string)
 	for authName, attrs := range auths {
 		for _, path := range []string{"execute", "stream", "count_tokens"} {
-			auth := &cliproxyauth.Auth{Attributes: attrs, Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: attrs, Metadata: map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}
 			upstream := &midSystemUpstream{}
 			ctx := upstream.context(t, nil)
 			ex := NewClaudeExecutor(&config.Config{})

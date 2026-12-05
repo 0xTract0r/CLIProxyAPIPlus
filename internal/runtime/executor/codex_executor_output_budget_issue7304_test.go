@@ -91,7 +91,7 @@ func TestCodexVerifyInferenceMinimumOutputBudget_Issue7304(t *testing.T) {
 	manager.RegisterExecutor(executor)
 
 	ctx := cliproxyauth.WithSkipPersist(context.Background())
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "codex-verify-7304.json",
 		FileName:   "codex-verify-7304.json",
 		Provider:   "codex",

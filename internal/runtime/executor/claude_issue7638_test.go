@@ -20,7 +20,7 @@ import (
 )
 
 func claudeIssue7638OAuthAuth(id, token, accountUUID string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       id,
 		Provider: "claude",
 		Status:   cliproxyauth.StatusActive,

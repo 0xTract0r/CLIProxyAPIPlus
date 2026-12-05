@@ -34,7 +34,7 @@ func TestCodexExecutorSimplifiesComplexOneOfToolSchema(t *testing.T) {
 	defer server.Close()
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"api_key":   "test",
@@ -146,7 +146,7 @@ func TestCodexExecutorExecuteStream_ZeroTokenIncompleteResponseIsFailure(t *test
 	defer server.Close()
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -190,7 +190,7 @@ func TestCodexExecutorExecuteStream_PartialDeltasIncompleteResponseIsSuccessful(
 	defer server.Close()
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -242,7 +242,7 @@ func TestCodexExecutorExecuteStream_BufferingPartialDeltasIncompleteResponseIsSu
 			StreamBootstrapBuffering: true,
 		},
 	})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -290,7 +290,7 @@ func TestCodexExecutorExecuteStream_EmptyDeltaDoesNotBypassZeroTokenFailure(t *t
 	defer server.Close()
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -335,7 +335,7 @@ func TestCodexExecutor_DoesNotNormalizeToolIntegerTypesForCodexUserAgent(t *test
 	defer server.Close()
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"api_key":  "test",
@@ -645,7 +645,7 @@ func TestCodexWebsocketsExecutor_DoesNotNormalizeToolIntegerTypesForCodexUserAge
 	defer server.Close()
 
 	exec := NewCodexWebsocketsExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"api_key":   "sk-test",
@@ -808,7 +808,7 @@ func TestCodexWebsocketsExecutor_UpgradeFallbackToHTTP_PreservesNumber(t *testin
 	defer server.Close()
 
 	exec := NewCodexWebsocketsExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "codex",
 		Attributes: map[string]string{
 			"api_key":   "sk-test",
@@ -925,7 +925,7 @@ func TestOpenAICompatExecutor_NormalizesToolIntegerTypesForCodexUserAgent_NonCod
 	defer server.Close()
 
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		Provider: "openai-compatibility",
 		Attributes: map[string]string{
 			"api_key":  "test-key",
@@ -1071,7 +1071,7 @@ func TestCodexExecutor_StripsUniqueItemsFromToolSchemas(t *testing.T) {
 		defer server.Close()
 
 		executor := NewCodexExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"api_key":   "test",
@@ -1132,7 +1132,7 @@ func TestCodexExecutor_StripsUniqueItemsFromToolSchemas(t *testing.T) {
 		defer server.Close()
 
 		exec := NewCodexWebsocketsExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			Provider: "codex",
 			Attributes: map[string]string{
 				"api_key":   "sk-test",

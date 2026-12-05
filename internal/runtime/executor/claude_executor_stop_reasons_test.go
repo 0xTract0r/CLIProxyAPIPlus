@@ -53,7 +53,7 @@ func TestClaudeExecutorPauseTurnContinuationRestoresFinishedSearchAndKeepsPaused
 			defer server.Close()
 
 			executor := NewClaudeExecutor(enabledClaudeWebSearchCacheConfig())
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-pause", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "key-pause", "base_url": server.URL}}
 			run := func(input string) ojson.Result {
 				payload := []byte(`{"model":"claude-opus-5-5","stream":` + map[bool]string{false: "false", true: "true"}[stream] + `,"tools":[{"type":"web_search"}],"input":[` + input + `]}`)
 				req := cliproxyexecutor.Request{Model: "claude-opus-5-5", Payload: payload}
@@ -139,7 +139,7 @@ func TestClaudeExecutorChatContextWindowExceededMapsToLength(t *testing.T) {
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{ID: "ctx-window", Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "ctx-window", Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
 	payload := []byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hello"}]}`)
 	resp, errExecute := NewClaudeExecutor(&config.Config{}).Execute(context.Background(), auth, cliproxyexecutor.Request{
 		Model: "claude-opus-5-5", Payload: payload,
@@ -170,7 +170,7 @@ func TestClaudeExecutorChatRefusalStaysSuccessful(t *testing.T) {
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{ID: "refusal", Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "refusal", Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
 	payload := []byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hello"}]}`)
 	resp, errExecute := NewClaudeExecutor(&config.Config{}).Execute(context.Background(), auth, cliproxyexecutor.Request{
 		Model: "claude-opus-5-5", Payload: payload,
@@ -202,7 +202,7 @@ func TestClaudeExecutorExecuteReturnsBadRequestOnPolicyRefusal(t *testing.T) {
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{ID: "cyber-refusal", Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "cyber-refusal", Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
 	payload := []byte(`{"model":"claude-sonnet-5-5","stream":false,"messages":[{"role":"user","content":"test"}]}`)
 	_, errExecute := NewClaudeExecutor(&config.Config{}).Execute(context.Background(), auth, cliproxyexecutor.Request{
 		Model: "claude-sonnet-5-5", Payload: payload,
@@ -252,7 +252,7 @@ func TestClaudeExecutorStreamSparseStopDetailsPreservesMessageStop(t *testing.T)
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			auth := &cliproxyauth.Auth{ID: "sparse-refusal-" + tc.name, Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "sparse-refusal-" + tc.name, Attributes: map[string]string{"api_key": "sk-ant-test", "base_url": server.URL}}
 			result, errStream := NewClaudeExecutor(&config.Config{}).ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{
 				Model:   "claude-sonnet-5-5",
 				Payload: []byte(tc.payload),

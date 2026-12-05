@@ -39,7 +39,7 @@ func TestCodexUnknownRefreshSurvivesForcedRefreshAndFileAlias(t *testing.T) {
 	for _, filename := range []string{path, alias} {
 		manager := cliproxyauth.NewManager(nil, nil, nil)
 		manager.RegisterExecutor(NewCodexExecutor(&config.Config{}))
-		auth := &cliproxyauth.Auth{ID: filename, FileName: filename, Provider: "codex", Status: cliproxyauth.StatusActive, Attributes: map[string]string{cliproxyauth.AttributePath: filename}, Metadata: map[string]any{"access_token": "valid", "refresh_token": "alias-grant", "expired": "2099-01-01T00:00:00Z"}}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: filename, FileName: filename, Provider: "codex", Status: cliproxyauth.StatusActive, Attributes: map[string]string{cliproxyauth.AttributePath: filename}, Metadata: map[string]any{"access_token": "valid", "refresh_token": "alias-grant", "expired": "2099-01-01T00:00:00Z"}}
 		if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 			t.Fatal(errRegister)
 		}
@@ -108,7 +108,7 @@ func TestCodexExecutorPreSendRefreshFailureRecoversOnLaterAttempt(t *testing.T) 
 	cfg := &config.Config{AuthDir: dir}
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(NewCodexExecutor(cfg))
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:         "codex.json",
 		FileName:   "codex.json",
 		Provider:   "codex",

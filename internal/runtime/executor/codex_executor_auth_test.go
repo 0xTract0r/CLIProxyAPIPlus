@@ -676,7 +676,7 @@ func TestCodexExecutorUseSIWCExecuteAndStream(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "codex-siwc-req",
 		Provider: "codex",
 		Attributes: map[string]string{
@@ -842,7 +842,7 @@ func TestCodexWebsocketsExecutorUseSIWCExecuteAndStream(t *testing.T) {
 	}))
 	defer wsServer.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "codex-siwc-ws",
 		Provider: "codex",
 		Attributes: map[string]string{
@@ -979,7 +979,7 @@ func TestCodexWebsocketsExecutorUseSIWCExecuteAndStream(t *testing.T) {
 }
 
 func TestCodexExecutorUseSIWCFailsClosedWhenMissingSIWCToken(t *testing.T) {
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "codex-siwc-missing",
 		Provider: "codex",
 		Metadata: map[string]any{
@@ -1041,7 +1041,7 @@ func TestCodexExecutorUseSIWCImageRequestsBypassSIWCAndUseDirectImagesEndpoint(t
 	defer srv.Close()
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "codex-siwc-img",
 		Provider: "codex",
 		Attributes: map[string]string{
@@ -1190,7 +1190,7 @@ func TestCodexExecutorRefreshHomeModeRefreshesSIWCWhenOnlySIWCDue(t *testing.T) 
 		"refresh_token": "outer-home-ref-refreshed-new",
 		"last_refresh":  now.Format(time.RFC3339),
 	}
-	homeAuth := &cliproxyauth.Auth{
+	homeAuth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:                "codex-home-outer.json",
 		FileName:          "codex-home-outer.json",
 		Provider:          "codex",
@@ -1407,7 +1407,7 @@ func TestCodexExecutorCodexClientIgnoresUseSIWC(t *testing.T) {
 			}))
 			defer upstream.Close()
 
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID:       "codex-siwc-client-check",
 				Provider: "codex",
 				Attributes: map[string]string{
@@ -1698,7 +1698,7 @@ func TestCodexExecutorForceRefreshRejectedRefreshTokenWithoutDiskRotation_Issue7
 	}
 
 	executor := NewCodexExecutor(&config.Config{AuthDir: tmpDir})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:                   "codex-dead.json",
 		FileName:             "codex-dead.json",
 		Provider:             "codex",

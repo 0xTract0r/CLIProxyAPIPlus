@@ -68,7 +68,7 @@ func TestGeminiMissingTerminalUpstreamRepro(t *testing.T) {
 				id := fmt.Sprintf("missing-terminal-%s-%d", tc.name, i)
 				registry.GetGlobalRegistry().RegisterClient(id, "gemini", []*registry.ModelInfo{{ID: model}})
 				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
-				_, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{
+				_, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct",
 					ID: id, Provider: "gemini", Status: cliproxyauth.StatusActive,
 					Attributes: map[string]string{"api_key": fmt.Sprintf("synthetic-key-%d", i), "base_url": server.URL},
 				})

@@ -168,7 +168,7 @@ func TestApplyPatchActualProviderErrorAndEOF(t *testing.T) {
 				}))
 				defer server.Close()
 				exec := task6Executor(provider)
-				auth := &cliproxyauth.Auth{ID: "task6", Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6", Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 				if provider == "claude-oauth" {
 					auth.Attributes["api_key"] = "sk-ant-oat-test"
 					auth.Metadata = map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}
@@ -248,7 +248,7 @@ func TestApplyPatchDevinErrorAndEOF(t *testing.T) {
 				}))
 				defer server.Close()
 				exec := NewDevinExecutor(&config.Config{})
-				auth := &cliproxyauth.Auth{ID: "task6-devin", Provider: "devin", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-devin", Provider: "devin", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 				checkUsage := task6CaptureFailureUsage(t, auth.ID)
 				defer checkUsage()
 				req := cliproxyexecutor.Request{Model: "devin/swe-2", Payload: []byte(task6PatchRequest)}
@@ -332,7 +332,7 @@ func TestApplyPatchResponsesInvalidTerminalUsage(t *testing.T) {
 			case "kimi":
 				exec = NewKimiExecutor(&config.Config{})
 			}
-			auth := &cliproxyauth.Auth{ID: "task6-invalid-terminal", Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-invalid-terminal", Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 			checkUsage := task6CaptureFailureUsage(t, auth.ID)
 			defer checkUsage()
 			req := cliproxyexecutor.Request{Model: "grok-4", Payload: []byte(task6PatchRequest)}
@@ -406,7 +406,7 @@ data: {"type":"response.completed","response":{"output":[{"type":"function_call"
 			} else {
 				exec = NewXAIExecutor(&config.Config{})
 			}
-			auth := &cliproxyauth.Auth{ID: "task6-usage-" + tc.name, Provider: tc.provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-usage-" + tc.name, Provider: tc.provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 			checkUsage := task6CaptureFailureUsageWithCheck(t, auth.ID, func(record usage.Record) {
 				if record.Detail.InputTokens != 5 || record.Detail.OutputTokens != 3 {
 					t.Errorf("failure usage = %+v, want input/output 5/3", record.Detail)
@@ -492,7 +492,7 @@ func TestApplyPatchHTTPGatewayErrorMatrix(t *testing.T) {
 				case "kimi":
 					exec = NewKimiExecutor(&config.Config{})
 				}
-				auth := &cliproxyauth.Auth{ID: "task6-http-" + provider + mode, Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-http-" + provider + mode, Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 				if provider == "claude-oauth" {
 					auth.Attributes["api_key"] = "sk-ant-oat-test"
 					auth.Metadata = map[string]any{"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}
@@ -541,7 +541,7 @@ func TestApplyPatchSDKOriginalRequestFallback(t *testing.T) {
 			}))
 			defer server.Close()
 			exec := task6Executor(provider)
-			auth := &cliproxyauth.Auth{Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 			response, errExecute := exec.Execute(t.Context(), auth, cliproxyexecutor.Request{Model: "gemini-3.1-pro-preview", Payload: []byte(task6PatchRequest)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
 			if len(response.Payload) > 0 {
 				t.Error("SDK lost original declaration and returned successful raw arguments")
@@ -568,7 +568,7 @@ func TestApplyPatchFailureStopsConsumptionAndNextAttemptIsFresh(t *testing.T) {
 	}))
 	defer server.Close()
 	exec := NewOpenAICompatExecutor("custom-compat", &config.Config{})
-	auth := &cliproxyauth.Auth{Provider: "custom-compat", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "custom-compat", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 	req := cliproxyexecutor.Request{Model: "patch-model", Payload: []byte(task6PatchRequest)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, OriginalRequest: req.Payload}
 	stream, errExecuteStream := exec.ExecuteStream(t.Context(), auth, req, opts)
@@ -615,7 +615,7 @@ func TestApplyPatchXAIWebsocketFailureMatrix(t *testing.T) {
 				defer server.Close()
 				exec := NewXAIWebsocketsExecutor(&config.Config{})
 				exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
-				auth := &cliproxyauth.Auth{ID: "task6-ws-" + t.Name(), Provider: "xai", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-ws-" + t.Name(), Provider: "xai", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
 				checkUsage := task6CaptureFailureUsage(t, auth.ID)
 				defer checkUsage()
 				if !raw {
@@ -666,7 +666,7 @@ func TestApplyPatchNonStreamNativeNilWithoutErrorIs502(t *testing.T) {
 	}))
 	defer server.Close()
 	exec := NewOpenAICompatExecutor("custom-compat", &config.Config{})
-	auth := &cliproxyauth.Auth{ID: "task6-nil-translation", Provider: "custom-compat", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-nil-translation", Provider: "custom-compat", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 	checkUsage := task6CaptureFailureUsage(t, auth.ID)
 	defer checkUsage()
 	response, errExecute := exec.Execute(t.Context(), auth, cliproxyexecutor.Request{Model: "m", Payload: []byte(task6PatchRequest)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
@@ -689,7 +689,7 @@ func TestApplyPatchDevinLegacyOtherToolsPreserved(t *testing.T) {
 			}))
 			defer server.Close()
 			exec := NewDevinExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{Provider: "devin", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "devin", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 			req := cliproxyexecutor.Request{Model: "devin/swe-2", Payload: []byte(fmt.Sprintf(`{"input":"hi","tools":[{"type":%q,"name":%q}]}`, kind, name))}
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
 			response, errExecute := exec.Execute(t.Context(), auth, req, opts)
@@ -735,7 +735,7 @@ func TestApplyPatchInteractionsSourceFailureIsSealed(t *testing.T) {
 			}))
 			defer server.Close()
 			exec := NewGeminiInteractionsExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{ID: "task6-source-failed", Provider: "gemini-interactions", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-source-failed", Provider: "gemini-interactions", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 			checkUsage := task6CaptureFailureUsage(t, auth.ID)
 			defer checkUsage()
 			if !streaming {
@@ -770,7 +770,7 @@ func TestApplyPatchDevinLateFailureStopsConsumption(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	exec := NewDevinExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ID: "task6-devin-late", Provider: "devin", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-devin-late", Provider: "devin", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 	checkUsage := task6CaptureFailureUsage(t, auth.ID)
 	defer checkUsage()
 	stream, errExecuteStream := exec.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "devin/swe-2", Payload: []byte(task6PatchRequest)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})

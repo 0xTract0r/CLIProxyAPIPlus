@@ -20,7 +20,7 @@ import (
 const claudeReplayResolvedModelInfoKey = "cliproxy.resolved_api_key_model_info"
 
 func claudeReplayTestAuth(baseURL string) *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{
+	return &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-replay-auth",
 		Provider: "claude",
 		Attributes: map[string]string{

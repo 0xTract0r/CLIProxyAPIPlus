@@ -30,7 +30,7 @@ func TestCodexRefreshWithExplicitFilePathStore(t *testing.T) {
 	store := sdkauth.NewFileTokenStore()
 	manager := cliproxyauth.NewManager(store, nil, nil)
 	manager.RegisterExecutor(NewCodexExecutor(&config.Config{AuthDir: dir}))
-	auth := &cliproxyauth.Auth{ID: path, FileName: path, Provider: "codex", Status: cliproxyauth.StatusActive, Attributes: map[string]string{cliproxyauth.AttributePath: path}, Metadata: map[string]any{"access_token": "valid", "refresh_token": "explicit-file-grant", "expired": "2099-01-01T00:00:00Z"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: path, FileName: path, Provider: "codex", Status: cliproxyauth.StatusActive, Attributes: map[string]string{cliproxyauth.AttributePath: path}, Metadata: map[string]any{"access_token": "valid", "refresh_token": "explicit-file-grant", "expired": "2099-01-01T00:00:00Z"}}
 	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 		t.Fatal(errRegister)
 	}

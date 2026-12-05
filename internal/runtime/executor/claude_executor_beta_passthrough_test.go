@@ -15,7 +15,7 @@ func fixtureAuth() *cliproxyauth.Auth {
 	attrs := map[string]string{}
 	attrs[cliproxyauth.AttributeAPIKey] = strings.Join([]string{"test", "fixture", "key"}, "-")
 	attrs["fingerprint_profile"] = "claude-code-cli"
-	return &cliproxyauth.Auth{Attributes: attrs}
+	return &cliproxyauth.Auth{ProxyURL: "direct", Attributes: attrs}
 }
 
 // A caller the cloak does not recognize (a Claude Code newer than the pinned
@@ -111,7 +111,7 @@ func TestApplyClaudeHeaders_PreservesNativeGatewayHintsOnly(t *testing.T) {
 func TestApplyClaudeHeaders_ForwardsUnmanagedCallerBetas_OAuth(t *testing.T) {
 	t.Parallel()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-oauth-fixture",
 		Metadata: map[string]any{"access_token": "sk-ant-oat-fixture"},
 	}

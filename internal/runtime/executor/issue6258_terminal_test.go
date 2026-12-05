@@ -47,7 +47,7 @@ func issue6258Executor(t *testing.T, provider, baseURL string) (context.Context,
 	t.Helper()
 	ctx := t.Context()
 	cfg := &config.Config{RequestRetry: 1}
-	auth := &cliproxyauth.Auth{ID: t.Name(), Attributes: map[string]string{"api_key": "test-key", "base_url": baseURL}}
+	auth := &cliproxyauth.Auth{ID: t.Name(), ProxyURL: "direct", Attributes: map[string]string{"api_key": "test-key", "base_url": baseURL}}
 	switch provider {
 	case "gemini":
 		return ctx, NewGeminiExecutor(cfg), auth

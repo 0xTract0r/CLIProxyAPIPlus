@@ -214,7 +214,7 @@ func applyPatchIdentityExecutor(t *testing.T, transport string, source [][]byte)
 		wsExec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
 		exec = wsExec
 	}
-	auth := &cliproxyauth.Auth{ID: t.Name(), Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: exec.Identifier(), Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
 	return exec, auth
 }
 
