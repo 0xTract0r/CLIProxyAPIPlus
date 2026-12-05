@@ -483,3 +483,14 @@ request-log-archive	reader-regression	symbol	^func TestRequestLogArchiveReadAndL
 # Codex client catalog: synthesized non-GPT models (claude-*, grok-*, ...) must stay selectable in API-key mode even when the upstream remote gpt-5.5 template says supported_in_api=false.
 codex-client-catalog	non-template-supported-in-api	pattern	entry\["supported_in_api"\] = true	internal/client/codex/models/models.go
 codex-client-catalog	non-template-supported-in-api-regression	symbol	^func TestCodexClientModelsResponse_NonTemplateModelsSupportedInAPI\(	internal/client/codex/models/models_test.go
+
+# === R5-1b: claude invalid_grant 终态分类 + retain-aware reauth 升级守护(2) ===
+# 补硬:上游同步曾静默把 claude 账号的 refresh-token-death invalid_grant(如 Anthropic 的
+#   "Refresh token not found or invalid")漏判成可重试,导致死 refresh token 被 5 分钟循环重试(烧号);
+#   且 reauth_required 升级被做成无条件触发+只落磁盘不落内存,既误伤仍有有效 access_token 的号
+#   (破坏 9812b1e76 retain),又让内存态与磁盘态背离。两条断言 anchor 住:① isTerminalRefreshGrantMessage
+#   里把该 Anthropic 死 token 措辞纳入终态(漏了它 claude 就回退成循环重试烧号);② conductor_refresh.go
+#   的 reauth 升级门控仍是"终态 && 非禁用 && 非401 && 无任何 access_token"(漏了 authAccessToken=="" 门
+#   就会把仍有有效/过期 access_token 的 retain 号也 escalate 掉)。仅靠符号存在性发现不了措辞被删或门控被放宽。
+反关联-刷新终态分类	anthropic死refresh_token措辞判终态	pattern	"refresh token not found or invalid"	sdk/cliproxy/auth/conductor_cooldown.go
+反关联-刷新终态分类	reauth升级retain-aware门控	pattern	terminalRefresh && !isDisabled && !unauthorized && authAccessToken\(current\) == ""	sdk/cliproxy/auth/conductor_refresh.go

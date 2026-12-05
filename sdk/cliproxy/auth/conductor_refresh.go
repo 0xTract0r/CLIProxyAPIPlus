@@ -1926,43 +1926,14 @@ func (m *Manager) refreshAuthForRequestAtVersion(ctx context.Context, id, failed
 				if current.RenewalEventAt.IsZero() {
 					current.RenewalEventAt = now
 				}
-				// MERGE-REVIEW: fork #163/#164 terminal reauth escalation threaded into upstream's
-				// terminal-refresh branch. A terminal refresh failure (refresh token reused /
-				// invalid_grant / revoked) cannot recover by retrying the same token, so persist the
-				// durable reauth_required metadata lock (read by isReauthRequiredMetadata / RefreshDisabled
-				// to stop the auto-refresh loop from hammering a dead token across restarts) and emit the
-				// one-click reauth alert. markRefreshReauthRequiredWithReason also rewrites transient
-				// Status/NextRefreshAfter, but upstream's scheduling chain below re-derives those; only the
-				// metadata lock is meant to survive. NOTE for reviewer: this universal escalation blocks a
-				// credential whose access token is still valid (upstream's "retain active credential" branch
-				// below), matching the fork's stricter anti-烧号 stance over upstream's keep-serving nuance.
-				if code, ok := terminalRefreshAuthError(err); ok {
-					logEntryWithRequestID(ctx).WithFields(log.Fields{
-						"auth_ref":       current.ID,
-						"provider":       current.Provider,
-						"error_code":     code,
-						"cred_fp":        refreshTokenFingerprintFromMetadata(current.Metadata),
-						"instance_id":    processInstanceID(),
-						"classification": classifyTerminalRefreshFailure(code),
-					}).Error("terminal refresh failure: reauth required")
-					alertFields := log.Fields{
-						"auth_ref":       current.ID,
-						"provider":       current.Provider,
-						"error_code":     code,
-						"instance_id":    processInstanceID(),
-						"classification": classifyTerminalRefreshFailure(code),
-					}
-					alertMessage := "reauth required: credential locked, manual re-authentication needed"
-					if strings.EqualFold(strings.TrimSpace(current.Provider), "claude") {
-						if reauthURL := reauthAlertURL(current.ID); reauthURL != "" {
-							alertFields["reauth_url"] = reauthURL
-							alertMessage = "reauth required: credential locked, generate a fresh sign-in link via " + reauthURL
-						}
-					}
-					logEntryWithRequestID(ctx).WithFields(alertFields).Warn(alertMessage)
-					current.markRefreshReauthRequiredWithReason(now, code)
-					reauthSnapshot = current.Clone()
-				}
+				// Fork #163/#164 terminal reauth escalation is applied AFTER the scheduling chain
+				// below (see the escalateReauth block before m.auths[id] = current). It is deferred
+				// so it can see hasValidAccessToken / the access-token partition the scheduling chain
+				// computes: the durable reauth_required lock must only fire for a credential with no
+				// usable token left (anti-烧号), never for one whose access token is still valid
+				// (fork 9812b1e76 retain) or merely expired-but-present (which stays the lighter
+				// "unauthorized (refresh token invalid)" state, #7596). Deferring it also lets the
+				// reauth_required display win the in-memory record instead of being re-derived away.
 			} else if authHasAnyRejectedRefreshPartition(current) {
 				// Preserve existing terminal sign-in requirement from the other partition
 				// when a healthy partition encounters a transient refresh failure.
@@ -2100,6 +2071,54 @@ func (m *Manager) refreshAuthForRequestAtVersion(ctx context.Context, id, failed
 
 				if !current.Unavailable {
 					log.Warnf("credential refresh failed for %s (%s): %s; retaining active credential as access token is unexpired", current.Provider, current.ID, sanitizedRefreshErr.Message)
+				}
+			}
+			// Fork #163/#164 terminal reauth escalation (deferred from the terminal-refresh branch
+			// above). Escalate to the durable reauth_required lock ONLY when the credential has no
+			// usable access token left AND the refresh grant is terminally rejected (reused /
+			// non-401 invalid_grant, via terminalRefreshAuthError):
+			//   - access token still valid -> retained above (terminalRefresh retain branch), never
+			//     escalated (fork 9812b1e76 keep-serving).
+			//   - access token present but expired -> left as "unauthorized (refresh token invalid)"
+			//     by the scheduling chain, not promoted to reauth_required (#7596 keeps the lighter
+			//     state for a credential that still carried a serving access token).
+			//   - no access token at all -> fully unusable, so escalate: persist the reauth_required
+			//     lock and stop the auto-refresh loop from hammering a dead token across restarts
+			//     (#164 anti-烧号).
+			// A plain 401 refresh failure stays "unauthorized" (unauthorized guard). Doing this after
+			// the scheduling chain makes the reauth_required state win the in-memory record m.auths[id]
+			// so it matches the persisted reauthSnapshot (RefreshDisabled / GetByID read the lock).
+			// Edge-triggered: once RefreshDisabled() is true a later auto-refresh short-circuits before
+			// here, so the #163 reauth alert fires once per real terminal event.
+			if terminalRefresh && !isDisabled && !unauthorized && authAccessToken(current) == "" {
+				if code, ok := terminalRefreshAuthError(err); ok {
+					logEntryWithRequestID(ctx).WithFields(log.Fields{
+						"auth_ref":       current.ID,
+						"provider":       current.Provider,
+						"error_code":     code,
+						"cred_fp":        refreshTokenFingerprintFromMetadata(current.Metadata),
+						"instance_id":    processInstanceID(),
+						"classification": classifyTerminalRefreshFailure(code),
+					}).Error("terminal refresh failure: reauth required")
+					alertFields := log.Fields{
+						"auth_ref":       current.ID,
+						"provider":       current.Provider,
+						"error_code":     code,
+						"instance_id":    processInstanceID(),
+						"classification": classifyTerminalRefreshFailure(code),
+					}
+					alertMessage := "reauth required: credential locked, manual re-authentication needed"
+					if strings.EqualFold(strings.TrimSpace(current.Provider), "claude") {
+						if reauthURL := reauthAlertURL(current.ID); reauthURL != "" {
+							alertFields["reauth_url"] = reauthURL
+							alertMessage = "reauth required: credential locked, generate a fresh sign-in link via " + reauthURL
+						}
+					}
+					logEntryWithRequestID(ctx).WithFields(alertFields).Warn(alertMessage)
+					current.markRefreshReauthRequiredWithReason(now, code)
+					reauthSnapshot = current.Clone()
+					shouldReschedule = false
+					shouldUnschedule = true
 				}
 			}
 			m.auths[id] = current

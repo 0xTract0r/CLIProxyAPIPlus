@@ -4041,6 +4041,11 @@ func isTerminalRefreshGrantMessage(message string) bool {
 		"refresh_token_expired",
 		// Anthropic returns {"error": "invalid_grant", "error_description": "Refresh token expired"}.
 		"refresh token expired",
+		// Anthropic also returns {"error":"invalid_grant","error_description":"Refresh token not found or invalid"}
+		// when the refresh token has been rotated/revoked. Like the expired phrasing this is a
+		// refresh-token-death signal and must be terminal for every OAuth provider (claude included),
+		// unlike a generic invalid_grant "Bad Request" which stays a retryable transient failure (#7596).
+		"refresh token not found or invalid",
 		"refresh_token_invalidated",
 		"token_revoked",
 		"invalid_client",
