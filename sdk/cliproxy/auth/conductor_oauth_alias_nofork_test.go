@@ -4434,6 +4434,8 @@ func TestManager_Issue7360_Shape2_CooldownRecordedBeforeAliasMappingMigratesToTa
 	t.Run("execute-before-alias-mapping", func(t *testing.T) {
 		const authID = "auth-issue7360-shape2-exec"
 		manager := NewManager(nil, nil, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		manager.scheduler.setGlobalProxyConfigured(true)
 		executor := &stub429CooldownExecutor{id: provider, retryAfter: time.Hour}
 		manager.RegisterExecutor(executor)
 
@@ -4505,6 +4507,8 @@ func TestManager_Issue7360_Shape2_CooldownRecordedBeforeAliasMappingMigratesToTa
 	t.Run("preexisting-alias-cooldown-with-only-lowercase-model-registered", func(t *testing.T) {
 		const authID = "auth-issue7360-shape2-preexisting"
 		manager := NewManager(nil, nil, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		manager.scheduler.setGlobalProxyConfigured(true)
 		executor := &stub429CooldownExecutor{id: provider, retryAfter: time.Hour}
 		manager.RegisterExecutor(executor)
 
@@ -4584,6 +4588,8 @@ func TestManager_Issue7360_Shape2_CooldownRecordedBeforeAliasMappingMigratesToTa
 	t.Run("inflight-alias-request-completes-after-alias-mapping", func(t *testing.T) {
 		const authID = "auth-issue7360-shape2-inflight"
 		manager := NewManager(nil, nil, nil)
+		// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		manager.scheduler.setGlobalProxyConfigured(true)
 
 		startedCh := make(chan struct{})
 		releaseCh := make(chan struct{})
