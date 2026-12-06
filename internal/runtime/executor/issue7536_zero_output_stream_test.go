@@ -53,7 +53,7 @@ func TestIssue7536_AntigravitySignatureOnlyZeroOutputWithoutFinishReasonFails502
 				}))
 				defer server.Close()
 
-				auth := &cliproxyauth.Auth{
+				auth := &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       "ag-7536-" + variant.name + "-" + format.String(),
 					Provider: "antigravity",
 					Metadata: map[string]any{
@@ -132,7 +132,7 @@ func TestIssue7536_AntigravityLeadingSignatureOnlyFollowedByVisibleContentSuccee
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "ag-7536-follow-ok",
 		Provider: "antigravity",
 		Metadata: map[string]any{

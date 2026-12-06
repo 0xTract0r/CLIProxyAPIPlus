@@ -620,7 +620,8 @@ func TestClaudeExecutor_ClaudeCodeCLIFingerprintStreamMatchesWirePolicy(t *testi
 		Cloak:              &config.CloakConfig{Mode: "always"},
 	}}}
 	auth := &cliproxyauth.Auth{
-		ID: "claude-code-cli-stream",
+		ProxyURL: "direct",
+		ID:       "claude-code-cli-stream",
 		Attributes: map[string]string{
 			"api_key":             "key-claude-code-cli-stream",
 			"base_url":            server.URL,

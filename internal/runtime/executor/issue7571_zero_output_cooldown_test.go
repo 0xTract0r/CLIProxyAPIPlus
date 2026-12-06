@@ -65,7 +65,7 @@ func TestIssue7571_GeminiFamilyZeroOutputCarriesTransientTransportAndSkipsCooldo
 		defer server.Close()
 
 		exec := NewAntigravityExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID:       "ag-issue7571-unit",
 			Provider: "antigravity",
 			Metadata: map[string]any{
@@ -243,7 +243,7 @@ func TestIssue7571_GeminiFamilyZeroOutputCarriesTransientTransportAndSkipsCooldo
 		}()
 
 		exec := NewAIStudioExecutor(&config.Config{}, "aistudio", relay)
-		auth := &cliproxyauth.Auth{ID: authID, Provider: "aistudio"}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: authID, Provider: "aistudio"}
 
 		_, errExec := exec.Execute(context.Background(), auth, cliproxyexecutor.Request{
 			Model:   "gemini-4-argon",
@@ -291,7 +291,7 @@ func TestIssue7571_GeminiFamilyZeroOutputCarriesTransientTransportAndSkipsCooldo
 		manager.RegisterExecutor(NewAntigravityExecutor(cfg))
 
 		model := "gemini-4-hydrogen-issue7571-mgr"
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ProxyURL: "direct",
 			ID:       "ag-issue7571-mgr",
 			Provider: "antigravity",
 			Status:   cliproxyauth.StatusActive,
@@ -365,7 +365,7 @@ func TestIssue7571_GeminiFamilyZeroOutputCarriesTransientTransportAndSkipsCooldo
 			manager.RegisterExecutor(exec)
 
 			model := "gemini-4-hydrogen"
-			auth := &cliproxyauth.Auth{
+			auth := &cliproxyauth.Auth{ProxyURL: "direct",
 				ID:       "ag-issue7571-grounding",
 				Provider: "antigravity",
 				Status:   cliproxyauth.StatusActive,
@@ -552,7 +552,7 @@ func TestIssue7571_GeminiFamilyZeroOutputCarriesTransientTransportAndSkipsCooldo
 			exec := NewAIStudioExecutor(&config.Config{}, "aistudio", relay)
 			manager := cliproxyauth.NewManager(nil, &cliproxyauth.RoundRobinSelector{}, nil)
 			manager.RegisterExecutor(exec)
-			auth := &cliproxyauth.Auth{ID: authID, Provider: "aistudio", Status: cliproxyauth.StatusActive}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: authID, Provider: "aistudio", Status: cliproxyauth.StatusActive}
 			if _, errReg := manager.Register(context.Background(), auth); errReg != nil {
 				t.Fatalf("Register() error = %v", errReg)
 			}

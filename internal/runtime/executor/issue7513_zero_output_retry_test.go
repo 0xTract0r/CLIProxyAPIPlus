@@ -75,7 +75,7 @@ func TestIssue7513_AntigravityZeroOutputAbnormalFinishReturns502BeforeBootstrap(
 					}))
 					defer server.Close()
 
-					auth := &cliproxyauth.Auth{
+					auth := &cliproxyauth.Auth{ProxyURL: "direct",
 						ID:       "ag-" + t.Name(),
 						Provider: "antigravity",
 						Metadata: map[string]any{
@@ -162,7 +162,7 @@ func TestIssue7513_AntigravityLeadingEmptyAndSplitUsageZeroOutputReturns502Witho
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "antigravity",
 		Metadata: map[string]any{
@@ -219,7 +219,7 @@ func issue7513GeminiOrVertexExecutor(t *testing.T, provider, baseURL, authID str
 	t.Helper()
 	ctx := t.Context()
 	cfg := &config.Config{}
-	auth := &cliproxyauth.Auth{ID: authID, Attributes: map[string]string{"api_key": "test-key", "base_url": baseURL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: authID, Attributes: map[string]string{"api_key": "test-key", "base_url": baseURL}}
 	switch provider {
 	case "gemini":
 		auth.Provider = "gemini"
@@ -429,7 +429,7 @@ func TestIssue7513_AIStudioZeroOutputAbnormalFinishReturns502BeforeBootstrap(t *
 				})
 
 				exec := NewAIStudioExecutor(&config.Config{}, "aistudio", relay)
-				auth := &cliproxyauth.Auth{ID: authID, Provider: "aistudio"}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: authID, Provider: "aistudio"}
 
 				_, errExec := exec.Execute(context.Background(), auth, cliproxyexecutor.Request{
 					Model:   "gemini-4-argon",
@@ -504,7 +504,7 @@ func TestIssue7513_ZeroOutputGuardsPreserveValidContentAndToolCalls(t *testing.T
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "antigravity",
 		Metadata: map[string]any{
@@ -562,7 +562,7 @@ func TestIssue7513_AntigravityPostThinkingZeroOutputEmitsTerminalError(t *testin
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "antigravity",
 		Metadata: map[string]any{
@@ -638,7 +638,7 @@ func TestIssue7513_PostThinkingSplitUsageClaudeEmitsBlockStopAndError(t *testing
 			if provider == "antigravity" {
 				model = "gemini-4-hydrogen"
 				exec = NewAntigravityExecutor(&config.Config{})
-				auth = &cliproxyauth.Auth{
+				auth = &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       "split-ag-" + t.Name(),
 					Provider: "antigravity",
 					Metadata: map[string]any{
@@ -650,7 +650,7 @@ func TestIssue7513_PostThinkingSplitUsageClaudeEmitsBlockStopAndError(t *testing
 				}
 			} else {
 				exec = NewGeminiExecutor(&config.Config{})
-				auth = &cliproxyauth.Auth{
+				auth = &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:         "split-gem-" + t.Name(),
 					Provider:   "gemini",
 					Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL},
@@ -728,7 +728,7 @@ func TestIssue7513_EarlyPreliminaryUsageDoesNotLoseFinalUsageOnZeroOutputFailure
 			if provider == "antigravity" {
 				model = "gemini-4-hydrogen"
 				exec = NewAntigravityExecutor(&config.Config{})
-				auth = &cliproxyauth.Auth{
+				auth = &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       "prelim-ag-" + t.Name(),
 					Provider: "antigravity",
 					Metadata: map[string]any{
@@ -740,7 +740,7 @@ func TestIssue7513_EarlyPreliminaryUsageDoesNotLoseFinalUsageOnZeroOutputFailure
 				}
 			} else {
 				exec = NewGeminiExecutor(&config.Config{})
-				auth = &cliproxyauth.Auth{
+				auth = &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:         "prelim-gem-" + t.Name(),
 					Provider:   "gemini",
 					Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL},
@@ -805,7 +805,7 @@ func TestIssue7513_EmptyFunctionCallPlaceholderReturns502(t *testing.T) {
 			var auth *cliproxyauth.Auth
 			if provider == "antigravity" {
 				exec = NewAntigravityExecutor(&config.Config{})
-				auth = &cliproxyauth.Auth{
+				auth = &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:       "empty-fc-ag-" + t.Name(),
 					Provider: "antigravity",
 					Metadata: map[string]any{
@@ -817,7 +817,7 @@ func TestIssue7513_EmptyFunctionCallPlaceholderReturns502(t *testing.T) {
 				}
 			} else {
 				exec = NewGeminiExecutor(&config.Config{})
-				auth = &cliproxyauth.Auth{
+				auth = &cliproxyauth.Auth{ProxyURL: "direct",
 					ID:         "empty-fc-gem-" + t.Name(),
 					Provider:   "gemini",
 					Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL},
@@ -903,7 +903,7 @@ func TestIssue7513_PartialVisibleTextWithAbnormalFinishIsPreserved(t *testing.T)
 				var auth *cliproxyauth.Auth
 				if provider == "antigravity" {
 					exec = NewAntigravityExecutor(&config.Config{})
-					auth = &cliproxyauth.Auth{
+					auth = &cliproxyauth.Auth{ProxyURL: "direct",
 						ID:       "partial-ag-" + t.Name(),
 						Provider: "antigravity",
 						Metadata: map[string]any{
@@ -915,7 +915,7 @@ func TestIssue7513_PartialVisibleTextWithAbnormalFinishIsPreserved(t *testing.T)
 					}
 				} else {
 					exec = NewGeminiExecutor(&config.Config{})
-					auth = &cliproxyauth.Auth{
+					auth = &cliproxyauth.Auth{ProxyURL: "direct",
 						ID:         "partial-gem-" + t.Name(),
 						Provider:   "gemini",
 						Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL},
@@ -985,7 +985,7 @@ func TestIssue7513_ThoughtChunkStreamsSynchronouslyBeforeNextChunkForTTFT(t *tes
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "antigravity",
 		Metadata: map[string]any{
@@ -1047,7 +1047,7 @@ func TestIssue7513_ZeroOutputAbnormalFinishDoesNotCommitReasoningReplay(t *testi
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "antigravity",
 		Metadata: map[string]any{
@@ -1136,7 +1136,7 @@ func TestIssue7513_AIStudioMixedStreamChunkAndHTTPResp(t *testing.T) {
 		}()
 
 		exec := NewAIStudioExecutor(&config.Config{}, "aistudio", relay)
-		auth := &cliproxyauth.Auth{ID: authID, Provider: "aistudio"}
+		auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: authID, Provider: "aistudio"}
 		streamRes, errStream := exec.ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{
 			Model:   "gemini-4-argon",
 			Payload: issue7513RequestPayload(format, "gemini-4-argon", true),

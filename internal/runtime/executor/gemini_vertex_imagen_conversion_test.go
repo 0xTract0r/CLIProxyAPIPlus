@@ -66,6 +66,11 @@ func TestGeminiVertexImagenPathsUsePredictProtocol(t *testing.T) {
 			ctx := context.Background()
 			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "vertex"}
 			if tt.authMode == "api_key" {
+				// api_key mode egresses over a real socket with no context roundtripper,
+				// so declare direct outbound intent to satisfy the T041 egress gate. The
+				// service_account branch below injects its own context roundtripper and must
+				// NOT carry a proxy sentinel (it bypasses the gate via the explicit transport).
+				auth.ProxyURL = "direct"
 				auth.Attributes = map[string]string{"api_key": "test-key", "base_url": server.URL}
 			} else {
 				var serviceAccount map[string]any
@@ -161,7 +166,7 @@ func TestGeminiVertexImagenPayloadRulesRemainFinal(t *testing.T) {
 	defer server.Close()
 
 	exec := NewGeminiVertexExecutor(cfg)
-	auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "vertex", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "vertex", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
 	req := cliproxyexecutor.Request{Model: "imagen-3.0-generate-002", Payload: []byte(requestBody)}
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini, ResponseFormat: sdktranslator.FormatGemini, OriginalRequest: []byte(requestBody)}
 	if _, errExecute := exec.Execute(context.Background(), auth, req, opts); errExecute != nil {

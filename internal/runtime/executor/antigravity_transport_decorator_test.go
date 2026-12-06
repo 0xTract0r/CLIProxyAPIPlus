@@ -100,6 +100,7 @@ func TestExecutorAttemptDecoratorObservesTranslatedPayloadAndStatusWithoutReques
 	}
 	exec := NewOpenAICompatExecutor("openai-compat", cfg)
 	auth := &coreauth.Auth{
+		ProxyURL: "direct",
 		ID:       "compat-decorator-test",
 		Provider: "openai-compat",
 		Attributes: map[string]string{

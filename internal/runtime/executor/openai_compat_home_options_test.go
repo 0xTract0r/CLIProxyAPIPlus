@@ -21,7 +21,7 @@ import (
 )
 
 func TestHomeV8PromptCacheKey(t *testing.T) {
-	auth := &cpaauth.Auth{Provider: "compat", Attributes: map[string]string{"compat_name": "compat", "provider_key": "compat", "api_key": "fixture", "base_url": "https://example.test", "support_prompt_cache_key": "true"}, Metadata: map[string]any{"credential_options": map[string]any{"support-prompt-cache-key": true}}}
+	auth := &cpaauth.Auth{ProxyURL: "direct", Provider: "compat", Attributes: map[string]string{"compat_name": "compat", "provider_key": "compat", "api_key": "fixture", "base_url": "https://example.test", "support_prompt_cache_key": "true"}, Metadata: map[string]any{"credential_options": map[string]any{"support-prompt-cache-key": true}}}
 	for _, home := range []bool{false, true} {
 		cfg := &config.Config{}
 		cfg.Home.Enabled = home
@@ -57,7 +57,7 @@ func TestHomeV8CompatOptionsReachUpstream(t *testing.T) {
 	cfg.Home.Enabled = true
 	e := NewOpenAICompatExecutor("home-compat", cfg)
 	for _, enabled := range []bool{true, false, true} {
-		auth := &cpaauth.Auth{Provider: "home-compat", Attributes: map[string]string{"compat_name": "home-compat", "api_key": "fixture", "base_url": server.URL + "/v1"}, Metadata: map[string]any{"credential_options": map[string]any{
+		auth := &cpaauth.Auth{ProxyURL: "direct", Provider: "home-compat", Attributes: map[string]string{"compat_name": "home-compat", "api_key": "fixture", "base_url": server.URL + "/v1"}, Metadata: map[string]any{"credential_options": map[string]any{
 			"support-prompt-cache-key": enabled,
 			"models":                   []any{map[string]any{"name": "upstream", "use-max-completion-tokens": enabled}},
 		}}}
@@ -101,7 +101,7 @@ func TestHomeV8PromptCacheOverrideAndFallback(t *testing.T) {
 			}
 			tc.attrs["compat_name"] = "compat"
 			e := NewOpenAICompatExecutor("compat", cfg)
-			auth := &cpaauth.Auth{Provider: "compat", Attributes: tc.attrs, Metadata: tc.metadata}
+			auth := &cpaauth.Auth{ProxyURL: "direct", Provider: "compat", Attributes: tc.attrs, Metadata: tc.metadata}
 			result, err := e.applyPromptCacheKey(context.Background(), auth, translator.FromString("openai"), "model", cpaexecutor.Request{Payload: []byte(`{"prompt_cache_key":"cache"}`)}, cpaexecutor.Options{}, []byte(`{"model":"model"}`))
 			if err != nil {
 				t.Fatal(err)
@@ -160,7 +160,7 @@ func TestHomeCompatOptionsUseSelectedRoute(t *testing.T) {
 					if !enabled {
 						modalities, otherModalities = otherModalities, modalities
 					}
-					auth := &cpaauth.Auth{ID: "fixture", Provider: "home-compat", Prefix: "tenant", Attributes: map[string]string{
+					auth := &cpaauth.Auth{ProxyURL: "direct", ID: "fixture", Provider: "home-compat", Prefix: "tenant", Attributes: map[string]string{
 						"compat_name": "home-compat", "provider_key": "home-compat", "api_key": "fixture", "base_url": server.URL + "/v1", "auth_kind": "apikey",
 					}, Metadata: map[string]any{"credential_options": map[string]any{"models": []config.OpenAICompatibilityModel{
 						{Name: "upstream", Alias: "alias-a", UseMaxCompletionTokens: !enabled, InputModalities: otherModalities},
