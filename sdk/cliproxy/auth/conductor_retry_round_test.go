@@ -135,7 +135,12 @@ func TestExecuteRetryRoundCredentialWindows(t *testing.T) {
 			manager := NewManager(nil, nil, nil)
 			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
 			manager.scheduler.setGlobalProxyConfigured(true)
-			manager.SetRetryConfig(3, 0, 0)
+			// maxRetryCredentials 显式设为凭证数（3），隔离本用例要验的 per-credential retry-round
+			// window（request_retry=N → 参与 N+1 轮）与正交的跨凭证熔断上限。传 0 会落到生产默认
+			// DefaultMaxRetryCredentials=2（a8ac0c20↔HEAD 一致），每轮只试 2 个号从而截断窗口。
+			// 跨凭证熔断上限由 TestExecuteRetryRoundMaxCredentialsAgesSkippedAuths 专门覆盖；
+			// home 变体 TestExecuteHomeRetryRoundCredentialWindows 已用同样的 cap=3。
+			manager.SetRetryConfig(3, 0, 3)
 			executor := &retryRoundCallExecutor{identifier: "retry-round-test"}
 			manager.RegisterExecutor(executor)
 			registerRetryRoundLocalAuths(t, manager, "retry-round-test", "retry-round-model", map[string]int{
