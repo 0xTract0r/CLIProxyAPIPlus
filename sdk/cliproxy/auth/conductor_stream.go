@@ -872,6 +872,13 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 					didRefreshOnUnauthorized = true
 					execCtx = m.newUpstreamAttemptContext(execCtx)
 					execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
+					// Issue7734 回归修复（errStream 分支，同 d3abf02ed 的 bootstrap 分支同构）：retry 的 send()
+					// 经 startAttempt(modelCtx) 复用 modelCtx 携带的 upstream attempt tracker（共享指针）。pre-refresh
+					// 的 MarkUpstreamAttempt 已把该 tracker 标记，若不为 post-refresh 重置，post-refresh 的本地失败/
+					// 空流会被 markUpstreamExecutionAttemptFromContext 误判为"已达上游"，从而不回退到 pre-refresh 的
+					// errStream（丢失真实上游失败与 X-Trace-Id 等可观测性 headers）。上面对 execCtx 的重置不生效
+					// （send 读 modelCtx），故这里给 modelCtx 也装一个全新 tracker。
+					modelCtx = m.newUpstreamAttemptContext(modelCtx)
 					executionSeq = m.nextExecutionSeq()
 					accessToken = authAccessTokenForRequest(execCtx, auth, execOpts.Headers)
 					activeAuth.Store(auth)

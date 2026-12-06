@@ -602,6 +602,95 @@ func TestIssue7734_Bootstrap401RefreshUsesPostRefreshOutcome(t *testing.T) {
 	}
 }
 
+// TestIssue7734_ErrStreamDirect401RefreshLocalFailureFallsBackToPreRefresh covers
+// the errStream (direct stream-call-error) refresh branch, the sibling of the
+// bootstrap leak fixed in d3abf02ed. A direct 401 from ExecuteStream triggers a
+// token refresh; the post-refresh retry then fails *locally* (never reaching an
+// upstream transport boundary). Because send() reads modelCtx and the pre-refresh
+// attempt marked modelCtx's shared upstream-attempt tracker, failing to reset
+// modelCtx before the retry makes the post-refresh local failure look like a real
+// upstream attempt. That wrongly prefers the post-refresh local error over the
+// pre-refresh 401 (losing the real upstream failure + its observability headers).
+// With modelCtx reset, the post-refresh local failure falls back to the pre-refresh
+// 401. Two subcases exercise the two distinct fallback sites (the direct errStream
+// branch and the empty-stream handling), both of which depend on the reset.
+func TestIssue7734_ErrStreamDirect401RefreshLocalFailureFallsBackToPreRefresh(t *testing.T) {
+	const (
+		provider = "issue7734-errstream-401"
+		model    = "issue7734-errstream-401-model"
+	)
+
+	preRefresh401 := &Error{HTTPStatus: http.StatusUnauthorized, Code: "unauthorized", Message: "pre-refresh direct 401"}
+
+	cases := []struct {
+		name          string
+		postRefreshFn func(ctx context.Context) (*cliproxyexecutor.StreamResult, error)
+	}{
+		{
+			name: "post-refresh local stream-start failure",
+			postRefreshFn: func(_ context.Context) (*cliproxyexecutor.StreamResult, error) {
+				return nil, errors.New("post-refresh local failure before upstream")
+			},
+		},
+		{
+			name: "post-refresh local empty stream",
+			postRefreshFn: func(_ context.Context) (*cliproxyexecutor.StreamResult, error) {
+				ch := make(chan cliproxyexecutor.StreamChunk)
+				close(ch)
+				return &cliproxyexecutor.StreamResult{Headers: http.Header{"X-Trace-Id": {"post-refresh-local-empty"}}, Chunks: ch}, nil
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(nil, nil, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
+			m.SetRetryConfig(0, 0, 0)
+			registerIssue7734Auth(t, m, "cred-errstream-"+t.Name(), provider, "expired-token", model)
+
+			exec := &issue7734Executor{
+				identifier: provider,
+				streamFn: func(ctx context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options, call int) (*cliproxyexecutor.StreamResult, error) {
+					if call == 0 {
+						// Direct stream-start 401 that reached upstream.
+						cliproxyexecutor.MarkUpstreamAttempt(ctx)
+						return nil, preRefresh401
+					}
+					// Post-refresh failure that never reaches upstream (no MarkUpstreamAttempt).
+					return tc.postRefreshFn(ctx)
+				},
+			}
+			m.RegisterExecutor(exec)
+
+			streamRes, errStream := m.ExecuteStream(context.Background(), []string{provider}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{Stream: true})
+
+			finalErr := errStream
+			if finalErr == nil && streamRes != nil && streamRes.Chunks != nil {
+				for chunk := range streamRes.Chunks {
+					if chunk.Err != nil {
+						finalErr = chunk.Err
+						break
+					}
+				}
+			}
+			if finalErr == nil {
+				t.Fatal("ExecuteStream() produced neither a direct error nor a chunk error")
+			}
+			if !errors.Is(finalErr, preRefresh401) {
+				t.Fatalf("surfaced error = %v, want pre-refresh 401 %v (post-refresh local failure must not win)", finalErr, preRefresh401)
+			}
+			if got := statusCodeFromError(finalErr); got != http.StatusUnauthorized {
+				t.Fatalf("statusCodeFromError(finalErr) = %d, want 401 (pre-refresh)", got)
+			}
+			if got := exec.RefreshCalls(); got != 1 {
+				t.Fatalf("RefreshCalls() = %d, want 1", got)
+			}
+		})
+	}
+}
+
 // TestIssue7734_ExecuteStreamPreservesBootstrapAcrossRetryRounds verifies that
 // the outer ExecuteStream retry loop keeps an earlier round's *streamBootstrapError
 // and headers rather than overwriting preferredUpstreamErr with a later round's
