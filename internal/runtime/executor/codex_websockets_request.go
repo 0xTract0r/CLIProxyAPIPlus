@@ -171,6 +171,15 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 		betaHeader = codexResponsesWebsocketBetaHeaderValue
 	}
 	headers.Set("OpenAI-Beta", betaHeader)
+	// MERGE-FIX: restore the upstream synthetic session cloak the native-fidelity merge dropped.
+	// Non-native requests forward (or synthesize) a session_id so the upstream correlates the turn,
+	// exactly as upstream did before the fork. Native responses-lite requests skip the cloak to
+	// preserve fidelity (the native+cloaking block below still strips any inherited session_id).
+	// On a real Mac OS codex identity the anti-corr block just below converts this underscore
+	// session_id into the real lowercase-hyphen session-id, so managed requests stay on-wire faithful.
+	if !nativeRequest {
+		ensureCodexWebsocketSessionHeader(headers, ginHeaders, uuid.NewString())
+	}
 	if strings.Contains(headers.Get("User-Agent"), "Mac OS") {
 		// fork(anticorr): 出站 session 头名对齐真实 codex 的 session-id（小写连字符）。
 		ensureCodexLowerSessionHeader(headers, ginHeaders, uuid.NewString())
