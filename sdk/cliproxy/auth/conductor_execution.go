@@ -1355,6 +1355,11 @@ selectionLoop:
 		execCtx = m.WithAuthTransport(execCtx, auth)
 		execCtx = m.withAntigravityModelState(execCtx, auth)
 		execCtx = contextWithRequestedModelAlias(execCtx, pickOpts, routeModel)
+		// Issue7733：failover 的 withFailoverMatureOnly（及 home 包装）克隆了 pickOpts 的 metadata，
+		// 本轮 selection_id 只写进 pickOpts；随后 execOpts := opts 记录 Result 时会丢失，使按选择隔离的
+		// 用量归属在 failover 结果上缺失。先回填到 opts，让记录的 Result.Options 携带正确的 per-attempt
+		// selection_id（pickOpts===opts 的 first-attempt / count 路径为 no-op；home 已自填也为 no-op）。
+		reattachSchedulerSelectionID(opts.Metadata, pickOpts)
 		execCtx = coreusage.WithSelectionID(execCtx, selectionIDFromOptions(pickOpts))
 		execCtx = m.newUpstreamAttemptContext(execCtx)
 
@@ -1738,6 +1743,11 @@ selectionLoop:
 		execCtx = m.WithAuthTransport(execCtx, auth)
 		execCtx = m.withAntigravityModelState(execCtx, auth)
 		execCtx = contextWithRequestedModelAlias(execCtx, pickOpts, routeModel)
+		// Issue7733：failover 的 withFailoverMatureOnly（及 home 包装）克隆了 pickOpts 的 metadata，
+		// 本轮 selection_id 只写进 pickOpts；随后 execOpts := opts 记录 Result 时会丢失，使按选择隔离的
+		// 用量归属在 failover 结果上缺失。先回填到 opts，让记录的 Result.Options 携带正确的 per-attempt
+		// selection_id（pickOpts===opts 的 first-attempt / count 路径为 no-op；home 已自填也为 no-op）。
+		reattachSchedulerSelectionID(opts.Metadata, pickOpts)
 		execCtx = coreusage.WithSelectionID(execCtx, selectionIDFromOptions(pickOpts))
 		execCtx = m.newUpstreamAttemptContext(execCtx)
 
@@ -2268,6 +2278,11 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 		}
 		execCtx = contextWithRequestedModelAlias(execCtx, pickOpts, routeModel)
+		// Issue7733：failover 的 withFailoverMatureOnly（及 home 包装）克隆了 pickOpts 的 metadata，
+		// 本轮 selection_id 只写进 pickOpts；随后 execOpts := opts 记录 Result 时会丢失，使按选择隔离的
+		// 用量归属在 failover 结果上缺失。先回填到 opts，让记录的 Result.Options 携带正确的 per-attempt
+		// selection_id（pickOpts===opts 的 first-attempt / count 路径为 no-op；home 已自填也为 no-op）。
+		reattachSchedulerSelectionID(opts.Metadata, pickOpts)
 		execCtx = coreusage.WithSelectionID(execCtx, selectionIDFromOptions(pickOpts))
 		if selection != nil {
 			execCtx = coreusage.WithHomeSelection(execCtx, coreusage.HomeSelection{
@@ -3502,6 +3517,20 @@ func contextWithRequestedModelAlias(ctx context.Context, opts cliproxyexecutor.O
 
 func selectionIDFromOptions(opts cliproxyexecutor.Options) string {
 	return stringMetadataValue(opts.Metadata, cliproxyexecutor.SelectionIDMetadataKey)
+}
+
+// reattachSchedulerSelectionID 把本轮 pick 实际使用的 selection_id 回填到记录 Result 用的 dstMeta。
+// Issue7733：failover 时 withFailoverMatureOnly（以及 home 包装）会克隆 pickOpts 的 metadata，
+// scheduler 把本轮 selection_id 写进该克隆而非 opts；随后 execOpts := opts 记录的 Result.Options
+// 就缺少 per-attempt selection_id，使按选择隔离的用量归属在 failover 结果上丢失。first-attempt 时
+// pickOpts 与 opts 共享同一 map，此处为 no-op；仅在确实有 selection_id 时回填，不覆盖已清空状态。
+func reattachSchedulerSelectionID(dstMeta map[string]any, pickOpts cliproxyexecutor.Options) {
+	if dstMeta == nil {
+		return
+	}
+	if sid := selectionIDFromOptions(pickOpts); sid != "" {
+		dstMeta[cliproxyexecutor.SelectionIDMetadataKey] = sid
+	}
 }
 
 func requestedModelAliasFromOptions(opts cliproxyexecutor.Options, fallback string) string {
