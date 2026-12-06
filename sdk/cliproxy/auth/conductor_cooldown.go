@@ -2109,7 +2109,14 @@ func (m *Manager) markWarmupResultOnce(ctx context.Context, result Result) {
 							// （上游给了 RetryAfter 或错误显式是 usage/plan quota）走上游完整处理（shared tail 依赖其
 							// credentialNext/appliedCredQuotaWrap/两层传播变量）。
 							hasRetryAfter := result.RetryAfter != nil && *result.RetryAfter > 0
-							isPlanQuota := hasRetryAfter || resultIndicatesPlanQuota(result.Error)
+							// 当该 model 已有活跃 plan-quota 窗口时，后续无 hint 的裸 429（resultIndicatesPlanQuota=false）
+							// 不是新的 transient 容量拒绝，而是同一配额仍在拒绝：必须走 plan-quota 分支复用既有
+							// deadline/signals（prevStateQuotaActive + !CredentialScope && RetryAfter==nil 复用），不能被
+							// anti-burn 的 transient 分支抹成 1 分钟窗口并翻掉 Exceeded（否则 1 分钟后重试又立刻撞配额=烧号，
+							// 且丢失 seven_day 等 unified 信号）。回归 cb70eacfa 的 hintless-429 reuse；anti-burn 仍只对
+							// 无既有活跃窗口的全新 transient 429 生效（由 TestManagerConnectionPressureTransientRecovery 守护）。
+							hasActiveStateQuotaWindow := state.Quota.Exceeded && state.Quota.NextRecoverAt.After(now)
+							isPlanQuota := hasRetryAfter || resultIndicatesPlanQuota(result.Error) || hasActiveStateQuotaWindow
 							if !isPlanQuota {
 								// Fork anti-burn transient 429: brief cooldown, never flip plan-level quota.
 								if !disableCooling {
