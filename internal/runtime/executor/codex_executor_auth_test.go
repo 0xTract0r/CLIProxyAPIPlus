@@ -1548,6 +1548,11 @@ func TestCodexExecutorCodexClientIgnoresUseSIWC(t *testing.T) {
 			// while non-Codex client uses https://api.openai.com/v1 on the exact same auth.
 			authDefaultBase := auth.Clone()
 			delete(authDefaultBase.Attributes, "base_url")
+			// 本段用注入的 ctx RoundTripper（cliproxy.roundtripper）拦截出站做 URL/凭据
+			// 断言，不做真实直连回环。NewUtlsHTTPClient 仅当 proxy_url 为空时才启用注入的
+			// RoundTripper（源码故意不把 "direct" 归一为空，避免 direct 账号裸 TLS 泄漏），
+			// 故这里把克隆出的 proxy_url 清空；上面各段的 "direct" 哨兵保持不变。
+			authDefaultBase.ProxyURL = ""
 			var capturedURLs []string
 			var capturedAuths []string
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {

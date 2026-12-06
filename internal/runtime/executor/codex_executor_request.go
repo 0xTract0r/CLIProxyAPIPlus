@@ -648,7 +648,35 @@ func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte,
 	return resp, nil
 }
 
+// applyCodexHeaders 保留非 SIWC 的 A-1 Originator 白名单硬化路径（见下方注释）。
+// 现有调用方（ManagedIdentityHeaders 探针、codex image 端点、既有测试）按非 SIWC
+// 处理，行为与历史一致。serving 路径（execute/stream/compact）改调
+// applyCodexHeadersUseSIWC 并显式传入本请求已算出的 useSIWC。
 func applyCodexHeaders(r *http.Request, auth *cliproxyauth.Auth, token string, stream bool, cfg *config.Config, clientHeaders ...http.Header) {
+	applyCodexHeadersUseSIWC(r, auth, false, token, stream, cfg, clientHeaders...)
+}
+
+// applyCodexHeadersUseSIWC 是 codex serving 出站头入口。
+// fork(anticorr C3-SIWC)：SIWC 模式下 body 已按 SIWC 改形，若再带 OAuth
+// account_id（Chatgpt-Account-Id）与 managed Originator，就会把 SIWC token 与
+// OAuth 身份交叉关联 = 封号面。useSIWC 为真时走 SIWC 早返回（对齐 WS 侧
+// applyCodexWebsocketHeaders 的 SIWC 抑制范式），只发 SIWC token / SIWC UA /
+// session 头，不写 Chatgpt-Account-Id 与 Originator；为假时保留非 SIWC 的 A-1
+// Originator 钉死路径不变（真实 OAuth 账号出站仍带 account_id + 钉死 Originator）。
+func applyCodexHeadersUseSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC bool, token string, stream bool, cfg *config.Config, clientHeaders ...http.Header) {
+	if useSIWC {
+		var siwcGinHeaders http.Header
+		if len(clientHeaders) > 0 && clientHeaders[0] != nil {
+			siwcGinHeaders = clientHeaders[0]
+		} else if ginCtx, ok := r.Context().Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
+			siwcGinHeaders = ginCtx.Request.Header
+		}
+		// SIWC 早返回路径设置 Content-Type/Authorization/SIWC UA/session 头并抑制
+		// Chatgpt-Account-Id 与 Originator；复用既有 SIWC 分支，避免重复实现。
+		applyCodexHeadersWithSIWC(r, auth, true, token, stream, cfg, siwcGinHeaders)
+		return
+	}
+
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+token)
 
@@ -958,8 +986,12 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	}
 
 	if useSIWC {
-		if sessionID := strings.TrimSpace(r.Header.Get("Session-Id")); sessionID != "" {
-			r.Header.Del("Session-Id")
+		// serving 路径里 cacheHelperDoc 以大小写保留的小写 "session-id" 写入 session
+		// 头，而 http.Header.Get("Session-Id") 只命中规范大小写，故用大小写无关的
+		// codexSessionHeaderValue 读取，再统一转成 SIWC 出站的 session_id /
+		// X-Client-Request-Id（与真实 SIWC 出站头名对齐）。
+		if sessionID := strings.TrimSpace(codexSessionHeaderValue(r.Header)); sessionID != "" {
+			deleteHeaderCaseInsensitive(r.Header, "session-id")
 			setHeaderCasePreserved(r.Header, "session_id", sessionID)
 			r.Header.Set("X-Client-Request-Id", sessionID)
 		}

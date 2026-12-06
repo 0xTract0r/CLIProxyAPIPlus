@@ -153,7 +153,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	}
 	reporter.SetTranslatedReasoningEffort(upstreamBody, to.String())
 	prepareHeaders := func(request *http.Request) {
-		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
+		applyCodexHeadersUseSIWC(request, auth, useSIWC, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, upstreamModel, upstreamBody, opts.Headers)
 		applyModelHeaderOverrides(request.Header, upstreamModel)
 		alignCodexContentEncoding(request)
