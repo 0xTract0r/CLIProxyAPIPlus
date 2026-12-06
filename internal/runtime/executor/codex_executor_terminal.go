@@ -198,6 +198,12 @@ func codexTerminalFailureStatus(body []byte) int {
 		// request or exhausted plan quota. Reuse transient cooldown scheduling
 		// for subsequent requests without replaying this response's frames.
 		return http.StatusServiceUnavailable
+	// fork(regression-fix C6): not_found/model_not_found 必须在泛化
+	// invalid_request_error→400 之前判定。上游 "model not found" 常以
+	// error.type=invalid_request_error + error.code=model_not_found 下发,
+	// 若 invalid_request_error 分支在前会把它误判成 400,丢掉 404 语义。
+	case errorType == "not_found_error", errorCode == "not_found", errorCode == "model_not_found":
+		return http.StatusNotFound
 	case errorCode == "cyber_policy",
 		errorCode == "cyber_policy_violation",
 		errorCode == "bio_policy",
@@ -207,8 +213,6 @@ func codexTerminalFailureStatus(body []byte) int {
 		errorCode == "image_content_policy_violation",
 		errorType == "invalid_request_error", errorType == "bad_request_error":
 		return http.StatusBadRequest
-	case errorType == "not_found_error", errorCode == "not_found", errorCode == "model_not_found":
-		return http.StatusNotFound
 	case errorType == "authentication_error", errorCode == "invalid_api_key", errorCode == "unauthorized":
 		return http.StatusUnauthorized
 	case errorType == "permission_error", errorCode == "forbidden", errorCode == "permission_denied":
