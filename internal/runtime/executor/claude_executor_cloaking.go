@@ -2825,7 +2825,7 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 		// "never"/"uncloak" already skip; confirmed native already returned above.
 		if helps.IsClaudeCodeClient(clientUserAgent) {
 			policy.Cloak = false
-		} else if !fp.ProfileClaudeCodeCLI && !cloakConfigured && strings.TrimSpace(clientUserAgent) != "" {
+		} else if !fp.ProfileClaudeCodeCLI && !cloakConfigured && strings.TrimSpace(clientUserAgent) != "" && !claudeAuthIsKimiUpstream(auth) {
 			// MERGE-DECISION: a plain delegated api_key (no OAuth/profile, no explicit
 			// cloak config) that carries a FOREIGN, non-claude-cli client identity must
 			// still be cloaked to the native CLI shape so the third-party User-Agent
@@ -2838,6 +2838,14 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 			// to hide and keeps its caller shape instead of acquiring a synthetic claude-cli
 			// system block, matching the documented "other API keys keep the caller shape"
 			// auto semantics and the prompt-cache breakpoint-preservation guards.
+			//
+			// Kimi gate: this foreign-UA cloak-on exists to hide a third-party UA from
+			// ANTHROPIC. A default (non-profile) Kimi request egresses to api.kimi.com, not
+			// Anthropic, so there is nothing to hide and upstream #5047 keeps it caller-owned.
+			// Cloaking it would rebuild the body to the CLI shape and emit a fake
+			// metadata.user_id (injectFakeUserIDDoc) a real Kimi client never sends — the
+			// cross-provider tell the fork avoids. A fingerprint_profile=claude-code-cli Kimi
+			// credential sets fp.ProfileClaudeCodeCLI and is handled by the base policy above.
 			policy.Cloak = true
 		}
 	}
@@ -2926,8 +2934,22 @@ func applyCloakingInternalDoc(
 	// pool path requires an account_uuid that API-key credentials do not have, so non-OAuth
 	// accounts derive the account-scoped synthetic device_id (SyntheticDeviceID) instead.
 	// Both are per-account stable and differ across accounts.
+	//
+	// fork(anticorr) F1 Kimi gate: non-Anthropic delegated providers (a default Kimi
+	// request egresses to api.kimi.com, not Anthropic) must NOT receive the synthetic
+	// metadata.user_id/device_id. The device_id anti-correlation only prevents distinct
+	// ANTHROPIC accounts from sharing one real device_id; Kimi does not use Anthropic's
+	// device tracking, so injecting a Claude synthetic user_id onto a Kimi body serves no
+	// anti-correlation purpose and instead adds a cross-provider identity tell (a real
+	// Kimi client never sends metadata.user_id). Upstream #5047 (fingerprint-profile)
+	// keeps delegated providers caller-owned by default: a default (non-profile) Kimi
+	// request stays untouched here, while a fingerprint_profile=claude-code-cli Kimi
+	// request already has ProfileClaudeCodeCLI=true and takes the full CLI identity via
+	// the pool path (applyClaudeCLIIdentityDoc), not this F1 block. a8ac0c20 predated
+	// #5047 and injected unconditionally; this gate restores correct per-upstream
+	// anti-correlation without weakening the genuine-Anthropic device_id rewrite.
 	deviceIDRewritten := false
-	if !policy.ProfileClaudeCodeCLI {
+	if !policy.ProfileClaudeCodeCLI && !claudeAuthIsKimiUpstream(auth) {
 		deviceIDAuthDir := ""
 		if cfg != nil {
 			deviceIDAuthDir = cfg.AuthDir

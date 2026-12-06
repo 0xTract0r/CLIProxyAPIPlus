@@ -234,6 +234,24 @@ func isKimiMessagesUpstream(auth *cliproxyauth.Auth, endpoint string) bool {
 	return isKimiAPIEndpoint(endpoint)
 }
 
+// claudeAuthIsKimiUpstream reports whether a Claude-format request on this
+// credential will egress to a Kimi Messages endpoint (provider=kimi or an
+// api.kimi.* base_url the Kimi executor set on auth.Attributes before delegating
+// to ClaudeExecutor). Kimi is a delegated NON-Anthropic provider, so Claude identity
+// cloaking must not run for a default (non-fingerprint-profile) request: upstream
+// #5047 keeps delegated providers caller-owned, and the fork anti-correlation device_id
+// only protects distinct ANTHROPIC accounts — a synthetic/fake Claude metadata.user_id
+// on a Kimi body serves no anti-correlation purpose and is itself a cross-provider tell
+// (a real Kimi client never sends it). Both the F1 device_id rewrite and the auto-mode
+// foreign-UA cloak-on branch reuse this gate.
+func claudeAuthIsKimiUpstream(auth *cliproxyauth.Auth) bool {
+	endpoint := ""
+	if auth != nil && auth.Attributes != nil {
+		endpoint = auth.Attributes["base_url"]
+	}
+	return isKimiMessagesUpstream(auth, endpoint)
+}
+
 // stripDefaultKimiClaudeCodeAttribution removes the Claude Code billing/CCH
 // attribution block from a Kimi Messages body when the caller did not opt into
 // the full CLI profile. Kimi treats the block as prompt text, so forwarding it
