@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,27 +19,34 @@ import (
 )
 
 func TestCodexExecutorSIWCRetainsRotatedTokensWhenScopeIsOmitted(t *testing.T) {
-	previousTransport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = previousTransport })
-	cycle := 0
-	http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		if errParse := req.ParseForm(); errParse != nil {
-			t.Fatal(errParse)
+	// The SIWC refresh path uses the strict codex-rs uTLS client, not
+	// http.DefaultTransport; reach the mock through the proxy + auth.openai.com cert
+	// + cert-trust seam so the real uTLS handshake still runs. The handler runs in a
+	// server goroutine, so it records assertions via t.Errorf (never t.Fatal).
+	var cycle atomic.Int64
+	proxyURL, teardown := startCodexOAuthTLSMockWithProxy(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if errParse := r.ParseForm(); errParse != nil {
+			t.Errorf("parse form: %v", errParse)
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
 		}
-		if got, want := req.Form.Get("refresh_token"), fmt.Sprintf("refresh-%d", cycle); got != want {
-			t.Fatalf("submitted refresh token = %q, want saved replacement %q", got, want)
+		c := cycle.Load()
+		if got, want := r.Form.Get("refresh_token"), fmt.Sprintf("refresh-%d", c); got != want {
+			t.Errorf("submitted refresh token = %q, want saved replacement %q", got, want)
 		}
-		cycle++
-		body := fmt.Sprintf(`{"access_token":"access-%d","refresh_token":"refresh-%d","expires_in":3600}`, cycle, cycle)
-		if cycle == 1 {
+		next := cycle.Add(1)
+		body := fmt.Sprintf(`{"access_token":"access-%d","refresh_token":"refresh-%d","expires_in":3600}`, next, next)
+		if next == 1 {
 			doc := ojson.NewDocString(body)
 			if errSet := doc.Set("earliest_refresh_at", 946684800); errSet != nil {
-				t.Fatal(errSet)
+				t.Errorf("set earliest_refresh_at: %v", errSet)
 			}
 			body = doc.String()
 		}
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
-	})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	defer teardown()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "codex.json")
 	const grantedScope = "openid chatgpt.tokens.use.direct"
@@ -57,7 +65,7 @@ func TestCodexExecutorSIWCRetainsRotatedTokensWhenScopeIsOmitted(t *testing.T) {
 	executor := NewCodexExecutor(&config.Config{AuthDir: dir})
 	metadata := initial
 	for wantCycle := 1; wantCycle <= 2; wantCycle++ {
-		auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "codex.json", FileName: "codex.json", Provider: "codex", Metadata: metadata}
+		auth := &cliproxyauth.Auth{ProxyURL: proxyURL, ID: "codex.json", FileName: "codex.json", Provider: "codex", Metadata: metadata}
 		if _, errRefresh := executor.Refresh(cliproxyauth.WithForceRefresh(context.Background()), auth); errRefresh != nil {
 			t.Fatalf("renewal %d: %v", wantCycle, errRefresh)
 		}

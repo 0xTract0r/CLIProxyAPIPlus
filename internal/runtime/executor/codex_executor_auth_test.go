@@ -3,7 +3,6 @@ package executor
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
@@ -47,7 +46,10 @@ func makeTestCodexRefreshJWT(planType, accountID string) string {
 func startCodexMockOAuthServers(t *testing.T, idToken string) (proxyURL string, teardown func()) {
 	t.Helper()
 
-	mockAuthServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The refresh path presents the real strict codex-rs uTLS ClientHello; it does
+	// NOT use http.DefaultTransport. Reach the self-signed mock through the proxy +
+	// auth.openai.com cert + the cert-trust seam instead (fingerprint preserved).
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		respBody := map[string]any{
 			"access_token":  "new-mock-access-token",
 			"refresh_token": "new-mock-refresh-token",
@@ -57,62 +59,8 @@ func startCodexMockOAuthServers(t *testing.T, idToken string) (proxyURL string, 
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(respBody)
-	}))
-
-	mockProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodConnect {
-			hijacker, ok := w.(http.Hijacker)
-			if !ok {
-				http.Error(w, "Hijacking not supported", http.StatusInternalServerError)
-				return
-			}
-			clientConn, clientBuf, errHijack := hijacker.Hijack()
-			if errHijack != nil {
-				return
-			}
-			destConn, errDial := net.Dial("tcp", mockAuthServer.Listener.Addr().String())
-			if errDial != nil {
-				_, _ = clientConn.Write([]byte("HTTP/1.1 503 Service Unavailable\r\n\r\n"))
-				_ = clientConn.Close()
-				return
-			}
-			if _, errWrite := clientConn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); errWrite != nil {
-				_ = destConn.Close()
-				_ = clientConn.Close()
-				return
-			}
-			var clientReader io.Reader = clientConn
-			if clientBuf != nil && clientBuf.Reader != nil {
-				clientReader = clientBuf.Reader
-			}
-			go func() {
-				defer func() { _ = destConn.Close() }()
-				defer func() { _ = clientConn.Close() }()
-				_, _ = io.Copy(destConn, clientReader)
-			}()
-			go func() {
-				defer func() { _ = destConn.Close() }()
-				defer func() { _ = clientConn.Close() }()
-				_, _ = io.Copy(clientConn, destConn)
-			}()
-			return
-		}
-		http.Error(w, "proxy only supports CONNECT", http.StatusBadRequest)
-	}))
-
-	// Allow self-signed cert for the mock TLS server in HTTP transport
-	origTransport := http.DefaultTransport
-	http.DefaultTransport = &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}
-
-	teardown = func() {
-		http.DefaultTransport = origTransport
-		mockProxy.Close()
-		mockAuthServer.Close()
-	}
-
-	return mockProxy.URL, teardown
+	})
+	return startCodexOAuthTLSMockWithProxy(t, handler)
 }
 
 func TestCodexExecutorRefresh_MissingPlanTypeDefaultsToFree(t *testing.T) {
@@ -319,7 +267,7 @@ func TestCodexExecutorRefresh_EmptyAttributesSnapshotIsolation(t *testing.T) {
 func startDualCodexAndSIWCMockOAuthServer(t *testing.T, idToken string, failSIWC *bool) (proxyURL string, outerCount *int, siwcCount *int, teardown func()) {
 	t.Helper()
 	var oCount, sCount int
-	mockAuthServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -349,59 +297,11 @@ func startDualCodexAndSIWCMockOAuthServer(t *testing.T, idToken string, failSIWC
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
-
-	mockProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodConnect {
-			hijacker, ok := w.(http.Hijacker)
-			if !ok {
-				http.Error(w, "Hijacking not supported", http.StatusInternalServerError)
-				return
-			}
-			clientConn, clientBuf, errHijack := hijacker.Hijack()
-			if errHijack != nil {
-				return
-			}
-			destConn, errDial := net.Dial("tcp", mockAuthServer.Listener.Addr().String())
-			if errDial != nil {
-				_, _ = clientConn.Write([]byte("HTTP/1.1 503 Service Unavailable\r\n\r\n"))
-				_ = clientConn.Close()
-				return
-			}
-			if _, errWrite := clientConn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); errWrite != nil {
-				_ = destConn.Close()
-				_ = clientConn.Close()
-				return
-			}
-			var clientReader io.Reader = clientConn
-			if clientBuf != nil && clientBuf.Reader != nil {
-				clientReader = clientBuf.Reader
-			}
-			go func() {
-				defer func() { _ = destConn.Close() }()
-				defer func() { _ = clientConn.Close() }()
-				_, _ = io.Copy(destConn, clientReader)
-			}()
-			go func() {
-				defer func() { _ = destConn.Close() }()
-				defer func() { _ = clientConn.Close() }()
-				_, _ = io.Copy(clientConn, destConn)
-			}()
-			return
-		}
-		http.Error(w, "proxy only supports CONNECT", http.StatusBadRequest)
-	}))
-
-	origTransport := http.DefaultTransport
-	http.DefaultTransport = &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}
-	teardown = func() {
-		http.DefaultTransport = origTransport
-		mockProxy.Close()
-		mockAuthServer.Close()
-	}
-	return mockProxy.URL, &oCount, &sCount, teardown
+	})
+	// Same rationale as startCodexMockOAuthServers: reach the mock through the
+	// proxy + auth.openai.com cert + cert-trust seam, not http.DefaultTransport.
+	proxyURL, teardown = startCodexOAuthTLSMockWithProxy(t, handler)
+	return proxyURL, &oCount, &sCount, teardown
 }
 
 func TestCodexExecutorRefreshSelectiveAndDual(t *testing.T) {
@@ -1789,6 +1689,11 @@ func TestCodexMockOAuthProxyPreservesBufferedClientHello(t *testing.T) {
 		if !ok || baseTransport == nil {
 			t.Fatal("expected *http.Transport as DefaultTransport")
 		}
+		// Restore the shared default transport's dialer afterwards: the mock helpers
+		// no longer swap out http.DefaultTransport, so mutating it here would leak
+		// into later tests without this cleanup.
+		previousDial := baseTransport.DialContext
+		t.Cleanup(func() { baseTransport.DialContext = previousDial })
 		baseTransport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			rawConn, errDial := (&net.Dialer{}).DialContext(ctx, network, addr)
 			if errDial != nil {

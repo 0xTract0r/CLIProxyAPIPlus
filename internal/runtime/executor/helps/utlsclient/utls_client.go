@@ -2,6 +2,7 @@ package utlsclient
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
@@ -144,6 +145,16 @@ type utlsRoundTripper struct {
 	// config flag is on; codex never sets it. Default false preserves the exact
 	// current Go net/http header ordering/casing.
 	replayClaudeHeaderOrder bool
+	// rootCAs, when non-nil, overrides the certificate-verification trust anchor
+	// used by handshake() (tls.Config.RootCAs). It is set ONLY by the OAuth refresh
+	// constructor and ONLY from the test-only testOnlyRefreshRootCAs seam, so tests
+	// can trust a self-signed mock that legitimately presents the upstream OAuth
+	// hostname's certificate. Production leaves it nil, so handshake() uses the
+	// host's system root store with full chain + hostname verification unchanged.
+	// It affects ONLY post-handshake certificate trust; the ClientHello spec
+	// (codex-rs JA3 e4d448cd / claude-cli) is built from the preset and is wholly
+	// independent of RootCAs, so the on-wire fingerprint is never altered.
+	rootCAs *x509.CertPool
 }
 
 func newUtlsRoundTripper(proxyURL string, clientHello tls.ClientHelloID) *utlsRoundTripper {
@@ -377,6 +388,14 @@ func (t *utlsRoundTripper) handshake(ctx context.Context, host, addr string, cli
 	}
 
 	tlsConfig := &tls.Config{ServerName: host, InsecureSkipVerify: t.insecure}
+	// Test-only trust-anchor override (nil in production => system root store).
+	// Only the OAuth refresh constructor can populate t.rootCAs, and only from the
+	// testOnlyRefreshRootCAs seam. This affects certificate trust ONLY; the
+	// ClientHello built by ApplyPreset below is unchanged, so the fingerprint is
+	// identical whether or not the override is set.
+	if t.rootCAs != nil {
+		tlsConfig.RootCAs = t.rootCAs
+	}
 	tlsConn := tls.UClient(rawConn, tlsConfig, tls.HelloCustom)
 	if errApply := tlsConn.ApplyPreset(spec); errApply != nil {
 		_ = rawConn.Close()
@@ -1009,6 +1028,11 @@ func NewOAuthRefreshUtlsHTTPClient(proxyURL string, profileID string, timeout ti
 		utlsRT = newUtlsRoundTripper(proxyURL, clientHello)
 	}
 	utlsRT.customSpecID = codexCustomSpecID(effectiveProfileID)
+	// Test-only cert-trust seam: nil in production (system roots, full
+	// verification). Set ONLY by tests via SetOAuthRefreshRootCAsForTest so refresh
+	// can reach a self-signed mock without weakening strict uTLS or altering the
+	// ClientHello. See oauth_refresh_test_seam.go.
+	utlsRT.rootCAs = testOnlyRefreshRootCAs
 
 	client := &http.Client{
 		Transport: &oauthRefreshRoundTripper{
