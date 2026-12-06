@@ -406,7 +406,31 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 				}
 			}
 		} else {
-			for chunk := range remaining {
+			for remaining != nil {
+				var chunk cliproxyexecutor.StreamChunk
+				var ok bool
+				if ctx != nil {
+					// Issue7741：上游停滞期间调用方取消时，裸 `for range remaining` 会永久阻塞在
+					// <-remaining，永远走不到 defer close(out)，导致 out 永不关闭。改为 ctx 感知读：
+					// 优先取已就绪块（上游错误与取消同时到达时仍经 emit→记账保留 RetryAfter 冷却），
+					// 否则在 ctx.Done() 时异步丢弃剩余块并收尾（close(out) 经 defer 触发）。
+					select {
+					case chunk, ok = <-remaining:
+					default:
+						select {
+						case <-ctx.Done():
+							discardStreamChunks(remaining)
+							return
+						case chunk, ok = <-remaining:
+						}
+					}
+				} else {
+					chunk, ok = <-remaining
+				}
+				if !ok {
+					remaining = nil
+					break
+				}
 				if !emit(chunk) {
 					if ctx != nil && ctx.Err() != nil {
 						// 调用方已取消：异步丢弃剩余块，避免被停滞的上游阻塞收尾。
