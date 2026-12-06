@@ -52,6 +52,8 @@ func testManagerSavedFieldsPublished(t *testing.T, saveErr error) {
 			ctx := context.Background()
 			hook := &savedFieldsHook{}
 			manager := NewManager(&enrichingAuthStore{err: saveErr}, nil, hook)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			input := &Auth{ID: "saved-fields", Provider: "audit", Status: StatusActive, Metadata: map[string]any{"type": "audit"}}
 			var returned *Auth
 			var err error
@@ -145,6 +147,8 @@ func testManagerSavedFieldsConcurrentLifecycle(t *testing.T, saveErr error) {
 					release := func() { releaseOnce.Do(func() { close(store.release) }) }
 					defer release()
 					manager := NewManager(store, nil, nil)
+					// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+					manager.scheduler.setGlobalProxyConfigured(true)
 					input := &Auth{ID: "saved-fields", Provider: "audit", Status: StatusActive, Label: "old", Metadata: map[string]any{"type": "audit"}}
 					if operation == "Update" {
 						var errRegister error
