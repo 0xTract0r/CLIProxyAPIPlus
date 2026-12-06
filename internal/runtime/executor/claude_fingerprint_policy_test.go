@@ -1568,8 +1568,30 @@ func TestClaudeExecutor_GlobalDisableClaudeCloakModePreservesConfirmedCallerIden
 	if got := ojson.GetBytes(seenBody, "system.1.text").String(); got != claudeCodeCLIIdentity {
 		t.Fatalf("system.1.text = %q, want preserved caller CLI identity", got)
 	}
-	if got := ojson.GetBytes(seenBody, "metadata.user_id").String(); got != userID {
-		t.Fatalf("metadata.user_id = %q, want preserved %q", got, userID)
+	// The global cloak kill switch (DisableClaudeCloakMode) disables ONLY the CLI
+	// fingerprint cloak — the system-prompt / billing rebuild and CLI-disguise asserted
+	// above — exactly as documented on config.DisableClaudeCloakMode ("disguises requests
+	// as the official Claude Code CLI and replaces the system prompt"; defaults every
+	// credential to cloak "never"). It does NOT disable the fork F1 per-account device_id
+	// anti-correlation rewrite, which runs before the cloak gate and also applies to a
+	// genuine claude-cli client (a8ac0c20 rewrote device_id unconditionally). Preserving
+	// the caller's raw device_id when cloak is off would leak the real device across
+	// distinct upstream accounts — the cross-account correlation F1 exists to prevent.
+	// So account_uuid and session_id stay caller-owned, but device_id egresses as the
+	// per-account synthetic value.
+	outboundUserID := ojson.GetBytes(seenBody, "metadata.user_id").String()
+	if got := ojson.Get(outboundUserID, "account_uuid").String(); got != "11111111-2222-4333-8444-555555555555" {
+		t.Fatalf("metadata.user_id account_uuid = %q, want caller account_uuid preserved", got)
+	}
+	if got := ojson.Get(outboundUserID, "session_id").String(); got != sessionID {
+		t.Fatalf("metadata.user_id session_id = %q, want caller session_id preserved", got)
+	}
+	outboundDeviceID := ojson.Get(outboundUserID, "device_id").String()
+	if outboundDeviceID == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("device_id NOT rewritten: caller sentinel reached the wire; the F1 anti-correlation rewrite must stay independent of the cloak kill switch")
+	}
+	if want := helps.SyntheticDeviceID("", auth, "sk-ant-api03-global-disable-passthrough"); outboundDeviceID != want {
+		t.Fatalf("device_id = %q, want per-account synthetic %q (F1 rewrite independent of DisableClaudeCloakMode)", outboundDeviceID, want)
 	}
 	if got := claudeFingerprintHeaderValue(seenHeaders, "X-App"); got != "cli" {
 		t.Fatalf("X-App = %q, want preserved cli", got)
