@@ -26,7 +26,7 @@ func codexStreamChunks(t *testing.T, stream string, buffered bool) []string {
 	cfg.Codex.StreamBootstrapBuffering = buffered
 	executor := NewCodexExecutor(cfg)
 	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", codexAllocationTransport{stream: stream})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{"api_key": "test"}}
 	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"model":"gpt-5.4","input":"hello"}`)},
 		cliproxyexecutor.Options{Stream: true, SourceFormat: sdktranslator.FormatOpenAIResponse})
 	if err != nil {
@@ -104,7 +104,7 @@ func TestCodexExecuteNonStreamReadsAnEventSplitAcrossDataLines(t *testing.T) {
 	stream := "event: response.completed\r\ndata: " + completed[:cut] + "\r\ndata: " + completed[cut:] + "\r\n\r\n"
 	executor := NewCodexExecutor(&config.Config{})
 	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", codexAllocationTransport{stream: stream})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{"api_key": "test"}}
 	resp, err := executor.Execute(ctx, auth, cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"model":"gpt-5.4","input":"hello"}`)},
 		cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
 	if err != nil {
@@ -198,7 +198,7 @@ func TestCodexExecuteStreamSplitHandshakeExceedingLineBudgetReleasesBootstrapWit
 	cfg.Codex.StreamBootstrapBuffering = true
 	executor := NewCodexExecutor(cfg)
 	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", codexAllocationTransport{stream: stream.String()})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{"api_key": "test"}}
 	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"model":"gpt-5.4","input":"hello"}`)},
 		cliproxyexecutor.Options{Stream: true, SourceFormat: sdktranslator.FormatOpenAIResponse})
 	if err != nil {
@@ -243,7 +243,7 @@ func TestCodexExecuteStreamEventExceedsBudgetWhileAssemblingReleasesStream(t *te
 	cfg.Codex.StreamBootstrapBuffering = true
 	executor := NewCodexExecutor(cfg)
 	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", codexAllocationTransport{stream: stream.String()})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{"api_key": "test"}}
 	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"model":"gpt-5.4","input":"hello"}`)},
 		cliproxyexecutor.Options{Stream: true, SourceFormat: sdktranslator.FormatOpenAIResponse})
 	if err != nil {
@@ -399,7 +399,7 @@ func TestCodexExecuteStreamMixedFramingCommentInsideSplitEventCountsBudget(t *te
 	cfg.Codex.StreamBootstrapBuffering = true
 	executor := NewCodexExecutor(cfg)
 	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", codexAllocationTransport{stream: stream.String()})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{"api_key": "test"}}
 	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"model":"gpt-5.4","input":"hello"}`)},
 		cliproxyexecutor.Options{Stream: true, SourceFormat: sdktranslator.FormatOpenAIResponse})
 	if err != nil {
@@ -436,7 +436,7 @@ func TestCodexExecuteStreamEventExceedsByteBudgetWhileAssemblingReleasesStream(t
 	cfg.Codex.StreamBootstrapBuffering = true
 	executor := NewCodexExecutor(cfg)
 	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", codexAllocationTransport{stream: stream.String()})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{"api_key": "test"}}
 	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"model":"gpt-5.4","input":"hello"}`)},
 		cliproxyexecutor.Options{Stream: true, SourceFormat: sdktranslator.FormatOpenAIResponse})
 	if err != nil {

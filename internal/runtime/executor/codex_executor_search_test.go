@@ -16,7 +16,7 @@ import (
 )
 
 func codexSearchDualPartitionAuth() *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{ProxyURL: "direct",
+	return &cliproxyauth.Auth{ProxyURL: "",
 		ID:       "codex-dual-partition",
 		Provider: "codex",
 		Metadata: map[string]any{

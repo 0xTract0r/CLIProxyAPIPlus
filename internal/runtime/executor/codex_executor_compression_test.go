@@ -28,7 +28,7 @@ func codexCompressionConfig() *config.Config {
 }
 
 func codexCompressionAuth() *cliproxyauth.Auth {
-	return &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"access_token": "test-oauth"}}
+	return &cliproxyauth.Auth{ProxyURL: "", Metadata: map[string]any{"access_token": "test-oauth"}}
 }
 
 func codexCompressionPayload() []byte {
