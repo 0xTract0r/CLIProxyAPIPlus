@@ -621,10 +621,14 @@ func TestCodexExecutorStandardResponsesInjectsImageGenerationWithoutReasoningAnd
 					wantEffort: "medium",
 				},
 				{
-					name:        "payload_conditional_exist_prompt_cache_key_sets_reasoning_effort_skips_auto_injection",
-					model:       "gpt-6-astra",
-					sourceFmt:   sdktranslator.FormatOpenAIResponse,
-					payload:     `{"model":"gpt-6-astra","input":"hello"}`,
+					name:      "payload_conditional_exist_prompt_cache_key_sets_reasoning_effort_skips_auto_injection",
+					model:     "gpt-6-astra",
+					sourceFmt: sdktranslator.FormatOpenAIResponse,
+					// fork(anticorr item6): HTTP serving (FormatOpenAIResponse) 刻意不从
+					// session metadata 兜底派生 prompt_cache_key。客户端自带 prompt_cache_key
+					// 合法且会被透传，Exist 规则据此命中。sess metadata 对该路径的
+					// prompt_cache_key 不参与，保留仅用于覆盖 session 处理。
+					payload:     `{"model":"gpt-6-astra","prompt_cache_key":"client-provided-key","input":"hello"}`,
 					reqMetadata: map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: "sess-prompt-cache-7384"},
 					cfg: config.Config{
 						Payload: config.PayloadConfig{
