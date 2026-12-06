@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -21,8 +20,9 @@ import (
 )
 
 // codexStreamLineScanner is the minimal line-scanning contract shared by the bootstrap
-// CodexSSEScanner (reused when buffering released the stream) and the plain bufio.Scanner used by
-// the non-buffering default path, so the streaming goroutine can read from either.
+// CodexSSEScanner (reused when buffering released the stream) and the fresh CodexSSEScanner used by
+// the non-buffering default path, so the streaming goroutine can read from either and both assemble
+// an event the upstream split across several "data:" lines.
 type codexStreamLineScanner interface {
 	Scan() bool
 	Bytes() []byte
@@ -509,9 +509,14 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// mid-turn backfills the completion with items collected before the handoff.
 		streamScanner := codexStreamLineScanner(scanner)
 		if !buffering {
-			freshScanner := bufio.NewScanner(io.TeeReader(httpResp.Body, reporter.ContentEventObserver()))
-			freshScanner.Buffer(nil, 52_428_800) // 50MB
-			streamScanner = freshScanner
+			// Use the SSE-assembling scanner (not a plain bufio line scanner) so the
+			// non-buffering default path also joins an event the upstream split across
+			// several "data:" lines into one event, exactly as the buffered bootstrap
+			// path does. A plain line scanner would emit each fragment on its own and
+			// cut a split response.completed at its first fragment. The scanner never
+			// advanced during the non-buffering handshake, so a fresh one over
+			// httpResp.Body reads from the stream start with its own content observer.
+			streamScanner = helps.NewCodexSSEScanner(ctx, io.TeeReader(httpResp.Body, reporter.ContentEventObserver()), 52_428_800) // 50MB
 		}
 		// cyberPolicyRecorded 保证同一 ExecuteStream 调用内只对 cyber_policy 计数一次
 		// （response 端常见会先发 type=error，紧接着 type=response.failed）。
