@@ -47,7 +47,8 @@ func newTrafficManager(t *testing.T) (*coreauth.Manager, *afterSaveStore, string
 	store.SetBaseDir(dir)
 	manager := coreauth.NewManager(store, nil, nil)
 	path := filepath.Join(dir, trafficAuthID)
-	if errWrite := os.WriteFile(path, []byte(`{"type":"claude","email":"a@b.c","prefix":"pfx-1"}`), 0o600); errWrite != nil {
+	// 预置 first_production_at：fork 的首次成功落盘特性不应在 no-op 保存断言里写盘。
+	if errWrite := os.WriteFile(path, []byte(`{"type":"claude","email":"a@b.c","prefix":"pfx-1","account_scheduling":{"first_production_at":"2026-01-01T00:00:00Z"}}`), 0o600); errWrite != nil {
 		t.Fatal(errWrite)
 	}
 	if _, errRegister := manager.Register(context.Background(), readTrafficSnapshot(t, path, "old-model")); errRegister != nil {
