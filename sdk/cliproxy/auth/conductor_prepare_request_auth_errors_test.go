@@ -184,6 +184,8 @@ func TestPrepareRequestAuthInvalidRequestStopsRotation(t *testing.T) {
 	}
 	manager := NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	registerPrepareAuths(t, manager, model, nil)
 
 	_, errExecute := manager.Execute(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})

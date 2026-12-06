@@ -293,6 +293,8 @@ func TestClaudeThreadOwnerUnavailableReturnsThreadNotFound(t *testing.T) {
 			msgID := "msg_thread_" + uuid.NewString()
 
 			manager := NewManager(nil, &RoundRobinSelector{}, nil)
+			// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			manager.scheduler.setGlobalProxyConfigured(true)
 			manager.SetRetryConfig(0, 0, 0)
 			owner, other := registerClaudeThreadTestAuths(t, manager, caller, model)
 
@@ -398,6 +400,8 @@ func TestClaudeThreadCreateStillRotatesPastRateLimitedCredential(t *testing.T) {
 	caller := t.Name() + "-" + uuid.NewString()
 
 	manager := NewManager(nil, &RoundRobinSelector{}, nil)
+	// 声明出站意图：测试账号未设 proxy_url，声明全局代理兜底放行 T041 出站闸（非弱化闸）
+	manager.scheduler.setGlobalProxyConfigured(true)
 	manager.SetRetryConfig(0, 0, 0)
 	first, second := registerClaudeThreadTestAuths(t, manager, caller, model)
 

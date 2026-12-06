@@ -161,6 +161,8 @@ func TestIssue6865_RequestScoped401_Refreshable_NoRefreshOrSameCredentialRetry(t
 		}
 		m := NewManager(nil, nil, nil)
 		m.SetConfig(cfg)
+		// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 
 		auth := &Auth{
 			ID:         "issue6865-refreshable-stop",
@@ -222,6 +224,8 @@ func TestIssue6865_RequestScoped401_Refreshable_NoRefreshOrSameCredentialRetry(t
 		}
 		m := NewManager(nil, nil, nil)
 		m.SetConfig(cfg)
+		// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+		m.scheduler.setGlobalProxyConfigured(true)
 
 		auth := &Auth{
 			ID:         "issue6865-refreshable-paths",
@@ -322,6 +326,8 @@ func TestIssue6865_RequestScoped401_ForceCooldown_CoolsWithoutRejectingOrRefresh
 			}
 			m := NewManager(nil, nil, nil)
 			m.SetConfig(cfg)
+			// 声明出站意图：SetConfig 会按 cfg.ProxyURL 重置闸状态,故在其后声明全局代理兜底放行 T041 出站闸（非弱化闸）
+			m.scheduler.setGlobalProxyConfigured(true)
 
 			authID := "issue6865-force-cooldown-only-" + action
 			auth := &Auth{
