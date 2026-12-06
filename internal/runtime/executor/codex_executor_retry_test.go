@@ -125,9 +125,9 @@ func TestParseCodexRetryAfterQuotaLayouts(t *testing.T) {
 			{name: "absolute reset wins", body: `{"type":"usage_limit_reached","resets_at":1700000300,"resets_in_seconds":1}`, want: 5 * time.Minute},
 			{name: "expired absolute reset falls back", body: `{"type":"usage_limit_reached","resets_at":1699999940,"resets_in_seconds":77}`, want: 77 * time.Second},
 			{name: "type matching agrees with quota classification", body: `{"type":" USAGE_LIMIT_REACHED ","resets_in_seconds":30}`, want: 30 * time.Second},
-			{name: "missing reset", body: `{"type":"usage_limit_reached"}`},
-			{name: "expired reset", body: `{"type":"usage_limit_reached","resets_at":1699999940}`},
-			{name: "nonpositive reset", body: `{"type":"usage_limit_reached","resets_at":0,"resets_in_seconds":-1}`},
+			{name: "missing reset (falls back to default cooldown)", body: `{"type":"usage_limit_reached"}`, want: defaultUsageLimitRetryAfter},
+			{name: "expired reset (falls back to default cooldown)", body: `{"type":"usage_limit_reached","resets_at":1699999940}`, want: defaultUsageLimitRetryAfter},
+			{name: "nonpositive reset (falls back to default cooldown)", body: `{"type":"usage_limit_reached","resets_at":0,"resets_in_seconds":-1}`, want: defaultUsageLimitRetryAfter},
 			{name: "transient limit", body: `{"type":"rate_limit_error","resets_in_seconds":30}`},
 		} {
 			t.Run(layout+"/"+test.name, func(t *testing.T) {

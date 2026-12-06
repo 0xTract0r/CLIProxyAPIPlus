@@ -91,6 +91,10 @@ func TestCodexExecutorRoutingHintCarriesRequestedTier(t *testing.T) {
 			if tc.apiKey {
 				auth = codexAPIKeyTestAuth(server.URL)
 			}
+			// 生产语义：账号 fast_models 是 fast 的唯一权威，客户端 speed:fast 只在账号放行时才升 priority。
+			if tc.payload == fastClaude || tc.payload == aliasedClaude {
+				auth.Attributes["fast_models"] = "*"
+			}
 			executor := NewCodexExecutor(&config.Config{})
 			model := tc.model
 			if model == "" {
