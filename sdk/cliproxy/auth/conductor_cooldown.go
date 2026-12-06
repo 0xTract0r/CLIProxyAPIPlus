@@ -3739,6 +3739,29 @@ func resultErrorFromError(err error) *Error {
 		if resultErr.Code == "" || resultErr.Code == transientTransportErrorCode {
 			resultErr.Code = transientTransportErrorCode
 		}
+	case statusCodeFromError(err) == http.StatusTooManyRequests &&
+		!resultIndicatesPlanQuota(resultErr) &&
+		errorBodyHasPositiveQuotaClassification(err):
+		// Body-only positive-quota 429 reconciliation. A 429 whose Error()/Code text
+		// does NOT itself signal quota, but whose ResponseBody() carries a positive
+		// quota classification code (credential_quota / model_cooldown /
+		// usage_limit_reached / quota_exceeded, see errorBodyHasPositiveQuotaClassification),
+		// is genuine plan-quota exhaustion rather than a transient capacity blip.
+		// Surface a plan-quota code so MarkResult's 429 handling (resultIndicatesPlanQuota)
+		// records a quota cooldown — matching the Codex continuity gate entry
+		// (isPositiveQuotaRejectionError -> errorBodyHasPositiveQuotaClassification),
+		// which already reads the body. Without this the two paths disagree: the gate
+		// admits the account as a quota-recovery candidate while MarkResult cools it as
+		// a brief transient, so the candidate filter (isQuotaCooldownBlock) finds nothing
+		// and the original 429 is re-raised — and in production the credential re-burns
+		// on the next retry one minute later. This is deliberately the LAST switch arm
+		// and additionally gated on !resultIndicatesPlanQuota(resultErr), so every
+		// skip-cooldown / transient / credential-scoped / request-scoped classification
+		// above keeps precedence and every 429 that already signals quota in its
+		// Error()/Code text is left byte-identical.
+		if resultErr.Code == "" {
+			resultErr.Code = "quota_exceeded"
+		}
 	}
 	return resultErr
 }
