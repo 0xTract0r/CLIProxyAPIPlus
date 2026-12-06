@@ -2966,9 +2966,41 @@ func applyCloakingInternalDoc(
 	// even after a higher version was observed — the fork a8ac0c20 resolved billingVersion
 	// from the high-water and passed it into applyCloaking.
 	billingVersion := helps.DefaultClaudeVersion(cfg)
-	billingIncomingHeaders := resolveIncomingClaudeHeaders(ctx, helps.IncomingHeadersFromContext(ctx))
-	if highWaterVersion := resolveClaudeDeviceProfileForRequest(ctx, auth, apiKey, billingIncomingHeaders, cfg).VersionString(); highWaterVersion != "" {
-		billingVersion = highWaterVersion
+	// fork(anticorr): UA/billing self-consistency — when the account carries a saved
+	// managed User-Agent header (non-structured credential), that saved header is
+	// AUTHORITATIVE for the OUTBOUND UA version: applyClaudeManagedHeaders restores it
+	// over the device-profile floor/high-water, so the outbound UA egresses at the saved
+	// version (e.g. 2.1.77). The body billing cc_version must match THAT same version, or
+	// a saved-managed 2.1.77 UA ships with a 2.1.321 floor cc_version — the one-account-
+	// two-versions de-anon tell. The production baseline (a8ac0c20) resolved the cloak
+	// billingVersion via resolveClaudeBillingVersion, which reads this saved managed
+	// header FIRST; the v8 reintegration inlined only the high-water branch and dropped
+	// that priority. Restore the saved-managed-header precedence here (same predicate as
+	// resolveClaudeBillingVersion / the outbound UA path). This fixes ONLY the billing↔UA
+	// self-consistency; the global floor defaultClaudeFingerprintUserAgent is untouched.
+	savedManagedVersion, savedManagedOK := "", false
+	if auth != nil && !cliproxyauth.HasStructuredAccountSettingsMetadata(auth) {
+		savedManagedVersion, savedManagedOK = helps.ClaudeVersionFromUserAgent(claudeManagedHeaderValue(auth, "User-Agent"))
+	}
+	if savedManagedOK {
+		billingVersion = savedManagedVersion
+	} else {
+		// fork(anticorr) #5: the cloaked system-block billing cc_version must egress at
+		// the per-account device-profile HIGH-WATER version, not the frozen baseline. Resolve
+		// it through resolveClaudeDeviceProfileForRequest — the SAME per-request memoized
+		// resolution the outbound UA uses (applyClaudeHeadersWithNativeProfile's stabilized
+		// cloaked branch) — so the body cc_version and the UA version draw one shared V and
+		// never diverge. Memoization also keeps it to a SINGLE ResolveClaudeDeviceProfile
+		// observation per request: resolving twice would record/floor-up twice and drop the
+		// cross-request high-water. VersionString() is empty only when no profile resolves, in
+		// which case we keep the frozen default. The merge had frozen this to
+		// helps.DefaultClaudeVersion(cfg), so a cloaked request emitted the floor cc_version
+		// even after a higher version was observed — the fork a8ac0c20 resolved billingVersion
+		// from the high-water and passed it into applyCloaking.
+		billingIncomingHeaders := resolveIncomingClaudeHeaders(ctx, helps.IncomingHeadersFromContext(ctx))
+		if highWaterVersion := resolveClaudeDeviceProfileForRequest(ctx, auth, apiKey, billingIncomingHeaders, cfg).VersionString(); highWaterVersion != "" {
+			billingVersion = highWaterVersion
+		}
 	}
 	workload := getWorkloadFromContext(ctx)
 

@@ -202,6 +202,11 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 #   floor 常量。行为由 claude_executor_test.go TestClaudeExecutor_AgentSDKEntrypointWithStrongSignalsUsesCLICloak 守护。
 反关联-UA计费会话自洽	cloak-legacy-floor-entrypoint	pattern	cloakEntrypoint = parseEntrypointFromUA\(cfg, helps\.DefaultClaudeFingerprintUserAgent\(cfg\)\)	internal/runtime/executor/claude_executor_cloaking.go
 反关联-UA计费会话自洽	DefaultClaudeFingerprintUserAgent-floor取值器	symbol	^func DefaultClaudeFingerprintUserAgent\(	internal/runtime/executor/helps/claude_device_profile.go
+# Item3a:账号存 saved managed User-Agent 时该头权威决定出站 UA 版本(applyClaudeManagedHeaders
+#   把它盖到 floor 上),故 cloak billing cc_version 必须优先取 saved 版本(复刻生产基线 a8ac0c20
+#   resolveClaudeBillingVersion 的 saved-header 优先),否则 2.1.77 UA 配 2.1.321 floor cc_version=
+#   一个账号两版本 tell。不改全局 floor。由 TestClaudeExecutor_AlignsBillingVersionWithSavedManagedUserAgent 守护。
+反关联-UA计费会话自洽	cloak-saved-managed-billing-version优先	pattern	savedManagedVersion, savedManagedOK = helps\.ClaudeVersionFromUserAgent\(claudeManagedHeaderValue\(auth, "User-Agent"\)\)	internal/runtime/executor/claude_executor_cloaking.go
 
 # === fork 自定义模块/反关联支撑文件存在性(19) ===
 fork文件-amp模块	internal/api/modules/amp/	file	-	internal/api/modules/amp
