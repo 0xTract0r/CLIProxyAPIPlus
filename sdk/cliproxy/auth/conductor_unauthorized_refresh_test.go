@@ -411,6 +411,8 @@ func TestManager_ConcurrentUnauthorized_BarrierExecutionPreservesTerminalState(t
 	primary := &Auth{
 		ID:       "aa-primary",
 		Provider: "codex",
+		// 声明出站意图：测试账号未设 proxy_url，用 direct 哨兵声明直连出站放行 T041 出站闸（非弱化闸）
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token":  "stale-access-token",
 			"refresh_token": "primary-refresh-token",
@@ -420,6 +422,8 @@ func TestManager_ConcurrentUnauthorized_BarrierExecutionPreservesTerminalState(t
 	backup := &Auth{
 		ID:       "bb-backup",
 		Provider: "codex",
+		// 声明出站意图：测试账号未设 proxy_url，用 direct 哨兵声明直连出站放行 T041 出站闸（非弱化闸）
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token":  "backup-access-token",
 			"refresh_token": "backup-refresh-token",

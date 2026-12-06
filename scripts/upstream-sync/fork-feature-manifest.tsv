@@ -514,3 +514,13 @@ codex-client-catalog	non-template-supported-in-api-regression	symbol	^func TestC
 #   就会把仍有有效/过期 access_token 的 retain 号也 escalate 掉)。仅靠符号存在性发现不了措辞被删或门控被放宽。
 反关联-刷新终态分类	anthropic死refresh_token措辞判终态	pattern	"refresh token not found or invalid"	sdk/cliproxy/auth/conductor_cooldown.go
 反关联-刷新终态分类	reauth升级retain-aware门控	pattern	terminalRefresh && !isDisabled && !unauthorized && authAccessToken\(current\) == ""	sdk/cliproxy/auth/conductor_refresh.go
+
+# === C3: 终态未授权(dead refresh token)不被 auto-quarantine 吞没(封号面:过度隔离) ===
+# 补硬:v8 生产优先重建里 MarkResult 的 quarantine 评估(evaluateAutoQuarantineLocked)在终态
+#   刷新失败把号判为 terminal-unauthorized 后,仍被并发 401 的 terminal-auth streak 再路由进
+#   quarantine 状态机——把本该显式 reauth-required 的号隐进通用 quarantine 状态(过度隔离、
+#   掩盖重认证信号)。修复:调用点用 `if !hasUnauthorizedAuthFailure(auth)` 门住 quarantine 评估,
+#   终态号避开 quarantine。该门控语句行(`!hasUnauthorizedAuthFailure`)在本文件非唯一,逐行 grep
+#   无法 anchor 住具体调用点,故守护落在并发屏障回归测试本身:anchor 住该测试函数,防上游同步静默
+#   删掉这条不变量测试(门控被移除则该测试在 CI 转红,与 1687ed6e 的 C1/C5 行为测试同一护法)。
+反关联-自动隔离	终态未授权不被quarantine吞没-并发回归	symbol	^func TestManager_ConcurrentUnauthorized_BarrierExecutionPreservesTerminalState\(	sdk/cliproxy/auth/conductor_unauthorized_refresh_test.go

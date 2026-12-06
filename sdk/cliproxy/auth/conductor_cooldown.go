@@ -2597,7 +2597,25 @@ func (m *Manager) markWarmupResultOnce(ctx context.Context, result Result) {
 		// StatusError" writes those branches perform for every kind of failure.
 		// See evaluateAutoQuarantineLocked for the recovery guarantee (a real
 		// success always lifts an existing quarantine).
-		m.evaluateAutoQuarantineLocked(auth, result.Success, result.Error, now)
+		//
+		// Fork account-safety invariant (aligns with a8ac0c20): a credential
+		// already classified terminal-unauthorized is in its correct, most
+		// specific terminal state (a dead refresh token -- the terminal refresh
+		// failure finalized above zeroed NextRefreshAfter/NextRetryAfter, see the
+		// `wasTerminalUnauthorized` block and 1687ed6e's terminal refresh
+		// classification). It must NOT be re-routed into the burn-protection
+		// quarantine state machine by a concurrent 401's terminal-auth streak:
+		// quarantining an already-terminal account is over-isolation (it hides
+		// the reauth-required signal behind a generic quarantine status). The
+		// quarantine evaluation still runs for every other result -- including the
+		// real success that lifts an existing quarantine, because a genuinely
+		// recovered credential is no longer hasUnauthorizedAuthFailure (its
+		// success path reset Status to Active), so recovery still clears. A
+		// quarantined credential is StatusQuarantined (not StatusError), so this
+		// guard never short-circuits a legitimate quarantine clear either.
+		if !hasUnauthorizedAuthFailure(auth) {
+			m.evaluateAutoQuarantineLocked(auth, result.Success, result.Error, now)
+		}
 
 		// Fork dead-proxy dial-failure breaker (farm_dial_breaker.go): maintain the
 		// consecutive dial-failure streak and trip/escalate the short, self-recovering
