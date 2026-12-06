@@ -697,6 +697,15 @@ func applyCodexHeadersUseSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC 
 	}
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Turn-Metadata", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Client-Request-Id", "")
+	// Forward the downstream Responses-Lite routing hint to the upstream request so
+	// the HTTP serving path matches the SIWC (applyCodexHeadersWithSIWC) and
+	// WebSocket (applyCodexWebsocketHeaders) paths. Real codex clients send this
+	// header on the lite route; without it, ValidateCodexHostedImageGenerationDoc
+	// (which reads the resolved upstream header) could not see a client-driven lite
+	// request and would let a forced hosted image_generation reach the lite route.
+	// Account header: attrs applied below (ApplyCustomHeadersFromAttrs) still win, so
+	// an operator "header:...-Lite: false" override keeps overriding this hint.
+	misc.EnsureHeader(r.Header, ginHeaders, codexResponsesLiteHeader, "")
 	// fork(anticorr): 真实 codex 出站没有独立 Version 头，版本只体现在 UA 里。
 	// 旧实现会从客户端或 device-profile 注入 Version，是 CPA 独有指纹，删除（含
 	// 客户端透传值），不再回写。
