@@ -73,17 +73,22 @@ func (e *claudeThreadTestExecutor) HttpRequest(ctx context.Context, auth *Auth, 
 
 func registerClaudeThreadTestAuths(t *testing.T, manager *Manager, prefix string, model string) (owner *Auth, other *Auth) {
 	t.Helper()
+	// 这些测试用 Opus 模型（claude-opus-5-5）。fork 反关联 routing 门（authAllowsRouteModel，
+	// 已随 supportedModelSetForAuth 进入生产 a8ac0c20）只把账号订阅方案允许的模型纳入调度：
+	// 没有订阅方案（plan_type 空）的 claude oauth 账号会被排除出 Opus 路由，整个账号不可调度，
+	// 导致 pin/选号直接 auth_not_found、owner 根本不执行。真实可服务 Opus 的账号必然带 max/pro
+	// 等订阅方案，故夹具补上 opus-eligible 的 plan_type（非弱化：这是真实账号的必备字段）。
 	owner = &Auth{
 		ID:         prefix + "-owner",
 		Provider:   "claude",
 		Status:     StatusActive,
-		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
+		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, "plan_type": "max"},
 	}
 	other = &Auth{
 		ID:         prefix + "-other",
 		Provider:   "claude",
 		Status:     StatusActive,
-		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
+		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth, "plan_type": "max"},
 	}
 	for _, a := range []*Auth{owner, other} {
 		registry.GetGlobalRegistry().RegisterClient(a.ID, "claude", []*registry.ModelInfo{{ID: model}})
