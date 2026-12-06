@@ -179,8 +179,13 @@ func TestPrepareRequestAuthInvalidRequestStopsRotation(t *testing.T) {
 	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
 
 	const model = "gemini-3.1-pro"
+	// 结构化 invalid_request_error body：isRequestInvalidError 的 400 分支（a8ac0c20↔HEAD
+	// 逐字节等价）只认结构化 invalid_request_error/bad_request_error/INVALID_ARGUMENT/
+	// FAILED_PRECONDITION/image_generation_user_error。本用例验「真正的 invalid_request 400
+	// 停止轮换」，故夹具必须带 invalid_request_error 结构体（裸文本 400 由
+	// TestManager_PlainBadRequestWithoutStructuredBodyRotatesCredential 覆盖，属真实凭证故障轮换）。
 	executor := &countingPrepareExecutor{
-		prepareErr: customStatusError{code: http.StatusBadRequest, msg: `{"error":{"message":"invalid request"}}`},
+		prepareErr: customStatusError{code: http.StatusBadRequest, msg: `{"error":{"type":"invalid_request_error","message":"invalid request"}}`},
 	}
 	manager := NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
