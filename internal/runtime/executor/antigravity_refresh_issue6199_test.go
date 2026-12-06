@@ -135,6 +135,12 @@ func TestIssue6199AntigravitySharedOAuthHasIndependentAcquisitionDeadline(t *tes
 
 func TestIssue6199AntigravityRefreshPublishesTokenWithoutWaitingForCredits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		// Manager.Register 会经 notifyPacingAdmission 在本 bubble 内创建进程全局
+		// pacing 队列的 changed channel；不清理则后续 bubble 外用例(如 TestIssue7749)
+		// 关闭它会触发 "close of synctest channel from outside bubble" fatal。
+		cliproxyauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(cliproxyauth.ResetSharedPacingAdmissionQueueForTest)
+
 		releaseCredits := make(chan struct{})
 		defer close(releaseCredits)
 		tokenCalls, creditsCalls := 0, 0
