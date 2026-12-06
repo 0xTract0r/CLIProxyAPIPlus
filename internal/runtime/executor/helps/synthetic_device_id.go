@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/MoeForge/moego/ojson"
-	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
@@ -245,9 +244,15 @@ func InjectAccountDeviceIDWithOptions(payload []byte, authDir string, auth *clip
 
 	// Missing metadata.user_id (when fabrication is allowed) or an unexpected value
 	// (legacy flat string / object): set a synthetic JSON string. account_uuid stays
-	// empty per the device-id design; the session_id is regenerated since the prior
-	// value (if any) is not reusable here.
-	synthetic := buildSyntheticUserID(deviceID, "", uuid.New().String())
+	// empty per the device-id design; the session_id is taken from the stable
+	// per-apiKey cache (CachedSessionID), NOT a fresh random UUID, so a fabricated
+	// body session matches the X-Claude-Code-Session-Id header this request emits
+	// (the header path resolves the same cached session). A fresh random here diverged
+	// from the header session — the two-sessions anti-correlation tell a real
+	// claude-code client never produces (its body user_id session and header session
+	// are identical). An unexpected-object/legacy value had no reusable session, and an
+	// empty apiKey falls back to a random UUID inside CachedSessionID.
+	synthetic := buildSyntheticUserID(deviceID, "", CachedSessionID(apiKey))
 	if synthetic == "" {
 		return payload
 	}
@@ -302,7 +307,16 @@ func InjectAccountDeviceIDDoc(doc *ojson.Doc, authDir string, auth *cliproxyauth
 		return false
 	}
 
-	synthetic := buildSyntheticUserID(deviceID, "", uuid.New().String())
+	// Fabricate a synthetic metadata.user_id. The session_id comes from the stable
+	// per-apiKey cache (CachedSessionID), not a fresh random UUID, so this fabricated
+	// body session matches the X-Claude-Code-Session-Id header the same request emits
+	// (the header path resolves the identical cached session). A fresh random UUID here
+	// produced a body session that never matched the header session — the two-sessions
+	// anti-correlation tell real claude-code never emits. injectFakeUserIDDoc runs after
+	// this and preserves an existing valid user_id, so fabricating the right session
+	// here is what actually egresses. An empty apiKey falls back to a random UUID inside
+	// CachedSessionID.
+	synthetic := buildSyntheticUserID(deviceID, "", CachedSessionID(apiKey))
 	if synthetic == "" {
 		return false
 	}

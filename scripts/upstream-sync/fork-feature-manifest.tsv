@@ -207,6 +207,11 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 #   resolveClaudeBillingVersion 的 saved-header 优先),否则 2.1.77 UA 配 2.1.321 floor cc_version=
 #   一个账号两版本 tell。不改全局 floor。由 TestClaudeExecutor_AlignsBillingVersionWithSavedManagedUserAgent 守护。
 反关联-UA计费会话自洽	cloak-saved-managed-billing-version优先	pattern	savedManagedVersion, savedManagedOK = helps\.ClaudeVersionFromUserAgent\(claudeManagedHeaderValue\(auth, "User-Agent"\)\)	internal/runtime/executor/claude_executor_cloaking.go
+# Item4:伪造缺失 metadata.user_id 时 session 必须取 CachedSessionID(apiKey) 稳定值,与 header
+#   会话(X-Claude-Code-Session-Id,同 apiKey 缓存)同源,禁止 uuid.New() 随机——否则 body session
+#   与 header session 为两个不同 UUID=真 claude-code 从不产生的两 session tell。
+#   由 TestClaudeExecutor_NonClaudeRequestUsesClaudeCode220CLIFingerprint 守护。
+反关联-UA计费会话自洽	fabricated-session-from-CachedSessionID	pattern	buildSyntheticUserID\(deviceID, "", CachedSessionID\(apiKey\)\)	internal/runtime/executor/helps/synthetic_device_id.go
 
 # === fork 自定义模块/反关联支撑文件存在性(19) ===
 fork文件-amp模块	internal/api/modules/amp/	file	-	internal/api/modules/amp
