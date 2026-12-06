@@ -1449,6 +1449,18 @@ func ApplyClaudeDefaultDeviceProfileHeaders(r *http.Request, cfg *config.Config)
 	ApplyClaudeDeviceProfileHeaders(r, defaultClaudeDeviceProfile(cfg))
 }
 
+// DefaultClaudeFingerprintUserAgent returns the baseline (floor) outbound
+// User-Agent for the current config — the operator-configured
+// claude-header-defaults.user-agent when set, otherwise the hardcoded floor
+// constant (default "claude-cli/<ver> (external, cli)"). This is exactly the
+// User-Agent ApplyClaudeLegacyDeviceHeaders floors an unconfirmed/cloaked client
+// onto when device-profile stabilization is disabled, so the executor can derive
+// the billing cc_entrypoint that will actually appear in that floored UA suffix
+// and keep the two self-consistent (anti-correlation invariant).
+func DefaultClaudeFingerprintUserAgent(cfg *config.Config) string {
+	return defaultClaudeDeviceProfile(cfg).UserAgent
+}
+
 func ApplyClaudeLegacyDeviceHeaders(r *http.Request, ginHeaders http.Header, cfg *config.Config, confirmedClaudeCode bool, keepNewerVersions ...bool) {
 	if r == nil {
 		return

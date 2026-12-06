@@ -193,6 +193,16 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 #   claude_count_tokens_device_id_wiring_test.go 守护。
 反关联-设备指纹注入	count_tokens非anthropic device_id归一调用点	pattern	helps\.InjectAccountDeviceIDDoc\(doc, countTokensAuthDir, auth, apiKey, false\)	internal/runtime/executor/claude_executor_tokens.go
 
+# === cloak UA/计费/会话自洽(去匿名 tell)守护 ===
+# 背景(v8 生产优先重建):cloak 合成出站时 UA 后缀 entrypoint / UA 版本 / body session 必须与
+#   billing cc_entrypoint / billing cc_version / X-Claude-Code-Session-Id header 分别自洽,任一
+#   发散=真 claude-code 从不产生的组合=去匿名破绽。本条守护 Item2:stabilize 关时 legacy 路径把
+#   出站 UA floor 到设备画像 UA(默认 (external, cli))并丢弃入站后缀,故 cloak body cc_entrypoint
+#   必须从 floor UA 派生而非入站 UA;靠 helps.DefaultClaudeFingerprintUserAgent 取 floor。不改全局
+#   floor 常量。行为由 claude_executor_test.go TestClaudeExecutor_AgentSDKEntrypointWithStrongSignalsUsesCLICloak 守护。
+反关联-UA计费会话自洽	cloak-legacy-floor-entrypoint	pattern	cloakEntrypoint = parseEntrypointFromUA\(cfg, helps\.DefaultClaudeFingerprintUserAgent\(cfg\)\)	internal/runtime/executor/claude_executor_cloaking.go
+反关联-UA计费会话自洽	DefaultClaudeFingerprintUserAgent-floor取值器	symbol	^func DefaultClaudeFingerprintUserAgent\(	internal/runtime/executor/helps/claude_device_profile.go
+
 # === fork 自定义模块/反关联支撑文件存在性(19) ===
 fork文件-amp模块	internal/api/modules/amp/	file	-	internal/api/modules/amp
 fork文件-反关联支撑	provider_tls_probe.go(helps)	file	-	internal/runtime/executor/helps/provider_tls_probe.go

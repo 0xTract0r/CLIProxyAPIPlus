@@ -3029,6 +3029,24 @@ func applyCloakingInternalDoc(
 		cloakClientUA = incomingHeaders.Get("User-Agent")
 	}
 	cloakEntrypoint := parseEntrypointFromUA(cfg, cloakClientUA)
+	// fork(anticorr): the body cc_entrypoint must equal the entrypoint that will
+	// actually appear in the OUTBOUND UA parenthetical suffix. Two serving paths set
+	// that suffix on a cloaked (unconfirmed) request:
+	//   - stabilize ON  → AlignClaudeDeviceProfileUserAgentSuffix mirrors the inbound
+	//     claude-code client's "(USER_TYPE, ENTRYPOINT)" block, folded per
+	//     NormalizeSdkCliEntrypointEnabled; parseEntrypointFromUA(inbound) above
+	//     reproduces exactly that entrypoint, so the pair stays aligned.
+	//   - stabilize OFF → ApplyClaudeLegacyDeviceHeaders FLOORS the outbound UA to the
+	//     frozen device-profile User-Agent (default "(external, cli)") and DISCARDS the
+	//     inbound suffix entirely. parseEntrypointFromUA(inbound) would then keep e.g.
+	//     "sdk-ts" while the UA egresses "(external, cli)" — the UA/entrypoint divergence
+	//     a real claude-code client never produces. Derive cc_entrypoint from the floored
+	//     UA instead so it matches the emitted suffix (default: cli; or the operator's
+	//     configured claude-header-defaults.user-agent entrypoint). The global floor
+	//     constant itself is untouched.
+	if !helps.ClaudeDeviceProfileStabilizationEnabled(cfg) {
+		cloakEntrypoint = parseEntrypointFromUA(cfg, helps.DefaultClaudeFingerprintUserAgent(cfg))
+	}
 	checkSystemInstructionsWithSigningModeAtDoc(
 		doc,
 		settings.strictMode,
