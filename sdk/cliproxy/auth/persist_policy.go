@@ -4,6 +4,7 @@ import "context"
 
 type skipPersistContextKey struct{}
 type deferAPIKeyModelAliasRebuildContextKey struct{}
+
 // MERGE-DECISION: keep-both — 保 fork refreshResultWrite 防旧快照覆盖/时钟跳变标记，并采上游 authCreationIntent 标记
 type refreshResultWriteContextKey struct{}
 
