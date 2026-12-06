@@ -4518,6 +4518,14 @@ func isRequestScopedResultError(err *Error) bool {
 	if err.IsRequestScoped() || isRequestScopedNotFoundResultError(err) {
 		return true
 	}
+	// websocket connection pressure 是瞬时调度信号：模型/凭证仍须冷却（transient backoff），
+	// 不能被当作 request-scoped 而跳过冷却。400 的 ws-limit 虽经 isRequestInvalidError 判为
+	// request-invalid（当前请求 stop 不 replay），但冷却分类与 replay 分类是两件事——
+	// a8ac0c20 的 isRequestScopedResultError 不含 isRequestInvalidError 分支、对 ws-limit 恒 false，
+	// 这里恢复该解耦（由 TestManagerExplicitConnectionLimitCoolsWithoutChangingRequestRetry 守护）。
+	if isWebsocketConnectionLimitResultError(err) {
+		return false
+	}
 	return isRequestInvalidError(err)
 }
 
@@ -4839,7 +4847,11 @@ func isRequestInvalidError(err error) bool {
 	// 冷却（回归由 TestManagerConnectionPressureTransientRecovery 守护）。此处恢复 a8ac0c20 的 false，
 	// 与 resultErrorFromError 把 websocket 排在 request-scoped 分类之前的 fork 意图一致。
 	var wsErr *Error
-	if errors.As(err, &wsErr) && isWebsocketConnectionLimitResultError(wsErr) {
+	if errors.As(err, &wsErr) && isWebsocketConnectionLimitResultError(wsErr) && wsErr.HTTPStatus != http.StatusBadRequest {
+		// 仅 429/503 的 websocket connection pressure 是瞬时调度信号（default:false）。
+		// 400 的 websocket_connection_limit_reached 是显式请求体级拒绝：当前这次生成已提交，
+		// 必须 stop 而非在另一凭证上 replay，保持 a8ac0c20 下 400 走 StatusBadRequest 的 request-invalid 分类
+		// （由 TestManagerExplicitConnectionLimitCoolsWithoutChangingRequestRetry 守护）。
 		return false
 	}
 	status := statusCodeFromError(err)
