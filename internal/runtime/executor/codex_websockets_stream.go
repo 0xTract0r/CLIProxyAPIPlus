@@ -621,6 +621,10 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				continue
 			}
 			observeCodexTokenEvent(reporter, payload)
+			// Mirror the HTTP TeeReader content observation on the websocket transport: feed the
+			// decoded upstream event so content chunks and terminal StreamCompleted telemetry are
+			// recorded even while the bootstrap window is buffering frames.
+			reporter.ObserveContentEvent(payload)
 			helps.AppendCodexAPIWebsocketResponse(ctx, e.cfg, payload)
 			helps.EmitWebSocketResponseEvent(ctx, opts, auth, e.Identifier(), req.Model, payload)
 			payload = helps.RestoreCodexMultiAgentV2Response(payload, restoreMultiAgentV2)
@@ -942,6 +946,11 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 			}
 			reporter.MarkFirstResponseByte()
 			observeCodexTokenEvent(reporter, payload)
+			// The HTTP path observes decoded content events through an io.TeeReader into the
+			// content observer; the websocket transport has no body reader, so feed each decoded
+			// upstream event explicitly. This records content chunks and, on response.done /
+			// response.completed, the terminal StreamCompleted telemetry the HTTP path already sets.
+			reporter.ObserveContentEvent(payload)
 			// Fork anti-corr: reverse the identity-confuse rewrite on the response so logs,
 			// events, and the downstream client all observe the real turn/session identifiers.
 			payload = applyCodexIdentityConfuseResponsePayload(payload, identityState)
