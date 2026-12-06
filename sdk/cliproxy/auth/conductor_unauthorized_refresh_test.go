@@ -842,6 +842,8 @@ func TestManager_CodexTerminalRenewalRecoveryLifecycle_Issue5783(t *testing.T) {
 		FileName: "aa-codex-primary.json",
 		Provider: "codex",
 		Status:   StatusActive,
+		// 声明出站意图：测试账号未设 proxy_url，用 direct 哨兵声明直连出站放行 T041 出站闸（非弱化闸）
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"type":          "codex",
 			"email":         "primary@example.com",
@@ -855,6 +857,8 @@ func TestManager_CodexTerminalRenewalRecoveryLifecycle_Issue5783(t *testing.T) {
 		FileName: "bb-codex-backup.json",
 		Provider: "codex",
 		Status:   StatusActive,
+		// 声明出站意图：测试账号未设 proxy_url，用 direct 哨兵声明直连出站放行 T041 出站闸（非弱化闸）
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"type":          "codex",
 			"email":         "backup@example.com",
@@ -1875,6 +1879,8 @@ func TestManager_ForceRefreshAuth_SignInRequiredDoesNotReadmitDeadCredential_Iss
 		FileName: "codex-single-7135.json",
 		Provider: "codex",
 		Status:   StatusActive,
+		// 声明出站意图：测试账号未设 proxy_url，用 direct 哨兵声明直连出站放行 T041 出站闸（非弱化闸）
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"type":          "codex",
 			"email":         "dead@example.com",
