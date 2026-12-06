@@ -494,10 +494,13 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		httpFallbackAllowed = false
 	}
 
-	// StreamBootstrapBuffering defaults to false. When the fork httpFallback probe above
-	// already consumed the first frame (firstRead != nil), skip bootstrap buffering so the two
-	// never pre-read readCh out of order; the probe takes priority on the production default path.
-	buffering := e.cfg != nil && e.cfg.Codex.StreamBootstrapBuffering && firstRead == nil
+	// StreamBootstrapBuffering defaults to false. The fork httpFallback probe above may have
+	// already consumed the first frame into firstRead; the bootstrap loop below consumes
+	// firstRead before reading readCh again (same pattern as the non-buffering goroutine), so
+	// the two never pre-read readCh out of order. Previously buffering was skipped whenever the
+	// probe ran (firstRead != nil), which disabled overload/capacity fail-over on the production
+	// default path (httpFallback is allowed for most requests) — a regression the loop now avoids.
+	buffering := e.cfg != nil && e.cfg.Codex.StreamBootstrapBuffering
 	var bootstrapTimeout time.Duration
 	var bootstrapStart time.Time
 	var exhaustionLogged bool
@@ -539,7 +542,17 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				}
 				return nil, ctx.Err()
 			}
-			msgType, payload, errRead := readCodexWebsocketMessage(ctx, sess, conn, readCh)
+			var msgType int
+			var payload []byte
+			var errRead error
+			if firstRead != nil {
+				// Consume the frame the httpFallback probe already read before pulling more
+				// from readCh, keeping frame order intact when buffering runs after the probe.
+				msgType, payload, errRead = firstRead.msgType, firstRead.payload, firstRead.err
+				firstRead = nil
+			} else {
+				msgType, payload, errRead = readCodexWebsocketMessage(ctx, sess, conn, readCh)
+			}
 			if errRead != nil {
 				mappedErr := codexWebsocketTurnEventID(mapCodexWebsocketReadError(errRead), originalPayload)
 				if sess != nil {
