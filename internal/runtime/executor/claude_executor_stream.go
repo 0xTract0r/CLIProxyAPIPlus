@@ -462,6 +462,13 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				line := scanner.Bytes()
 				helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 				reporter.ObserveResponseModel(line)
+				// fork(usage #107): UseDecodedContentTelemetry() disables the raw transport
+				// bodyObserver, so the executor must observe decoded SSE lines itself to count
+				// content chunks / first-content latency / stall metrics. The v8 reintegration
+				// kept UseDecodedContentTelemetry() but dropped this per-line observation,
+				// leaving ContentChunks/VisibleContentObserved empty. Restore it on the raw
+				// upstream line before any tool-name/model rewrite.
+				reporter.ObserveContentEvent(helps.JSONPayload(line))
 				streamUsage.ObserveClaudeStream(line)
 				restoredLine, errRestore := restoreClaudeOAuthToolNamesFromStreamLine(line, oauthToolNamesReverseMap)
 				if errRestore != nil {
@@ -535,6 +542,9 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 			reporter.ObserveResponseModel(line)
+			// fork(usage #107): observe decoded SSE lines for content telemetry — see the
+			// passthrough loop above; UseDecodedContentTelemetry() disabled the auto observer.
+			reporter.ObserveContentEvent(helps.JSONPayload(line))
 			streamUsage.ObserveClaudeStream(line)
 			restoredLine, errRestore := restoreClaudeOAuthToolNamesFromStreamLine(line, oauthToolNamesReverseMap)
 			if errRestore != nil {
