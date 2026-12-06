@@ -360,7 +360,9 @@ func TestCodexExecutorTransportFailureBeforeTerminalIsRequestScoped(t *testing.T
 			}))
 
 			executor := NewCodexExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
+			// proxy_url 清空:本段用注入的 ctx RoundTripper 断言,NewUtlsHTTPClient 仅在
+			// proxy_url 为空时才启用注入的 RoundTripper(源码故意不把 "direct" 归一为空)。
+			auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{
 				"base_url": "http://codex.test",
 				"api_key":  "test",
 			}}
@@ -404,7 +406,9 @@ func TestCodexExecutorExecuteIgnoresTransportErrorAfterCompletion(t *testing.T) 
 	}))
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
+	// proxy_url 清空:本段用注入的 ctx RoundTripper 断言,NewUtlsHTTPClient 仅在
+	// proxy_url 为空时才启用注入的 RoundTripper(源码故意不把 "direct" 归一为空)。
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{
 		"base_url": "http://codex.test",
 		"api_key":  "test",
 	}}
@@ -436,7 +440,9 @@ func TestCodexExecutorExecuteStreamIgnoresTransportErrorAfterCompletion(t *testi
 	}))
 
 	executor := NewCodexExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
+	// proxy_url 清空:本段用注入的 ctx RoundTripper 断言,NewUtlsHTTPClient 仅在
+	// proxy_url 为空时才启用注入的 RoundTripper(源码故意不把 "direct" 归一为空)。
+	auth := &cliproxyauth.Auth{ProxyURL: "", Attributes: map[string]string{
 		"base_url": "http://codex.test",
 		"api_key":  "test",
 	}}
