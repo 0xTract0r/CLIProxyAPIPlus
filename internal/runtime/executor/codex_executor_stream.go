@@ -20,6 +20,15 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// codexStreamLineScanner is the minimal line-scanning contract shared by the bootstrap
+// CodexSSEScanner (reused when buffering released the stream) and the plain bufio.Scanner used by
+// the non-buffering default path, so the streaming goroutine can read from either.
+type codexStreamLineScanner interface {
+	Scan() bool
+	Bytes() []byte
+	Err() error
+}
+
 func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
 	ctx = helps.WithCodexCommentaryPolicy(ctx, e.cfg)
@@ -229,7 +238,11 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	budgetExhausted := false
 	exhaustedReason := ""
 
-	scanner := helps.NewCodexSSEScanner(ctx, httpResp.Body, 52_428_800) // 50MB
+	// Observe decoded content through the scanner's reader so the buffered bootstrap prefix and the
+	// released stream share one content observer. The released stream continues from this same
+	// scanner (see the streaming goroutine below), so the terminal frame the scanner's bufio reader
+	// already buffered is not lost to a second reader positioned past it.
+	scanner := helps.NewCodexSSEScanner(ctx, io.TeeReader(httpResp.Body, reporter.ContentEventObserver()), 52_428_800) // 50MB
 	scanner.SetOnLine(func(rawLine []byte) {
 		helps.AppendAPIResponseChunk(ctx, e.cfg, rawLine)
 	})
@@ -487,20 +500,24 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				log.Errorf("codex executor: close response body error: %v", errClose)
 			}
 		}()
-		// MERGE-REVIEW: fork scanner reads httpResp.Body via io.TeeReader(reporter.ContentEventObserver());
-		// upstream added bootstrap buffering (bufferedChunks/initialChunks emitted above). Verify the scanner
-		// resumes after the buffered prefix (no double-read / missing bytes) against the 201 stream path before prod.
-		scanner := bufio.NewScanner(io.TeeReader(httpResp.Body, reporter.ContentEventObserver()))
-		scanner.Buffer(nil, 52_428_800) // 50MB
-		claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
-		var param any
-		outputItemsByIndex := make(map[int64][]byte)
-		var outputItemsFallback [][]byte
+		// The released stream must continue from the bootstrap CodexSSEScanner. When buffering ran, its
+		// bufio reader already pulled bytes past the released frame (the response.completed frame can sit
+		// in that buffer), so a fresh reader over httpResp.Body would start after them and report the
+		// stream closed before completion. The non-buffering default path never advanced that scanner,
+		// so it keeps a fresh reader with its own content observer. Both share the bootstrap-scope
+		// translation state (claudeInputTokens, param) and output-item accumulators so a stream released
+		// mid-turn backfills the completion with items collected before the handoff.
+		streamScanner := codexStreamLineScanner(scanner)
+		if !buffering {
+			freshScanner := bufio.NewScanner(io.TeeReader(httpResp.Body, reporter.ContentEventObserver()))
+			freshScanner.Buffer(nil, 52_428_800) // 50MB
+			streamScanner = freshScanner
+		}
 		// cyberPolicyRecorded 保证同一 ExecuteStream 调用内只对 cyber_policy 计数一次
 		// （response 端常见会先发 type=error，紧接着 type=response.failed）。
 		var cyberPolicyRecorded bool
-		for scanner.Scan() {
-			line := scanner.Bytes()
+		for streamScanner.Scan() {
+			line := streamScanner.Bytes()
 			var translatedLine []byte
 			terminalSuccess := false
 			isIncompleteEvent := false
@@ -598,7 +615,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				return
 			}
 		}
-		if errScan := scanner.Err(); errScan != nil {
+		if errScan := streamScanner.Err(); errScan != nil {
 			if ctx.Err() != nil {
 				return
 			}
