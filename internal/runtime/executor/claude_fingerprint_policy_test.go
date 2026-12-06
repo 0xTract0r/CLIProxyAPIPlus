@@ -339,7 +339,8 @@ func TestClaudeExecutor_ClaudeCodeCLIFingerprintOnThirdPartyGateway(t *testing.T
 	}
 	executor := NewClaudeExecutor(cfg)
 	auth := &cliproxyauth.Auth{
-		ID: "claude-code-cli-api-key",
+		ProxyURL: "direct",
+		ID:       "claude-code-cli-api-key",
 		Attributes: map[string]string{
 			"api_key":             "key-claude-code-cli-fp",
 			"base_url":            server.URL,
@@ -409,7 +410,14 @@ func (f claudeFingerprintRoundTripperFunc) RoundTrip(req *http.Request) (*http.R
 	return f(req)
 }
 
-func TestClaudeExecutor_OfficialAPIKeyDefaultRespectsClient(t *testing.T) {
+// fork(anticorr): an official-Anthropic api_key request from a FOREIGN caller
+// (non-claude-cli UA) is cloaked to the native CLI shape — claude-cli UA, the claude-cli
+// beta floor, and the injected CLI identity + billing system blocks — so the foreign
+// fingerprint never reaches Anthropic (resolveClaudeWirePolicy auto branch). A plain api
+// key still keeps api-key auth and gets no oauth beta, no synthesized CLI account_uuid,
+// no CLI diagnostics, and its caller tool names are not aliased. Upstream's "default
+// respects client" is the caller-owned semantics the fork overrides on first-party egress.
+func TestClaudeExecutor_OfficialAPIKeyForeignCallerCloaksToClaudeCLI(t *testing.T) {
 	var seenBody []byte
 	var seenHeaders http.Header
 	transport := claudeFingerprintRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -452,31 +460,47 @@ func TestClaudeExecutor_OfficialAPIKeyDefaultRespectsClient(t *testing.T) {
 	if errExecute != nil {
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
+	// Cloak injects the CLI identity + billing system blocks so the foreign caller egresses
+	// with the native claude-cli body shape.
+	if !ojson.GetBytes(seenBody, "system.#(text==\"You are Claude Code, Anthropic's official CLI for Claude.\")").Exists() {
+		t.Fatalf("cloaked request must carry the CLI identity system block: %s", seenBody)
+	}
+	if !strings.Contains(string(seenBody), "x-anthropic-billing-header:") {
+		t.Fatalf("cloaked request must carry the billing header: %s", seenBody)
+	}
+	// A plain api key is not an OAuth/fingerprint-profile credential, so the cloak does not
+	// alias caller tools, synthesize a CLI account_uuid, or inject CLI diagnostics.
 	if diagnostics := ojson.GetBytes(seenBody, "diagnostics"); diagnostics.Exists() {
-		t.Fatalf("diagnostics = %s, default official API key must not inject CLI diagnostics", diagnostics.Raw)
+		t.Fatalf("diagnostics = %s, plain api key cloak must not inject CLI diagnostics", diagnostics.Raw)
 	}
 	if got := ojson.GetBytes(seenBody, "tools.0.name").String(); got != "read_file" {
-		t.Fatalf("tools.0.name = %q, want caller name", got)
-	}
-	if strings.Contains(string(seenBody), "x-anthropic-billing-header:") || strings.Contains(string(seenBody), "cch=") {
-		t.Fatalf("default official API key must not inject billing/CCH: %s", seenBody)
+		t.Fatalf("tools.0.name = %q, want caller name preserved (plain api key cloak does not alias)", got)
 	}
 	userID := ojson.GetBytes(seenBody, "metadata.user_id").String()
-	if userID != "" && ojson.Get(userID, "account_uuid").String() != "" {
-		t.Fatalf("metadata.user_id = %q, default official API key must not synthesize CLI account_uuid", userID)
+	if userID == "" || ojson.Get(userID, "device_id").String() == "" {
+		t.Fatalf("metadata.user_id = %q, cloak must inject a synthetic device_id", userID)
+	}
+	if ojson.Get(userID, "account_uuid").String() != "" {
+		t.Fatalf("metadata.user_id = %q, plain api key cloak must not synthesize a CLI account_uuid", userID)
 	}
 	betas := claudeFingerprintHeaderValue(seenHeaders, "Anthropic-Beta")
 	if strings.Contains(betas, "oauth-2025-04-20") {
-		t.Fatalf("Anthropic-Beta = %q, default official API key must not add oauth beta", betas)
+		t.Fatalf("Anthropic-Beta = %q, plain api key must not add oauth beta", betas)
 	}
-	if betas != "caller-private-beta-2099-01-01" {
-		t.Fatalf("Anthropic-Beta = %q, want exact caller beta", betas)
+	if !strings.Contains(betas, "caller-private-beta-2099-01-01") {
+		t.Fatalf("Anthropic-Beta = %q, want caller beta preserved in the union", betas)
 	}
-	if got := claudeFingerprintHeaderValue(seenHeaders, "User-Agent"); got != "caller-agent/1.0" {
-		t.Fatalf("User-Agent = %q, want caller value", got)
+	if !strings.Contains(betas, "claude-code-20250219") {
+		t.Fatalf("Anthropic-Beta = %q, want claude-code CLI floor added by the cloak", betas)
+	}
+	if got := claudeFingerprintHeaderValue(seenHeaders, "User-Agent"); got == "caller-agent/1.0" || !strings.HasPrefix(got, "claude-cli/") {
+		t.Fatalf("User-Agent = %q, want cloaked claude-cli shape instead of foreign caller UA", got)
+	}
+	if got := claudeFingerprintHeaderValue(seenHeaders, "X-App"); got != "cli" {
+		t.Fatalf("X-App = %q, want cli on first-party Anthropic egress", got)
 	}
 	if got := claudeFingerprintHeaderValue(seenHeaders, "x-api-key"); got != "key-official-default" {
-		t.Fatalf("x-api-key = %q, want API key auth", got)
+		t.Fatalf("x-api-key = %q, want API key auth preserved", got)
 	}
 }
 
@@ -951,7 +975,7 @@ func TestClaudeExecutor_CallerOwnedNeverSendsGoTransportUserAgent(t *testing.T) 
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{ID: "caller-owned-ua", Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "caller-owned-ua", Attributes: map[string]string{
 		"api_key":  "key-caller-owned-ua",
 		"base_url": server.URL,
 	}}
@@ -969,8 +993,14 @@ func TestClaudeExecutor_CallerOwnedNeverSendsGoTransportUserAgent(t *testing.T) 
 	}
 }
 
-// A caller that does send a User-Agent keeps it verbatim.
-func TestClaudeExecutor_CallerOwnedForwardsCallerUserAgent(t *testing.T) {
+// fork(anticorr): a caller that sends a FOREIGN (non-claude-cli) User-Agent has it cloaked
+// to the native claude-cli shape, NOT forwarded verbatim — resolveClaudeWirePolicy's auto
+// branch cloaks a plain api_key with a non-claude-cli UA (ShouldCloak("auto", <non-claude
+// UA>)=true) so the foreign fingerprint never egresses alongside Claude credentials. This
+// is the deliberate asymmetry with the empty-UA sibling above: an empty UA has nothing
+// foreign to hide and keeps the CPA caller-owned fallback, while a foreign UA is normalized.
+// Upstream's "forwards caller UA verbatim" is the caller-owned semantics the fork overrides.
+func TestClaudeExecutor_ForeignCallerUserAgentCloakedNotForwarded(t *testing.T) {
 	var seen http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.Header.Clone()
@@ -979,7 +1009,7 @@ func TestClaudeExecutor_CallerOwnedForwardsCallerUserAgent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	auth := &cliproxyauth.Auth{ID: "caller-owned-ua-keep", Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "caller-owned-ua-keep", Attributes: map[string]string{
 		"api_key":  "key-caller-owned-ua-keep",
 		"base_url": server.URL,
 	}}
@@ -991,8 +1021,12 @@ func TestClaudeExecutor_CallerOwnedForwardsCallerUserAgent(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if got := seen.Get("User-Agent"); got != "my-sdk/1.2.3" {
-		t.Fatalf("User-Agent = %q, want the caller value forwarded verbatim", got)
+	got := seen.Get("User-Agent")
+	if got == "my-sdk/1.2.3" {
+		t.Fatalf("User-Agent = %q, foreign caller UA must be cloaked, not forwarded verbatim", got)
+	}
+	if !strings.HasPrefix(got, "claude-cli/") {
+		t.Fatalf("User-Agent = %q, want cloaked claude-cli shape", got)
 	}
 }
 

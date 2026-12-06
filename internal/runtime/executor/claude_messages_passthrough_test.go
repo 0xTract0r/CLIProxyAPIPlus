@@ -46,7 +46,14 @@ func TestApplyClaudeCloak_DirectMessagesPreservesCallerBody(t *testing.T) {
 	}
 }
 
-func TestApplyClaudeHeaders_DirectMessagesPreservesCallerFingerprint(t *testing.T) {
+// fork(anticorr): on api.anthropic.com a direct Messages request carrying a FOREIGN
+// (non-claude-cli) caller User-Agent is cloaked to the native CLI shape — the caller
+// fingerprint must never reach Anthropic. resolveClaudeWirePolicy's auto branch cloaks a
+// plain api_key with a non-claude-cli UA (ShouldCloak("auto", <non-claude UA>)=true), and
+// applyClaudeManagedProtocolHeaders pins X-App=cli on first-party egress (a8ac0c20
+// invariant). Upstream's "preserve caller fingerprint" is the caller-owned semantics the
+// fork intentionally overrides on first-party Anthropic egress.
+func TestApplyClaudeHeaders_DirectMessagesCloaksForeignCallerFingerprint(t *testing.T) {
 	ctx := directClaudeMessagesContext()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages?beta=true", nil)
 	if err != nil {
@@ -61,18 +68,31 @@ func TestApplyClaudeHeaders_DirectMessagesPreservesCallerFingerprint(t *testing.
 	if err := applyClaudeHeaders(req, directClaudeAPIKeyAuth(), "sk-ant-api03-direct-messages-test", false, nil, body, &config.Config{}, incoming, false); err != nil {
 		t.Fatalf("applyClaudeHeaders() error = %v", err)
 	}
-	if got := req.Header.Get("User-Agent"); got != incoming.Get("User-Agent") {
-		t.Fatalf("User-Agent = %q, want caller value %q", got, incoming.Get("User-Agent"))
+	if got := req.Header.Get("User-Agent"); got == incoming.Get("User-Agent") || !strings.HasPrefix(got, "claude-cli/") {
+		t.Fatalf("User-Agent = %q, want cloaked claude-cli shape instead of the foreign caller UA", got)
 	}
-	if got := req.Header.Get("Anthropic-Beta"); got != incoming.Get("Anthropic-Beta") {
-		t.Fatalf("Anthropic-Beta = %q, want caller value %q", got, incoming.Get("Anthropic-Beta"))
+	if got := helps.HeaderValueCaseInsensitive(req.Header, "X-App"); got != "cli" {
+		t.Fatalf("X-App = %q, want cli pinned on first-party Anthropic egress", got)
 	}
-	if got := req.Header.Get("X-App"); got != "" {
-		t.Fatalf("X-App = %q, want absent in direct Messages caller-owned API key mode", got)
+	// The caller's own beta survives (union), but the claude-cli floor is added so the
+	// outbound Anthropic-Beta matches the native CLI set rather than the raw caller value.
+	betas := helps.HeaderValueCaseInsensitive(req.Header, "Anthropic-Beta")
+	if !strings.Contains(betas, "caller-beta-2099-01-01") {
+		t.Fatalf("Anthropic-Beta = %q, want caller beta preserved in the union", betas)
+	}
+	if !strings.Contains(betas, "claude-code-20250219") {
+		t.Fatalf("Anthropic-Beta = %q, want claude-code CLI floor added by the cloak", betas)
 	}
 }
 
-func TestClaudeExecutor_DirectMessagesOfficialUpstreamPreservesCallerShape(t *testing.T) {
+// fork(anticorr): a direct Messages request to api.anthropic.com from a FOREIGN caller
+// (non-claude-cli UA, plain api_key) is cloaked to the native CLI wire+body shape — the
+// claude-cli UA, X-App=cli, the claude-cli beta floor, and the injected CLI identity +
+// billing system blocks. The caller's own content (system text, tool names, thinking
+// display) still rides through; only the fingerprint is normalized to claude-cli so the
+// foreign shape never reaches Anthropic. Upstream's "preserve caller shape" is the
+// caller-owned semantics the fork intentionally overrides on first-party egress.
+func TestClaudeExecutor_DirectMessagesOfficialUpstreamCloaksForeignCaller(t *testing.T) {
 	var seenBody []byte
 	var seenHeaders http.Header
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -101,26 +121,39 @@ func TestClaudeExecutor_DirectMessagesOfficialUpstreamPreservesCallerShape(t *te
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if got := seenHeaders.Get("User-Agent"); got != incoming.Get("User-Agent") {
-		t.Fatalf("User-Agent = %q, want %q; headers=%v", got, incoming.Get("User-Agent"), seenHeaders)
+	if got := seenHeaders.Get("User-Agent"); got == incoming.Get("User-Agent") || !strings.HasPrefix(got, "claude-cli/") {
+		t.Fatalf("User-Agent = %q, want cloaked claude-cli shape instead of foreign caller UA; headers=%v", got, seenHeaders)
 	}
-	if got := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta"); got != incoming.Get("Anthropic-Beta") {
-		t.Fatalf("Anthropic-Beta = %q, want %q; headers=%v", got, incoming.Get("Anthropic-Beta"), seenHeaders)
+	if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-App"); got != "cli" {
+		t.Fatalf("X-App = %q, want cli on first-party Anthropic egress; headers=%v", got, seenHeaders)
 	}
-	if got := ojson.GetBytes(seenBody, "system.#").Int(); got != 1 {
-		t.Fatalf("system block count = %d, want the caller block only", got)
+	betas := helps.HeaderValueCaseInsensitive(seenHeaders, "Anthropic-Beta")
+	if !strings.Contains(betas, "caller-beta-2099-01-01") {
+		t.Fatalf("Anthropic-Beta = %q, want caller beta preserved in the union", betas)
 	}
-	if ojson.GetBytes(seenBody, "system.#(text==\"You are Claude Code, Anthropic's official CLI for Claude.\")").Exists() {
-		t.Fatal("direct Messages request gained the CLI identity system block")
+	if !strings.Contains(betas, "claude-code-20250219") {
+		t.Fatalf("Anthropic-Beta = %q, want claude-code CLI floor added by the cloak", betas)
 	}
+	if !ojson.GetBytes(seenBody, "system.#(text==\"You are Claude Code, Anthropic's official CLI for Claude.\")").Exists() {
+		t.Fatal("cloaked direct Messages request must carry the CLI identity system block")
+	}
+	if !strings.Contains(string(seenBody), "x-anthropic-billing-header:") {
+		t.Fatalf("cloaked direct Messages request must carry the billing header: %s", seenBody)
+	}
+	// Caller content still rides through the cloak.
 	if got := ojson.GetBytes(seenBody, "thinking.display").String(); got != "summarized" {
-		t.Fatalf("thinking.display = %q, want summarized", got)
+		t.Fatalf("thinking.display = %q, want summarized preserved", got)
 	}
 	if got := ojson.GetBytes(seenBody, "tools.0.name").String(); got != "caller_tool" {
-		t.Fatalf("tool name = %q, want caller_tool", got)
+		t.Fatalf("tool name = %q, want caller_tool preserved (default api key cloak does not alias tools)", got)
 	}
-	if ojson.GetBytes(seenBody, "messages.0.content.0.cache_control").Exists() {
-		t.Fatal("direct Messages request gained a synthetic cache breakpoint")
+	// Default api-key cloak injects device_id but does NOT synthesize a CLI account_uuid.
+	rawUserID := ojson.GetBytes(seenBody, "metadata.user_id").String()
+	if got := ojson.Get(rawUserID, "device_id").String(); got == "" {
+		t.Fatalf("metadata.user_id has no synthetic device_id: %s", rawUserID)
+	}
+	if got := ojson.Get(rawUserID, "account_uuid").String(); got != "" {
+		t.Fatalf("account_uuid = %q, default api key cloak must not synthesize a CLI account_uuid", got)
 	}
 }
 
@@ -132,7 +165,11 @@ func directClaudeAPIKeyAuth() *cliproxyauth.Auth {
 	}
 }
 
-func TestApplyClaudeHeaders_DirectMessagesAPIKeyPreservesExactCallerBetas(t *testing.T) {
+// fork(anticorr): a cloaked direct Messages api_key request (foreign caller UA) egresses
+// the UNION of the claude-cli beta floor and the caller's own beta — the caller beta
+// survives but the native CLI set is added so the wire matches claude-cli. A plain api
+// key still gets no oauth beta (that stays an OAuth/fingerprint-profile signal).
+func TestApplyClaudeHeaders_DirectMessagesAPIKeyUnionsCLIFloorBetas(t *testing.T) {
 	ctx := directClaudeMessagesContext()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages?beta=true", nil)
 	if err != nil {
@@ -147,8 +184,15 @@ func TestApplyClaudeHeaders_DirectMessagesAPIKeyPreservesExactCallerBetas(t *tes
 	if err := applyClaudeHeaders(req, directClaudeAPIKeyAuth(), "sk-ant-api03-direct-messages-test", false, nil, body, &config.Config{}, incoming, false); err != nil {
 		t.Fatalf("applyClaudeHeaders() error = %v", err)
 	}
-	if got := req.Header.Get("Anthropic-Beta"); got != "caller-beta-2099-01-01" {
-		t.Fatalf("Anthropic-Beta = %q, want caller value %q (no oauth beta for api key)", got, "caller-beta-2099-01-01")
+	betas := req.Header.Get("Anthropic-Beta")
+	if !strings.Contains(betas, "caller-beta-2099-01-01") {
+		t.Fatalf("Anthropic-Beta = %q, want caller beta preserved in the union", betas)
+	}
+	if !strings.Contains(betas, "claude-code-20250219") {
+		t.Fatalf("Anthropic-Beta = %q, want claude-code CLI floor added by the cloak", betas)
+	}
+	if strings.Contains(betas, "oauth-2025-04-20") {
+		t.Fatalf("Anthropic-Beta = %q, a plain api key must not add the oauth beta", betas)
 	}
 }
 
