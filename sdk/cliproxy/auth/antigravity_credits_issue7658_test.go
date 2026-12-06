@@ -588,9 +588,14 @@ func TestAntigravityCreditsExecute_RespectsMaxRetryCredentials(t *testing.T) {
 			}
 		})
 
-		t.Run(mode+"/unlimited_when_zero", func(t *testing.T) {
+		// 跨凭证熔断上限的无限档只能由负值触发：SetRetryConfig 把 maxRetryCredentials==0
+		// 落到生产默认 DefaultMaxRetryCredentials=2（a8ac0c20↔HEAD 的 SetRetryConfig 逐字节
+		// 一致，是刻意的跨凭证上限，不是丢失的 unlimited 特性），负值（-1）才是显式 unlimited
+		// 逃生门：被存成 0，而 conductor_execution.go 的 `maxRetryCredentials > 0` cap 检查把 0
+		// 视为无上限。故本用例用 -1 验真正的无限 sweep（全部 4 个号扫到 authIDs[3] 为止）。
+		t.Run(mode+"/unlimited_when_negative", func(t *testing.T) {
 			cooldownUntil := time.Now().Add(15 * time.Minute)
-			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-uncap-"+mode, model, 4, nil, 0, func(_ int, auth *Auth) {
+			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-uncap-"+mode, model, 4, nil, -1, func(_ int, auth *Auth) {
 				auth.ProxyURL = "direct"
 				auth.ModelStates = map[string]*ModelState{
 					model: {
@@ -644,7 +649,33 @@ func TestAntigravityCreditsExecute_RespectsMaxRetryCredentials(t *testing.T) {
 				}
 			}
 			if credits := exec.CreditsCalls(); len(credits) != 4 {
-				t.Fatalf("creditsCalls = %v (len %d), want 4 when max-retry-credentials=0", credits, len(credits))
+				t.Fatalf("creditsCalls = %v (len %d), want 4 when max-retry-credentials=-1 (unlimited)", credits, len(credits))
+			}
+		})
+
+		// 固定 0 行为的守护：0 必须落到 DefaultMaxRetryCredentials=2（刻意的跨凭证熔断上限），
+		// 行为与显式 cap=2 一致（见 capped_at_2），绝非 unlimited。用确定性 FillFirstSelector +
+		// 全 429 夹具证明只试前 2 个号即停、请求失败，与 capped_at_2 唯一差异是显式传 0。
+		t.Run(mode+"/zero_defaults_to_cap_2", func(t *testing.T) {
+			manager, exec, authIDs := setupIssue7658CreditsManager(t, "ag-7658-zero-"+mode, model, 4, nil, 0, func(_ int, auth *Auth) { auth.ProxyURL = "direct" })
+			exec.executeFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+				return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota exhausted"}
+			}
+			exec.streamFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+				return nil, &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota exhausted"}
+			}
+
+			var errRun error
+			if stream {
+				_, errRun = manager.ExecuteStream(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+			} else {
+				_, errRun = manager.Execute(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+			}
+			if errRun == nil {
+				t.Fatal("expected error when max-retry-credentials=0 caps at 2, got nil")
+			}
+			if credits := exec.CreditsCalls(); len(credits) != 2 || credits[0] != authIDs[0] || credits[1] != authIDs[1] {
+				t.Fatalf("creditsCalls = %v, want [%s %s] (0 must default to cap 2, not unlimited)", credits, authIDs[0], authIDs[1])
 			}
 		})
 
