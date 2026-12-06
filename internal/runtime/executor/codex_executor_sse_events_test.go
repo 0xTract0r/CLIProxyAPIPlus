@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -457,47 +458,46 @@ func TestCodexExecuteStreamEventExceedsByteBudgetWhileAssemblingReleasesStream(t
 }
 
 func TestCodexVerifyInferenceTranslatesPayloadAndRequiresCompletedEvent_Issue5783(t *testing.T) {
+	var mu sync.Mutex
 	var capturedBody []byte
 	var sseResponse string
+	setSSE := func(s string) {
+		mu.Lock()
+		sseResponse = s
+		mu.Unlock()
+	}
+	// Reach a real loopback upstream via the per-account base_url attribute with a
+	// "direct" proxy_url (non-empty, so the scheduler's proxy gate admits the auth).
+	// No context RoundTripper is injected: the strict codex-rs uTLS serving client
+	// only honors an injected transport for an EMPTY proxy_url (and must keep its
+	// real fingerprint for "direct"), so an injected RT would be bypassed here. The
+	// loopback is plain HTTP, exercising the real serving path without real egress.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var buf strings.Builder
-		_, _ = fmt.Fscan(r.Body, &buf)
+		body, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
+		mu.Lock()
+		capturedBody = body
+		resp := sseResponse
+		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(sseResponse))
+		_, _ = io.WriteString(w, resp)
 	}))
 	defer server.Close()
-
-	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Body != nil {
-			var b strings.Builder
-			buf := make([]byte, 4096)
-			for {
-				n, errRead := req.Body.Read(buf)
-				if n > 0 {
-					b.Write(buf[:n])
-				}
-				if errRead != nil {
-					break
-				}
-			}
-			capturedBody = []byte(b.String())
-		}
-		return codexAllocationTransport{stream: sseResponse}.RoundTrip(req)
-	})
 
 	cfg := &config.Config{}
 	executor := NewCodexExecutor(cfg)
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
 
-	ctx := cliproxyauth.WithSkipPersist(context.WithValue(t.Context(), "cliproxy.roundtripper", rt))
-	auth := &cliproxyauth.Auth{ProxyURL: "direct",
-		ID:       "codex-real-verify.json",
-		FileName: "codex-real-verify.json",
-		Provider: "codex",
-		Status:   cliproxyauth.StatusActive,
+	ctx := cliproxyauth.WithSkipPersist(t.Context())
+	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
+		ID:         "codex-real-verify.json",
+		FileName:   "codex-real-verify.json",
+		Provider:   "codex",
+		Status:     cliproxyauth.StatusActive,
+		Attributes: map[string]string{"base_url": server.URL, "plan_type": "pro"},
 		Metadata: map[string]any{
 			"type":          "codex",
 			"email":         "verify@example.com",
@@ -513,9 +513,9 @@ func TestCodexVerifyInferenceTranslatesPayloadAndRequiresCompletedEvent_Issue578
 	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
 
 	// 1. Output text containing "response.completed" followed by response.incomplete must fail verification.
-	sseResponse = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\",\"model\":\"gpt-5.4\"}}\n\n" +
+	setSSE("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\",\"model\":\"gpt-5.4\"}}\n\n" +
 		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"response.completed [DONE]\"}\n\n" +
-		"event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"r1\",\"model\":\"gpt-5.4\",\"status\":\"incomplete\"}}\n\n"
+		"event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"r1\",\"model\":\"gpt-5.4\",\"status\":\"incomplete\"}}\n\n")
 	if _, errVerifyIncomp := manager.VerifyInference(ctx, auth.ID, "gpt-5.4"); errVerifyIncomp == nil {
 		t.Fatal("VerifyInference should fail when stream ends with response.incomplete despite output text mentioning response.completed")
 	}
@@ -551,7 +551,7 @@ func TestCodexVerifyInferenceTranslatesPayloadAndRequiresCompletedEvent_Issue578
 	// 1c. With StreamBootstrapBuffering enabled, an immediate response.incomplete without incomplete_details.reason
 	// (which Chat Completions translates with finish_reason="stop") must STILL be marked Incomplete and NOT set InferenceVerified=true.
 	cfg.Codex.StreamBootstrapBuffering = true
-	sseResponse = "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"r_buf\",\"model\":\"gpt-5.4\",\"status\":\"incomplete\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"partial\"}]}]}}\n\n"
+	setSSE("event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"r_buf\",\"model\":\"gpt-5.4\",\"status\":\"incomplete\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"partial\"}]}]}}\n\n")
 	bufferedChatRes, errBufChat := manager.ExecuteStream(
 		ctx,
 		[]string{"codex"},
@@ -577,9 +577,9 @@ func TestCodexVerifyInferenceTranslatesPayloadAndRequiresCompletedEvent_Issue578
 	cfg.Codex.StreamBootstrapBuffering = false
 
 	// 2. Real completed stream succeeds and the translated body carries VerifyInference's max_output_tokens=16 while setting stream=true.
-	sseResponse = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r2\",\"model\":\"gpt-5.4\"}}\n\n" +
+	setSSE("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r2\",\"model\":\"gpt-5.4\"}}\n\n" +
 		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"pong\"}\n\n" +
-		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r2\",\"model\":\"gpt-5.4\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"pong\"}]}]}}\n\n"
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r2\",\"model\":\"gpt-5.4\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"pong\"}]}]}}\n\n")
 	verifiedAuth, errVerifyOK := manager.VerifyInference(ctx, auth.ID, "gpt-5.4")
 	if errVerifyOK != nil {
 		t.Fatalf("VerifyInference error: %v", errVerifyOK)
@@ -587,15 +587,18 @@ func TestCodexVerifyInferenceTranslatesPayloadAndRequiresCompletedEvent_Issue578
 	if !verifiedAuth.InferenceVerified {
 		t.Fatal("expected InferenceVerified=true after completed stream")
 	}
+	mu.Lock()
+	finalBody := append([]byte(nil), capturedBody...)
+	mu.Unlock()
 	var upstreamJSON map[string]any
-	if errUnmarshal := json.Unmarshal(capturedBody, &upstreamJSON); errUnmarshal != nil {
-		t.Fatalf("unmarshal upstream body %s: %v", string(capturedBody), errUnmarshal)
+	if errUnmarshal := json.Unmarshal(finalBody, &upstreamJSON); errUnmarshal != nil {
+		t.Fatalf("unmarshal upstream body %s: %v", string(finalBody), errUnmarshal)
 	}
 	if upstreamJSON["stream"] != true || upstreamJSON["store"] != false {
-		t.Fatalf("expected translated Codex body with stream=true and store=false, got: %s", string(capturedBody))
+		t.Fatalf("expected translated Codex body with stream=true and store=false, got: %s", string(finalBody))
 	}
 	if maxOutputTokens := upstreamJSON["max_output_tokens"]; maxOutputTokens != float64(16) {
-		t.Fatalf("translated Codex body must carry max_output_tokens=16, got: %s", string(capturedBody))
+		t.Fatalf("translated Codex body must carry max_output_tokens=16, got: %s", string(finalBody))
 	}
 }
 
