@@ -1602,7 +1602,8 @@ func TestManager_AccessTokenOnlyUpdateAndDiskAdoption_Issue5783(t *testing.T) {
 	// Direction 2: SIWC is rejected, while outer is healthy and due for refresh.
 	outerHealthyClone := currentSIWCDue.Clone()
 	outerHealthyClone.Metadata["refresh_token"] = "brand-new-outer-rt"
-	outerHealthyClone.Metadata["expired"] = nowCheck.Add(10 * time.Minute).Format(time.RFC3339)
+	// 真实重认证的新 outer access token 过期时间总是不早于旧 stored token（前向 expiry），故取 futureExpiry 之后
+	outerHealthyClone.Metadata["expired"] = futureExpiry.Add(time.Hour).Format(time.RFC3339)
 	outerHealthyClone.Metadata["siwc"] = map[string]any{
 		"access_token":  "siwc-at-valid",
 		"refresh_token": "dead-siwc-rt",
