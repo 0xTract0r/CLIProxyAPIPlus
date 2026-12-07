@@ -247,6 +247,9 @@ func TestClaudeExecutor_AuthManager_FableOnlyRejectionDoesNotBlockOpus(t *testin
 		Attributes: map[string]string{
 			"api_key":  "sanitized-test-key",
 			"base_url": server.URL,
+			// Opus-capable 订阅：让 sibling Opus 进入可服务集（fork opus 订阅门禁需要），
+			// 使 per-model 冷却断言得以真正运行；不弱化任何冷却断言。
+			"plan_type": "max",
 		},
 	}
 	reg := registry.GetGlobalRegistry()
@@ -339,6 +342,9 @@ func TestClaudeExecutor_AuthManager_OverageSpendCapReachedDoesNotBlockOpus_Issue
 		Attributes: map[string]string{
 			"api_key":  "sanitized-test-key",
 			"base_url": server.URL,
+			// Opus-capable 订阅：让 sibling Opus 进入可服务集（fork opus 订阅门禁需要），
+			// 使 per-model 冷却断言得以真正运行；不弱化任何冷却断言。
+			"plan_type": "max",
 		},
 	}
 	reg := registry.GetGlobalRegistry()
@@ -464,6 +470,9 @@ func TestClaudeExecutor_AuthManager_ModelLevelCoolingConfigScopesSharedRejection
 		Attributes: map[string]string{
 			"api_key":  "sanitized-test-key",
 			"base_url": server.URL,
+			// Opus-capable 订阅：让 sibling Opus 进入可服务集（fork opus 订阅门禁需要），
+			// 使 per-model 冷却断言得以真正运行；不弱化任何冷却断言。
+			"plan_type": "max",
 		},
 	}
 	reg := registry.GetGlobalRegistry()
@@ -631,6 +640,9 @@ func TestClaudeExecutor_AuthManager_OverageSpendCapWithRetryAfter_Issue5920(t *t
 		Attributes: map[string]string{
 			"api_key":  "sanitized-test-key",
 			"base_url": server.URL,
+			// Opus-capable 订阅：让 sibling Opus 进入可服务集（fork opus 订阅门禁需要），
+			// 使 per-model 冷却断言得以真正运行；不弱化任何冷却断言。
+			"plan_type": "max",
 		},
 	}
 	reg := registry.GetGlobalRegistry()
@@ -746,6 +758,9 @@ func TestClaudeExecutor_AuthManager_OverageSpendCapFirstRequestAllowsOpus_Issue5
 		Attributes: map[string]string{
 			"api_key":  "sanitized-test-key",
 			"base_url": server.URL,
+			// Opus-capable 订阅：让 sibling Opus 进入可服务集（fork opus 订阅门禁需要），
+			// 使 per-model 冷却断言得以真正运行；不弱化任何冷却断言。
+			"plan_type": "max",
 		},
 	}
 	reg := registry.GetGlobalRegistry()
@@ -853,6 +868,9 @@ func TestClaudeExecutor_AuthManager_FableOnlyRejectionWithout5hHeadersAllowsOpus
 		Attributes: map[string]string{
 			"api_key":  "sanitized-test-key",
 			"base_url": server.URL,
+			// Opus-capable 订阅：让 sibling Opus 进入可服务集（fork opus 订阅门禁需要），
+			// 使 per-model 冷却断言得以真正运行；不弱化任何冷却断言。
+			"plan_type": "max",
 		},
 	}
 	reg := registry.GetGlobalRegistry()
