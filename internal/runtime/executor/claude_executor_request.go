@@ -1819,7 +1819,17 @@ func applyClaudeHeadersWithNativeProfile(
 			// the exact historical OAuth header set. EnsureHeader honors a value the caller
 			// already sent. This is gated on isAnthropicBase, so non-Anthropic third-party
 			// gateways keep upstream's caller-owned shape untouched.
-			if useAPIKey || helps.ClaudeWireHeaderOrderReplayEnabled(cfg) {
+			//
+			// It is ALSO gated on !wirePolicy.Uncloak: cloak=never/uncloak is an explicit
+			// operator opt-out of the whole claude-cli identity, so it must strip the CLI
+			// anchors (copyClaudeCallerFingerprintHeaders already drops dangerous-direct in
+			// uncloak mode). Re-pinning it here regardless of Uncloak — the too-wide shape
+			// the initial e07131d64 fix shipped — produced the inverse half-shape
+			// "dangerous-direct WITHOUT the rest of the CLI identity" on an uncloaked key.
+			// X-App=cli above stays unconditional (the generic first-party anchor is pinned
+			// even when uncloaked); only the Claude-Code-specific dangerous-direct follows
+			// the cloak decision.
+			if !wirePolicy.Uncloak && (useAPIKey || helps.ClaudeWireHeaderOrderReplayEnabled(cfg)) {
 				misc.EnsureHeader(r.Header, incomingHeaders, "Anthropic-Dangerous-Direct-Browser-Access", "true")
 			}
 			callerOwnedManagedSnapshot = captureManagedHeaderSnapshot(r.Header, claudeManagedHeaderNames)
