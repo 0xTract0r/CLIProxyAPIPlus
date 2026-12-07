@@ -616,7 +616,23 @@ func TestApplyClaudeHeaders_AlignsUserAgentSuffixWithInboundEntrypoint(t *testin
 
 	// Third request: inbound is a non-claude client (api-key/curl). cc_entrypoint
 	// defaults to "cli", so the outbound suffix must default to "(external, cli)"
-	// too, while the high-water version/pkg/runtime/OS/Arch stay stable.
+	// too (the T050 core assertion this test pins).
+	//
+	// v8 subclient-scope separation (claudeDeviceProfileSubclientScope +
+	// claudeFallbackBaseline Item3b): the sdk-cli seed above lives in its own
+	// "sdk-cli" subclient scope, so its 2.1.180 only reaches the base/cli scope as a
+	// CROSS-scope global fallback — used solely while the base scope has no own
+	// observation (that is why req2 above floored up to 2.1.180: at that instant the
+	// base scope had not yet recorded anything). Once the base/cli scope has recorded
+	// its own real observation (req2's 2.1.63), Item3b respects that account-own
+	// observed version and no longer bumps the base scope to a version (2.1.180) the
+	// base/cli subclient never actually emitted — emitting a version this scope never
+	// sent is a de-anonymisation tell worse than egressing the real lower version.
+	// So curl (base scope) now egresses the base scope's own observed 2.1.63 triple
+	// (pkg 0.75.0 / runtime v24.4.0 from req2's real observation), with OS/Arch still
+	// pinned to the MacOS/arm64 baseline. The old a8ac0c20 "fleet aggregation"
+	// semantics (floor every scope up to the single highest 2.1.180) is deliberately
+	// gone. The suffix MUST still default to "(external, cli)".
 	nonClaudeReq := newClaudeHeaderTestRequest(t, http.Header{
 		"User-Agent":                  []string{"curl/8.7.1"},
 		"X-Stainless-Package-Version": []string{"0.10.0"},
@@ -625,7 +641,7 @@ func TestApplyClaudeHeaders_AlignsUserAgentSuffixWithInboundEntrypoint(t *testin
 		"X-Stainless-Arch":            []string{"x64"},
 	})
 	applyClaudeHeaders(nonClaudeReq, auth, "key-ua-suffix-align", false, nil, nil, cfg, nil, false)
-	assertClaudeFingerprint(t, nonClaudeReq.Header, "claude-cli/2.1.180 (external, cli)", "0.90.0", "v24.9.0", "MacOS", "arm64")
+	assertClaudeFingerprint(t, nonClaudeReq.Header, "claude-cli/2.1.63 (external, cli)", "0.75.0", "v24.4.0", "MacOS", "arm64")
 }
 
 func TestApplyClaudeHeaders_LearnsOfficialFingerprintAfterCustomBaselineFallback(t *testing.T) {
