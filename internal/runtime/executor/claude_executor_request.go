@@ -1805,6 +1805,23 @@ func applyClaudeHeadersWithNativeProfile(
 				}
 			}
 			r.Header.Set("X-App", "cli")
+			// fork(anticorr): restore the a8ac0c20 invariant that real claude-cli 2.1.220
+			// always ships Anthropic-Dangerous-Direct-Browser-Access together with
+			// X-App=cli on first-party api.anthropic.com. The merge adopted upstream
+			// #5047's caller-owned early return below, which re-pinned X-App=cli but left
+			// dangerous-direct to the identity path (identityHeader at the bottom of this
+			// function), which the early return never reaches. The result was an x-api-key
+			// egress carrying the de-anonymizing "X-App=cli WITHOUT dangerous-direct"
+			// half-shape that a genuine claude-cli never emits — a low-entropy A-class
+			// identity tell on the first-party endpoint. a8ac0c20 (claude_executor_request
+			// :597) sent it for `useAPIKey || replay`: x-api-key mode always, OAuth/Bearer
+			// mode only when the wire-header-order replay flag is on so gate-off preserves
+			// the exact historical OAuth header set. EnsureHeader honors a value the caller
+			// already sent. This is gated on isAnthropicBase, so non-Anthropic third-party
+			// gateways keep upstream's caller-owned shape untouched.
+			if useAPIKey || helps.ClaudeWireHeaderOrderReplayEnabled(cfg) {
+				misc.EnsureHeader(r.Header, incomingHeaders, "Anthropic-Dangerous-Direct-Browser-Access", "true")
+			}
 			callerOwnedManagedSnapshot = captureManagedHeaderSnapshot(r.Header, claudeManagedHeaderNames)
 		}
 		util.ApplyCustomHeadersFromAttrs(r, attrs, incomingHeaders)

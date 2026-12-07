@@ -180,6 +180,17 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 #   claude_count_tokens_normalize_and_xapp_test.go 的 ForcesXAppCliRegardlessOfClient /
 #   NonStructuredOperatorXAppCannotLeakNonCli / StructuredAccountSettingsKeepsManagedHeadersAuthoritative 守护。
 反关联-Claude-serving头	caller-owned anthropic X-App回钉调用点	pattern	applyClaudeManagedHeaders\(r, auth, callerOwnedManagedSnapshot\)	internal/runtime/executor/claude_executor_request.go
+# === Claude serving 头构造「caller-owned anthropic-base dangerous-direct 回补」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬 #2b,与上一条 X-App 同根):上游 caller-owned #5047 的早返回
+#   分支在该分支内只恢复了 X-App=cli,却把 Anthropic-Dangerous-Direct-Browser-Access 留给了
+#   函数底部的 identity 路径(identityHeader),而早返回永远到不了那里。于是纯 api_key 打
+#   api.anthropic.com 出站成「X-App=cli 但缺 dangerous-direct」的半 claude-cli 形状——真
+#   claude-cli 2.1.220 在第一方 /v1/messages 两者恒一起发(低熵 A 类去匿名锚点)。fix 在该分支内
+#   对 isAnthropicBase 且 useAPIKey(或开了 wire-header-order replay 的 OAuth)回补该头,复刻
+#   a8ac0c20 的 `useAPIKey || replay` 门,非 anthropic 第三方网关保留 caller-owned 不动。与
+#   identity 路径的 identityHeader 调用区分靠 misc.EnsureHeader + incomingHeaders 形参。行为由
+#   claude_dangerous_direct_oauth_test.go 的 TestApplyClaudeHeaders_DangerousDirect_OAuthGatedByReplayFlag 守护。
+反关联-Claude-serving头	caller-owned anthropic dangerous-direct回补调用点	pattern	misc\.EnsureHeader\(r\.Header, incomingHeaders, "Anthropic-Dangerous-Direct-Browser-Access"	internal/runtime/executor/claude_executor_request.go
 
 # === count_tokens 非 anthropic 网关 device_id 归一【调用点】守护(1) ===
 # 背景(v8 生产优先重建合并漏搬 #3):上游 caller-owned #5047 把 count_tokens 重构成 doc
