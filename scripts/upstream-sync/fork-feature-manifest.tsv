@@ -564,3 +564,4 @@ codex-client-catalog	non-template-supported-in-api-regression	symbol	^func TestC
 #   无法 anchor 住具体调用点,故守护落在并发屏障回归测试本身:anchor 住该测试函数,防上游同步静默
 #   删掉这条不变量测试(门控被移除则该测试在 CI 转红,与 1687ed6e 的 C1/C5 行为测试同一护法)。
 反关联-自动隔离	终态未授权不被quarantine吞没-并发回归	symbol	^func TestManager_ConcurrentUnauthorized_BarrierExecutionPreservesTerminalState\(	sdk/cliproxy/auth/conductor_unauthorized_refresh_test.go
+反关联-Claude-serving头	gin-context UA 在 wire-policy 解析前回填(a8:520 gin-at-top 恢复)	pattern	fork\(anticorr\) gin-at-top	internal/runtime/executor/claude_executor_request.go

@@ -1483,6 +1483,22 @@ func applyClaudeHeadersWithNativeProfile(
 		hd = cfg.ClaudeHeaderDefaults
 	}
 
+	// fork(anticorr) gin-at-top: resolve the inbound gin-context headers into
+	// incomingHeaders BEFORE the wire/fingerprint policy is computed below, restoring the
+	// a8ac0c20 "ginHeaders read at the top" invariant (applyClaudeHeaders a8:520). A caller may
+	// pass incomingHeaders=nil and leave the genuine inbound User-Agent only on the gin-context
+	// request (every unit-test entrypoint does this). The v8 restructure filled incomingHeaders
+	// from the gin context AFTER resolveClaudeWirePolicy, so the policy saw an empty User-Agent,
+	// never triggered foreign-UA auto-cloak (cloaking.go), and forwarded a caller UA (e.g. curl)
+	// verbatim to api.anthropic.com — the exact de-anonymising leak this fork guards against.
+	// Filling it here makes the policy, the Claude-Code shape detector, and every branch below
+	// observe the real inbound UA.
+	if incomingHeaders == nil {
+		if ginCtx, ok := r.Context().Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
+			incomingHeaders = ginCtx.Request.Header
+		}
+	}
+
 	// Authentication and wire fingerprint are separate authorities. File-backed
 	// delegated providers still use Bearer auth, but only real Claude OAuth and
 	// explicit fingerprint-profile opt-ins receive the CLI wire profile.
@@ -1513,11 +1529,6 @@ func applyClaudeHeadersWithNativeProfile(
 	}
 	r.Header.Set("Content-Type", "application/json")
 
-	if incomingHeaders == nil {
-		if ginCtx, ok := r.Context().Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
-			incomingHeaders = ginCtx.Request.Header
-		}
-	}
 	stabilizeDeviceProfile := helps.ClaudeDeviceProfileStabilizationEnabled(cfg)
 	var deviceProfile helps.ClaudeDeviceProfile
 
