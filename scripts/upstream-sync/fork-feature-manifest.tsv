@@ -212,6 +212,12 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 #   与 header session 为两个不同 UUID=真 claude-code 从不产生的两 session tell。
 #   由 TestClaudeExecutor_NonClaudeRequestUsesClaudeCode220CLIFingerprint 守护。
 反关联-UA计费会话自洽	fabricated-session-from-CachedSessionID	pattern	buildSyntheticUserID\(deviceID, "", CachedSessionID\(apiKey\)\)	internal/runtime/executor/helps/synthetic_device_id.go
+# Item6:websocket 兜底 prompt_cache_key(客户端未带时)必须按账号派生,而非账号无关的
+#   helps.ProviderSessionUUID——否则同一会话经账号轮换路由到两个账号会命中同一
+#   prompt_cache_key(body + session-id/Conversation_id 头),把两账号在上游跨账号串联=封号面。
+#   codexIdentityConfuseUUID 种子含 auth.ID,每(账号×会话)唯一;底层 session 为空时不写任何头。
+#   由 TestApplyCodexPromptCacheHeadersFallbackDerivesPerAccount 守护。
+反关联-WS兜底prompt_cache跨账号	WS兜底prompt_cache_key按账号派生	pattern	codexIdentityConfuseUUID\(authID, "prompt-cache-session", sessionUUID\)	internal/runtime/executor/codex_websockets_request.go
 
 # === fork 自定义模块/反关联支撑文件存在性(19) ===
 fork文件-amp模块	internal/api/modules/amp/	file	-	internal/api/modules/amp

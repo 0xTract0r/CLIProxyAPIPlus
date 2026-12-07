@@ -31,24 +31,24 @@ func (e *CodexWebsocketsExecutor) prepareSessionInstructions(ctx context.Context
 }
 
 func applyCodexPromptCacheHeaders(from sdktranslator.Format, req cliproxyexecutor.Request, rawJSON []byte) ([]byte, http.Header) {
-	body, headers, _ := applyCodexPromptCacheHeadersWithContext(context.Background(), from, req, rawJSON)
+	body, headers, _ := applyCodexPromptCacheHeadersWithContext(context.Background(), from, req, nil, rawJSON)
 	return body, headers
 }
 
-func applyCodexPromptCacheHeadersWithContext(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, rawJSON []byte, headerSets ...http.Header) ([]byte, http.Header, error) {
+func applyCodexPromptCacheHeadersWithContext(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, auth *cliproxyauth.Auth, rawJSON []byte, headerSets ...http.Header) ([]byte, http.Header, error) {
 	headers := http.Header{}
 	if len(rawJSON) == 0 {
 		return rawJSON, headers, nil
 	}
 	doc := ojson.NewDoc(rawJSON)
-	headers, changed, err := applyCodexPromptCacheHeadersWithContextDoc(ctx, from, req, doc, headerSets...)
+	headers, changed, err := applyCodexPromptCacheHeadersWithContextDoc(ctx, from, req, auth, doc, headerSets...)
 	if err != nil || !changed {
 		return rawJSON, headers, err
 	}
 	return doc.Bytes(), headers, nil
 }
 
-func applyCodexPromptCacheHeadersWithContextDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headerSets ...http.Header) (http.Header, bool, error) {
+func applyCodexPromptCacheHeadersWithContextDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, auth *cliproxyauth.Auth, doc *ojson.Doc, headerSets ...http.Header) (http.Header, bool, error) {
 	headers := http.Header{}
 	if doc == nil || doc.Len() == 0 {
 		return headers, false, nil
@@ -77,7 +77,21 @@ func applyCodexPromptCacheHeadersWithContextDoc(ctx context.Context, from sdktra
 		}
 	}
 	if cache.ID == "" {
-		cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
+		// fork(anticorr item6): 兜底 prompt_cache_key 按账号派生，而非账号无关的
+		// helps.ProviderSessionUUID。ProviderSessionUUID 只基于下游会话元数据、种子不含
+		// auth.ID，同一会话上下文经账号轮换路由到两个账号时会命中同一 prompt_cache_key
+		// （body + 出站 session-id / Conversation_id 头），把两个账号在上游跨账号串联 = 封号面。
+		// 改成每(账号×会话)唯一：codexIdentityConfuseUUID 的种子含 auth.ID，账号间不同、同账号
+		// 同会话稳定。OpenAI 的 prompt cache 本按账号隔离，故按账号派生零缓存损失、更拟真。
+		// 与 HTTP FormatOpenAIResponse 刻意不兜底对齐：底层 session 为空时不写任何
+		// prompt_cache_key / session 头（保 TestApplyCodexPromptCacheHeadersClaudeRejectsBareUserID）。
+		if sessionUUID := helps.ProviderSessionUUID("codex", req.Metadata); sessionUUID != "" {
+			var authID string
+			if auth != nil {
+				authID = auth.ID
+			}
+			cache.ID = codexIdentityConfuseUUID(authID, "prompt-cache-session", sessionUUID)
+		}
 	}
 
 	changed := false
