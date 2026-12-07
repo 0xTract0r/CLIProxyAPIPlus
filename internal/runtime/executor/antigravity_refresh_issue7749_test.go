@@ -182,6 +182,7 @@ func TestIssue7749AntigravityExpiringTokenPersistsOnceAcrossConsecutiveRequests(
 		ID:       authID,
 		FileName: authID + ".json",
 		Provider: "antigravity",
+		ProxyURL: "direct",
 		Status:   cliproxyauth.StatusActive,
 		Metadata: map[string]any{
 			"type":          "antigravity",
@@ -349,6 +350,7 @@ func TestIssue7749AntigravityFailedRequestRecordsRefreshedAccessTokenInMarkResul
 		ID:       authID,
 		FileName: authID + ".json",
 		Provider: "antigravity",
+		ProxyURL: "direct",
 		Status:   cliproxyauth.StatusActive,
 		Metadata: map[string]any{
 			"type":          "antigravity",
@@ -398,6 +400,7 @@ func TestIssue7749AntigravityFailedRequestRecordsRefreshedAccessTokenInMarkResul
 		ID:       streamAuthID,
 		FileName: streamAuthID + ".json",
 		Provider: "antigravity",
+		ProxyURL: "direct",
 		Status:   cliproxyauth.StatusActive,
 		Metadata: map[string]any{
 			"type":          "antigravity",
@@ -828,6 +831,7 @@ func TestIssue7749ClientCancelDuringRefreshStillPersistsRotatedToken(t *testing.
 				ID:       authID,
 				FileName: authID + ".json",
 				Provider: "antigravity",
+				ProxyURL: "direct",
 				Status:   cliproxyauth.StatusActive,
 				Metadata: meta,
 			}
@@ -1013,6 +1017,7 @@ func TestIssue7749ProjectDiscoveryFailureStillPersistsRotatedToken(t *testing.T)
 				ID:       authID,
 				FileName: authID + ".json",
 				Provider: "antigravity",
+				ProxyURL: "direct",
 				Status:   cliproxyauth.StatusActive,
 				Metadata: map[string]any{
 					"type":          "antigravity",
@@ -1163,6 +1168,7 @@ func TestIssue7749TokenCrossingSafetyWindowAfterPrepareStillPersistsAndUpdatesMa
 		ID:       authID,
 		FileName: authID + ".json",
 		Provider: "antigravity",
+		ProxyURL: "direct",
 		Status:   cliproxyauth.StatusActive,
 		Metadata: map[string]any{
 			"type":          "antigravity",
@@ -1272,6 +1278,7 @@ func TestIssue7749UnsupportedAttachmentWithExpiringTokenFailsLocallyWithoutOAuth
 		ID:       authID,
 		FileName: authID + ".json",
 		Provider: "antigravity",
+		ProxyURL: "direct",
 		Status:   cliproxyauth.StatusActive,
 		Metadata: map[string]any{
 			"type":          "antigravity",
@@ -1422,6 +1429,7 @@ func TestIssue7749ConcurrentRequestsRefreshOnceAndSharePersistedToken(t *testing
 		ID:       authID,
 		FileName: authID + ".json",
 		Provider: "antigravity",
+		ProxyURL: "direct",
 		Status:   cliproxyauth.StatusActive,
 		Metadata: map[string]any{
 			"type":          "antigravity",
