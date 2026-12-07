@@ -313,8 +313,14 @@ func TestResolveClaudeBillingVersionAndApplyHeaders_RecordSingleClientObservatio
 	}
 
 	req := newClaudeHeaderTestRequest(t, incoming)
-	if got := resolveClaudeBillingVersion(req.Context(), cfg, auth, "key-observation-request-cache"); got != "2.1.261" {
-		t.Fatalf("billing version = %q, want 2.1.261", got)
+	// Item 5b floor bump: the hardcoded device-profile floor advanced from a8ac0c20's 2.1.211 to
+	// 2.1.321. The inbound 2.1.261 is below that floor, so the billing cc_version floors UP to the
+	// 2.1.321 high-water (the account egresses one unified machine version). The observation below
+	// still records the genuine measured candidate (recorded before the floor-up gate), so the
+	// single-observation / request_count==1 core assertion — the real point of this test — is
+	// unchanged; only the stale billing-version expectation is aligned to the current floor.
+	if got := resolveClaudeBillingVersion(req.Context(), cfg, auth, "key-observation-request-cache"); got != "2.1.321" {
+		t.Fatalf("billing version = %q, want 2.1.321", got)
 	}
 	applyClaudeHeaders(req, auth, "key-observation-request-cache", false, nil, nil, cfg, nil, true)
 
@@ -13606,16 +13612,45 @@ func TestApplyClaudeHeaders_RejectsUnmeasuredClaudeCLIFingerprints(t *testing.T)
 		},
 	}
 
-	firstReq := newClaudeHeaderTestRequest(t, http.Header{
+	// A genuine first-party claude-cli ABOVE the configured floor but WITHIN the hardcoded
+	// sanity ceiling (4.0.0) IS adopted. The operator UserAgent is a FLOOR, not a ceiling:
+	// Item3b (c3cb0181d, adopted by production a8ac0c20) ratchets the per-account high-water UP
+	// to a real measured version. OS/Arch stay pinned to the configured baseline. (The old v8
+	// strict line here expected 2.1.62 to be REJECTED down to the operator 2.1.60; that
+	// "operator config is authoritative" semantics never shipped to production.)
+	measuredReq := newClaudeHeaderTestRequest(t, http.Header{
 		"User-Agent":                  []string{"claude-cli/2.1.62 (external, cli)"},
 		"X-Stainless-Package-Version": []string{"0.74.0"},
 		"X-Stainless-Runtime-Version": []string{"v24.3.0"},
 		"X-Stainless-Os":              []string{"Linux"},
 		"X-Stainless-Arch":            []string{"x64"},
 	})
-	applyClaudeHeaders(firstReq, auth, "key-upgrade", false, nil, nil, cfg, nil, true)
-	assertClaudeFingerprint(t, firstReq.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", "MacOS", "arm64")
+	applyClaudeHeaders(measuredReq, auth, "key-upgrade", false, nil, nil, cfg, nil, true)
+	assertClaudeFingerprint(t, measuredReq.Header, "claude-cli/2.1.62 (external, cli)", "0.74.0", "v24.3.0", "MacOS", "arm64")
 
+	// The REAL "unmeasured" case: a FABRICATED version ABOVE the hardcoded sanity ceiling
+	// (4.0.0) is rejected at the source (claudeObservationWithinSanityCeiling,
+	// helps/claude_device_profile.go) BEFORE any observation is recorded, so a holder of a valid
+	// downstream key cannot forge a high version into the per-account/global observed high-water
+	// or onto the wire. The outbound identity stays at the last GENUINE high-water (2.1.62),
+	// never the forged 5.0.0 — this preserves the fabrication-guard coverage.
+	fabricatedReq := newClaudeHeaderTestRequest(t, http.Header{
+		"User-Agent":                  []string{"claude-cli/5.0.0 (external, cli)"},
+		"X-Stainless-Package-Version": []string{"9.99.0"},
+		"X-Stainless-Runtime-Version": []string{"v99.0.0"},
+		"X-Stainless-Os":              []string{"Windows"},
+		"X-Stainless-Arch":            []string{"x64"},
+	})
+	applyClaudeHeaders(fabricatedReq, auth, "key-upgrade", false, nil, nil, cfg, nil, false)
+	assertClaudeFingerprint(t, fabricatedReq.Header, "claude-cli/2.1.62 (external, cli)", "0.74.0", "v24.3.0", "MacOS", "arm64")
+	for _, obs := range helps.ClaudeDeviceProfileObservations(auth, "") {
+		if obs.Version == "5.0.0" {
+			t.Fatalf("fabricated version 5.0.0 above the sanity ceiling must never be recorded: %#v", obs)
+		}
+	}
+
+	// A non-claude third-party client (api-key / curl-class) is likewise never allowed to set
+	// the fingerprint; it falls back to the genuine high-water (2.1.62), not its own UA.
 	thirdPartyReq := newClaudeHeaderTestRequest(t, http.Header{
 		"User-Agent":                  []string{"lobe-chat/1.0"},
 		"X-Stainless-Package-Version": []string{"0.10.0"},
@@ -13624,25 +13659,5 @@ func TestApplyClaudeHeaders_RejectsUnmeasuredClaudeCLIFingerprints(t *testing.T)
 		"X-Stainless-Arch":            []string{"x64"},
 	})
 	applyClaudeHeaders(thirdPartyReq, auth, "key-upgrade", false, nil, nil, cfg, nil, false)
-	assertClaudeFingerprint(t, thirdPartyReq.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", "MacOS", "arm64")
-
-	higherReq := newClaudeHeaderTestRequest(t, http.Header{
-		"User-Agent":                  []string{"claude-cli/2.1.63 (external, cli)"},
-		"X-Stainless-Package-Version": []string{"0.75.0"},
-		"X-Stainless-Runtime-Version": []string{"v24.4.0"},
-		"X-Stainless-Os":              []string{"MacOS"},
-		"X-Stainless-Arch":            []string{"arm64"},
-	})
-	applyClaudeHeaders(higherReq, auth, "key-upgrade", false, nil, nil, cfg, nil, true)
-	assertClaudeFingerprint(t, higherReq.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", "MacOS", "arm64")
-
-	lowerReq := newClaudeHeaderTestRequest(t, http.Header{
-		"User-Agent":                  []string{"claude-cli/2.1.61 (external, cli)"},
-		"X-Stainless-Package-Version": []string{"0.73.0"},
-		"X-Stainless-Runtime-Version": []string{"v24.2.0"},
-		"X-Stainless-Os":              []string{"Windows"},
-		"X-Stainless-Arch":            []string{"x64"},
-	})
-	applyClaudeHeaders(lowerReq, auth, "key-upgrade", false, nil, nil, cfg, nil, true)
-	assertClaudeFingerprint(t, lowerReq.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", "MacOS", "arm64")
+	assertClaudeFingerprint(t, thirdPartyReq.Header, "claude-cli/2.1.62 (external, cli)", "0.74.0", "v24.3.0", "MacOS", "arm64")
 }
