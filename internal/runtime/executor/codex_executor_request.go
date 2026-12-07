@@ -678,7 +678,15 @@ func applyCodexHeadersUseSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC 
 	}
 
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Authorization", "Bearer "+token)
+	// fork(security): an empty credential must not egress a stale or empty
+	// "Bearer " Authorization. Mirror the SIWC/WS path (applyCodexHeadersWithSIWC):
+	// write Bearer only for a non-empty token, otherwise strip any inherited
+	// Authorization. The non-empty token path is unchanged.
+	if strings.TrimSpace(token) != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	} else {
+		r.Header.Del("Authorization")
+	}
 
 	var ginHeaders http.Header
 	if len(clientHeaders) > 0 && clientHeaders[0] != nil {
@@ -733,12 +741,16 @@ func applyCodexHeadersUseSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC 
 	// fork(anticorr): 真实 codex 出站不带 Connection 头（由 Go transport 自行管理
 	// keep-alive），旧实现写死 Connection: Keep-Alive 是 CPA 独有指纹，删除。
 
-	isAPIKey := false
-	if auth != nil && auth.Attributes != nil {
-		if v := strings.TrimSpace(auth.Attributes["api_key"]); v != "" {
-			isAPIKey = true
-		}
-	}
+	// fork(security/anticorr): classify api-key auth via the canonical
+	// codexAuthUsesAPIKey (auth.AuthKind()==apikey OR non-empty api_key attribute),
+	// matching every sibling codex path (WS applyCodexWebsocketHeaders, SIWC
+	// applyCodexHeadersWithSIWC, codexHeaderDefaults). Restores the lost-in-reintegration
+	// behavior of commit 92d96e0b7: a base_url-only api-key record (auth_kind=apikey with
+	// an empty api_key) must NOT egress OAuth identity (Chatgpt-Account-Id / managed
+	// Originator). The prior ad-hoc "Attributes[api_key]!="" " check misclassified such
+	// records as managed/OAuth and leaked account identity. Normal api_key and OAuth
+	// accounts are unaffected (codexAuthUsesAPIKey agrees with the old check for them).
+	isAPIKey := codexAuthUsesAPIKey(auth)
 	// fork(anticorr A-1): managed（非 api-key）codex 账号的 Originator 钉死。
 	// 旧逻辑无条件第一优先透传客户端 Originator，客户端可任意覆盖出站身份（伪造污染）。
 	// 现在对 managed 账号只接受白名单内的 first-party Originator（codex-tui /

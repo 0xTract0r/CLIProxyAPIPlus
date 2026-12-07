@@ -806,12 +806,21 @@ func (e *ClaudeExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Au
 		return nil
 	}
 	apiKey, _ := claudeCreds(auth)
-	// MERGE-REVIEW: PrepareRequest auth block kept fork version (early-return on empty apiKey +
-	// device-profile/high-water anti-correlation + anthropic x-api-key else del-both). upstream
-	// reworked it to useAPIKey via auth.AuthKind()==AuthKindAPIKey, isAnthropicBase via
-	// isAnthropicUpstreamURL(req.URL), and added an `else { Authorization: Bearer }` branch; not
-	// merged here to avoid changing fork egress/auth semantics unverified.
+	// MERGE-REVIEW: PrepareRequest auth block kept fork version (empty-apiKey header
+	// strip + device-profile/high-water anti-correlation + anthropic x-api-key else
+	// del-both). upstream reworked it to useAPIKey via auth.AuthKind()==AuthKindAPIKey,
+	// isAnthropicBase via isAnthropicUpstreamURL(req.URL), and added an
+	// `else { Authorization: Bearer }` branch; not merged here to avoid changing fork
+	// egress/auth semantics unverified.
 	if strings.TrimSpace(apiKey) == "" {
+		// fork(security): an empty credential must not egress stale caller-supplied
+		// auth. Strip any inherited Authorization / x-api-key before returning
+		// (mirrors applyClaudeHeaders' empty-key branch), while still applying the
+		// account's custom header:* attributes so a gateway token carried outside the
+		// Claude api_key is preserved. The non-empty key path below is unchanged.
+		req.Header.Del("Authorization")
+		req.Header.Del("x-api-key")
+		util.ApplyCustomHeadersFromAttrs(req, authAttrs(auth))
 		return nil
 	}
 	deviceProfile := helps.ResolveClaudeDeviceProfile(auth, apiKey, req.Header, e.cfg)
