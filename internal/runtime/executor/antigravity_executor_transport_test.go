@@ -62,7 +62,7 @@ func TestNewAntigravityHTTPClientSharesTransport(t *testing.T) {
 		cfg  *config.Config
 		auth *cliproxyauth.Auth
 	}{
-		{"direct", poolCfg(), antigravityAuthWithProxy("")},
+		{"direct", poolCfg(), antigravityAuthWithProxy("direct")},
 		{"auth http proxy", poolCfg(), antigravityAuthWithProxy("http://127.0.0.1:18080")},
 		{"auth socks5 proxy", poolCfg(), antigravityAuthWithProxy("socks5://127.0.0.1:18081")},
 		{
@@ -442,8 +442,8 @@ func TestNewAntigravityHTTPClientScopesPoolsByAuthIdentity(t *testing.T) {
 		t.Fatal("different auth identities must not share a proxied connection pool")
 	}
 
-	directA := newAntigravityHTTPClient(context.Background(), cfg, antigravityAuthWithIDAndProxy("direct-a", ""), 0)
-	directB := newAntigravityHTTPClient(context.Background(), cfg, antigravityAuthWithIDAndProxy("direct-b", ""), 0)
+	directA := newAntigravityHTTPClient(context.Background(), cfg, antigravityAuthWithIDAndProxy("direct-a", "direct"), 0)
+	directB := newAntigravityHTTPClient(context.Background(), cfg, antigravityAuthWithIDAndProxy("direct-b", "direct"), 0)
 	if directA.Transport == directB.Transport {
 		t.Fatal("different auth identities must not share a direct connection pool")
 	}
