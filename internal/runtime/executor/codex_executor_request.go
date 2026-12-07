@@ -786,7 +786,13 @@ func applyCodexHeadersUseSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC 
 	if auth != nil {
 		attrs = auth.Attributes
 	}
-	util.ApplyCustomHeadersFromAttrs(r, attrs)
+	// 显式传入 ginHeaders：operator 配置的 magic 变量（如 header:X-Claude-Code-Session-Id=$Abc）
+	// 需要从入站客户端头解析 $VAR。此处 r 是出站 upstream 请求，其 context 未必携带 gin
+	// context，ApplyCustomHeadersFromAttrs 的 ResolveClientHeaders 回退就拿不到客户端头，
+	// $VAR 解析不出、自定义头被整条省略。对齐兄弟 SIWC 路径（applyCodexHeadersWithSIWC
+	// 在 :1018/:1061 均显式传 ginHeaders）。仅恢复 operator 自定义头的 $VAR 解析，
+	// 不改默认 codex 出站指纹。
+	util.ApplyCustomHeadersFromAttrs(r, attrs, ginHeaders)
 	if cliproxyauth.HasStructuredAccountSettingsMetadata(auth) {
 		applyManagedHeaderSnapshot(r.Header, managedHeaderSnapshot)
 	}
