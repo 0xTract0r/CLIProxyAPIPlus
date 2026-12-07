@@ -57,7 +57,7 @@ func testIssue5190ToolRounds(t *testing.T, rule string) {
 				cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{"previous_interaction_id", "environment_id", "input"}}}
 			}
 			exec := NewGeminiInteractionsExecutor(cfg)
-			auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "gemini-interactions", Attributes: map[string]string{"api_key": "key", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "gemini-interactions", Attributes: map[string]string{"api_key": "key", "base_url": server.URL}}
 			messages := `{"role":"user","content":"read two files"}`
 			input := messages
 			opts := cliproxyexecutor.Options{SourceFormat: tc.format, ResponseFormat: tc.format, Metadata: map[string]any{cliproxyexecutor.CallerScopeMetadataKey: t.Name()}}

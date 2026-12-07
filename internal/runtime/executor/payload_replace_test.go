@@ -76,7 +76,7 @@ func TestPayloadReplaceCodexTransports(t *testing.T) {
 					if transport == "websocket" {
 						executor = NewCodexWebsocketsExecutor(cfg)
 					}
-					auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "codex", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "plan_type": "pro"}}
+					auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "codex", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "plan_type": "pro"}}
 					doc := ojson.NewDocString(`{"input":[{"role":"user","content":[{"type":"input_text","text":"hero"}]}]}`)
 					sourceRole := role
 					if role == "developer" {
@@ -195,7 +195,7 @@ func TestPayloadReplaceAntigravityRebuiltAttempts(t *testing.T) {
 	req := cliproxyexecutor.Request{Model: "gemini-3.1-pro-preview", Payload: raw}
 	ctx := helps.WithPayloadFinalizer(context.Background(), helps.NewPayloadFinalizer(cfg, "antigravity", req.Model, "antigravity", "request", raw, req, cliproxyexecutor.Options{}))
 	executor := NewAntigravityExecutor(cfg)
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "test"}}
 	for attempt := 0; attempt < 2; attempt++ {
 		request, errBuild := executor.buildRequest(ctx, auth, "token", req.Model, raw, attempt == 1, "", "https://example.invalid", "session")
 		if errBuild != nil {

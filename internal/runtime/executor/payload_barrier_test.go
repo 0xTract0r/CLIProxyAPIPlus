@@ -64,7 +64,7 @@ func TestPayloadBarrierCodexImageFilter(t *testing.T) {
 					if transport == "websocket" {
 						executor = NewCodexWebsocketsExecutor(cfg)
 					}
-					auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "codex", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "plan_type": "pro"}}
+					auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "codex", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "plan_type": "pro"}}
 					req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"input":"hello","prompt_cache_key":"injected-cache"}`)}
 					opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
 					if stream {
@@ -104,7 +104,7 @@ func TestPayloadBarrierAntigravityRebuiltAttempts(t *testing.T) {
 	body := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"first"}]},{"role":"user","parts":[{"text":"second"}]}]}}`)
 	ctx := helps.WithPayloadFinalizer(context.Background(), helps.NewPayloadFinalizer(cfg, "antigravity", req.Model, "antigravity", "request", body, req, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}))
 	executor := NewAntigravityExecutor(cfg)
-	auth := &cliproxyauth.Auth{Metadata: map[string]any{"project_id": "project-test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Metadata: map[string]any{"project_id": "project-test"}}
 	for attempt := 0; attempt < 2; attempt++ {
 		request, errBuild := executor.buildRequest(ctx, auth, "token", req.Model, body, attempt == 1, "", "https://example.invalid", "injected-session")
 		if errBuild != nil {
@@ -295,6 +295,7 @@ func TestPayloadBarrierEffectiveServiceTierUsageAfterOverride(t *testing.T) {
 				usage.RegisterPlugin(plugin)
 
 				auth := &cliproxyauth.Auth{
+					ProxyURL:   "direct",
 					ID:         authID,
 					Provider:   "openai-compatibility",
 					Attributes: map[string]string{"base_url": server.URL, "api_key": "sk-test"},
@@ -360,6 +361,7 @@ func TestPayloadBarrierEffectiveServiceTierUsageAfterOverride(t *testing.T) {
 				usage.RegisterPlugin(plugin)
 
 				auth := &cliproxyauth.Auth{
+					ProxyURL:   "direct",
 					ID:         authID,
 					Provider:   "xai",
 					Attributes: map[string]string{"base_url": server.URL},
@@ -412,6 +414,7 @@ func TestPayloadBarrierEffectiveServiceTierUsageAfterOverride(t *testing.T) {
 				usage.RegisterPlugin(plugin)
 
 				auth := &cliproxyauth.Auth{
+					ProxyURL:   "direct",
 					ID:         authID,
 					Provider:   "devin",
 					Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL},
