@@ -85,8 +85,32 @@ func TestApplyClaudeHeaders_UnknownBodyBetaPreservedOnAnthropic(t *testing.T) {
 		[]byte(`{"model":"claude-opus-5"}`), nil, nil, false); err != nil {
 		t.Fatalf("applyClaudeHeaders() error = %v", err)
 	}
-	if got := req.Header.Get("Anthropic-Beta"); got != "unknown-body-probe-2099-01-01" {
-		t.Fatalf("Anthropic-Beta = %q, want the caller body beta preserved", got)
+	// a8ac0c20 UNIONed the claude-cli floor with the caller's betas (only-up): the caller's
+	// own body-lifted beta is still placed, and the dynamic non-OAuth claude-cli floor is
+	// added on top (opus-5 is not a legacy model, so the floor includes
+	// mid-conversation-tool-changes). The v8 merge replaced this with verbatim passthrough;
+	// this restores the union.
+	got := betaSetFromHeader(req.Header.Get("Anthropic-Beta"))
+	// Core assertion (unchanged intent): the caller body beta is still placed.
+	if !got["unknown-body-probe-2099-01-01"] {
+		t.Fatalf("Anthropic-Beta = %q, want the caller body beta still placed", req.Header.Get("Anthropic-Beta"))
+	}
+	for _, floorBeta := range []string{
+		"claude-code-20250219",
+		"interleaved-thinking-2025-05-14",
+		"redact-thinking-2026-02-12",
+		"context-management-2025-06-27",
+		"prompt-caching-scope-2026-01-05",
+		"mid-conversation-tool-changes-2026-07-01",
+		"thinking-token-count-2026-05-13",
+		"effort-2025-11-24",
+	} {
+		if !got[floorBeta] {
+			t.Fatalf("Anthropic-Beta = %q, missing claude-cli floor beta %q", req.Header.Get("Anthropic-Beta"), floorBeta)
+		}
+	}
+	if len(got) != 9 {
+		t.Fatalf("Anthropic-Beta set size = %d, want 9 (caller body beta + 8-beta opus-5 floor); header=%q", len(got), req.Header.Get("Anthropic-Beta"))
 	}
 }
 
@@ -97,8 +121,31 @@ func TestApplyClaudeHeaders_KnownBodyBetaStillPlacedOnAnthropic(t *testing.T) {
 		[]byte(`{"model":"claude-opus-5"}`), nil, nil, false); err != nil {
 		t.Fatalf("applyClaudeHeaders() error = %v", err)
 	}
-	if got := req.Header.Get("Anthropic-Beta"); got != claudeContext1MBeta {
-		t.Fatalf("Anthropic-Beta = %q, want caller body beta %s", got, claudeContext1MBeta)
+	// a8ac0c20 UNIONed the claude-cli floor with the caller's betas (only-up): the caller's
+	// own body-lifted context-1m beta is still placed, and the dynamic non-OAuth claude-cli
+	// floor (opus-5 includes mid-conversation-tool-changes) is added on top. The v8 merge
+	// replaced this with verbatim passthrough; this restores the union.
+	got := betaSetFromHeader(req.Header.Get("Anthropic-Beta"))
+	// Core assertion (unchanged intent): the caller body beta is still placed.
+	if !got[claudeContext1MBeta] {
+		t.Fatalf("Anthropic-Beta = %q, want caller body beta %s still placed", req.Header.Get("Anthropic-Beta"), claudeContext1MBeta)
+	}
+	for _, floorBeta := range []string{
+		"claude-code-20250219",
+		"interleaved-thinking-2025-05-14",
+		"redact-thinking-2026-02-12",
+		"context-management-2025-06-27",
+		"prompt-caching-scope-2026-01-05",
+		"mid-conversation-tool-changes-2026-07-01",
+		"thinking-token-count-2026-05-13",
+		"effort-2025-11-24",
+	} {
+		if !got[floorBeta] {
+			t.Fatalf("Anthropic-Beta = %q, missing claude-cli floor beta %q", req.Header.Get("Anthropic-Beta"), floorBeta)
+		}
+	}
+	if len(got) != 9 {
+		t.Fatalf("Anthropic-Beta set size = %d, want 9 (caller context-1m beta + 8-beta opus-5 floor); header=%q", len(got), req.Header.Get("Anthropic-Beta"))
 	}
 }
 

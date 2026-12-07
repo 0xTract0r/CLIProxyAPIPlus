@@ -11046,38 +11046,52 @@ func TestApplyClaudeHeaders_AnthropicBetaUnionsClientWithFloor(t *testing.T) {
 
 	got := betaSetFromHeader(req.Header.Get("Anthropic-Beta"))
 
-	// Floor (baseBetas-only) entries must not be dropped by a narrow client set.
+	// a8ac0c20 UNIONed the claude-cli floor with the client's betas (only-up,
+	// never-down; client-only betas preserved). This restores that union, but with
+	// the DYNAMIC floor (claudeCodeCLIBetas, non-OAuth variant) instead of a8ac0c20's
+	// stale fixed 7-beta set. For this body (none passed), real claude-cli 2.1.321 on
+	// the "cli" entrypoint emits exactly these floor entries — redact-thinking belongs
+	// (no thinking.display), mid-conversation is the tool-changes slot not
+	// mid-conversation-system, and there is no OAuth beta on an x-api-key credential.
+	// These floor entries must not be dropped by a narrow client set.
 	for _, floorBeta := range []string{
 		"claude-code-20250219",
 		"interleaved-thinking-2025-05-14",
-		"thinking-token-count-2026-05-13",
+		"redact-thinking-2026-02-12",
 		"context-management-2025-06-27",
 		"prompt-caching-scope-2026-01-05",
-		"mid-conversation-system-2026-04-07",
+		"mid-conversation-tool-changes-2026-07-01",
+		"thinking-token-count-2026-05-13",
+		"effort-2025-11-24",
 	} {
 		if !got[floorBeta] {
 			t.Fatalf("Anthropic-Beta missing floor beta %q; header=%q", floorBeta, req.Header.Get("Anthropic-Beta"))
 		}
 	}
-	// Client-only beta is preserved.
+	// Client-only beta is preserved (the union keeps it).
 	if !got["fine-grained-tool-streaming-2025-05-14"] {
 		t.Fatalf("Anthropic-Beta dropped client-only beta; header=%q", req.Header.Get("Anthropic-Beta"))
 	}
-	// Strong-fill oauth beta present.
-	if !got["oauth-2025-04-20"] {
-		t.Fatalf("Anthropic-Beta missing strong-fill oauth-2025-04-20; header=%q", req.Header.Get("Anthropic-Beta"))
-	}
-	// We must NOT inject betas real claude-cli never sends.
+	// We must NOT inject betas real claude-cli never sends on an x-api-key request.
+	// oauth-2025-04-20 is explicitly forbidden: the floor is the NON-OAuth variant, so
+	// an x-api-key credential must never emit the OAuth beta. mid-conversation-system is
+	// only sent when the caller requests it (this client did not), so a8ac0c20's stale
+	// fixed floor that pinned it is no longer valid.
 	for _, forbidden := range []string{
+		"oauth-2025-04-20",
+		"mid-conversation-system-2026-04-07",
 		"structured-outputs-2025-12-15",
 		"fast-mode-2026-02-01",
-		"redact-thinking-2026-02-12",
 		"token-efficient-tools-2026-03-28",
 		"context-1m-2025-08-07",
 	} {
 		if got[forbidden] {
 			t.Fatalf("Anthropic-Beta should not contain %q; header=%q", forbidden, req.Header.Get("Anthropic-Beta"))
 		}
+	}
+	// Airtight: the emitted set is exactly the 8-beta floor plus the one client-only beta.
+	if len(got) != 9 {
+		t.Fatalf("Anthropic-Beta set size = %d, want 9 (8 floor + 1 client-only); header=%q", len(got), req.Header.Get("Anthropic-Beta"))
 	}
 }
 
@@ -11093,18 +11107,41 @@ func TestApplyClaudeHeaders_AnthropicBetaFloorWithoutClient(t *testing.T) {
 	applyClaudeHeaders(req, auth, "key-beta-floor", false, nil, nil, nil, nil, false)
 
 	got := betaSetFromHeader(req.Header.Get("Anthropic-Beta"))
+	// With no client anthropic-beta, the emitted set is exactly the DYNAMIC claude-cli
+	// floor (claudeCodeCLIBetas, non-OAuth variant) for an empty body. This restores the
+	// a8ac0c20 floor behavior but replaces its stale fixed 7-beta set: oauth-2025-04-20 is
+	// gone (x-api-key is non-OAuth) and mid-conversation-system-2026-04-07 is gone (2.1.321
+	// only sends it when requested).
 	for _, floorBeta := range []string{
 		"claude-code-20250219",
-		"oauth-2025-04-20",
 		"interleaved-thinking-2025-05-14",
-		"thinking-token-count-2026-05-13",
+		"redact-thinking-2026-02-12",
 		"context-management-2025-06-27",
 		"prompt-caching-scope-2026-01-05",
-		"mid-conversation-system-2026-04-07",
+		"mid-conversation-tool-changes-2026-07-01",
+		"thinking-token-count-2026-05-13",
+		"effort-2025-11-24",
 	} {
 		if !got[floorBeta] {
 			t.Fatalf("Anthropic-Beta missing floor beta %q; header=%q", floorBeta, req.Header.Get("Anthropic-Beta"))
 		}
+	}
+	// Non-OAuth floor: the OAuth beta and the request-only mid-conversation-system beta
+	// must be absent.
+	for _, forbidden := range []string{
+		"oauth-2025-04-20",
+		"mid-conversation-system-2026-04-07",
+		"structured-outputs-2025-12-15",
+		"fast-mode-2026-02-01",
+		"context-1m-2025-08-07",
+	} {
+		if got[forbidden] {
+			t.Fatalf("Anthropic-Beta should not contain %q; header=%q", forbidden, req.Header.Get("Anthropic-Beta"))
+		}
+	}
+	// Airtight: the emitted set is exactly the 8-beta floor, nothing more.
+	if len(got) != 8 {
+		t.Fatalf("Anthropic-Beta set size = %d, want 8 (exact non-OAuth claude-cli floor); header=%q", len(got), req.Header.Get("Anthropic-Beta"))
 	}
 }
 
@@ -11740,8 +11777,33 @@ func TestApplyClaudeHeaders_DefaultPreservesCallerBetas(t *testing.T) {
 	if errApply := applyClaudeHeaders(directReq, auth, "key-caller-betas", false, nil, body, nil, incoming, false); errApply != nil {
 		t.Fatalf("applyClaudeHeaders() error = %v", errApply)
 	}
-	if got := directReq.Header.Get("Anthropic-Beta"); got != "caller-only-beta" {
-		t.Fatalf("Anthropic-Beta = %q, want caller beta on api.anthropic.com", got)
+	// a8ac0c20 UNIONed the claude-cli floor with the caller's betas on direct Anthropic
+	// (only-up, never-down): the caller's own beta is still placed, and the dynamic
+	// non-OAuth claude-cli floor is added on top, so the x-api-key request is not the
+	// de-anonymizing "CLI identity headers + lone foreign beta" half-shape. The v8 merge
+	// (#5047) replaced this with verbatim passthrough; this restores a8ac0c20's union with
+	// the dynamic floor. opus-4-6 is a legacy-system-reminder model, so the floor omits
+	// mid-conversation-tool-changes.
+	directGot := betaSetFromHeader(directReq.Header.Get("Anthropic-Beta"))
+	// Core assertion (unchanged intent): the caller's own beta is still placed.
+	if !directGot["caller-only-beta"] {
+		t.Fatalf("Anthropic-Beta = %q, want caller beta still placed on api.anthropic.com", directReq.Header.Get("Anthropic-Beta"))
+	}
+	for _, floorBeta := range []string{
+		"claude-code-20250219",
+		"interleaved-thinking-2025-05-14",
+		"redact-thinking-2026-02-12",
+		"context-management-2025-06-27",
+		"prompt-caching-scope-2026-01-05",
+		"thinking-token-count-2026-05-13",
+		"effort-2025-11-24",
+	} {
+		if !directGot[floorBeta] {
+			t.Fatalf("Anthropic-Beta = %q, missing claude-cli floor beta %q", directReq.Header.Get("Anthropic-Beta"), floorBeta)
+		}
+	}
+	if len(directGot) != 8 {
+		t.Fatalf("Anthropic-Beta set size = %d, want 8 (caller beta + 7-beta opus-4-6 floor); header=%q", len(directGot), directReq.Header.Get("Anthropic-Beta"))
 	}
 
 	// Other Anthropic-compatible upstreams keep caller betas functional.

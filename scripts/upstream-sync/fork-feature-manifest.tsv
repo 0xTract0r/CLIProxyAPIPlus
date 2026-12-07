@@ -201,6 +201,19 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 #   claude_fingerprint_policy_test.go 的 OfficialAPIKeyCloakNeverStripsClaudeCodeIdentity(5 子测试)与
 #   claude_dangerous_direct_oauth_test.go 的 DangerousDirect_OAuthGatedByReplayFlag 守护。
 反关联-Claude-serving头	caller-owned anthropic dangerous-direct !Uncloak门	pattern	if !wirePolicy\.Uncloak && \(useAPIKey \|\| helps\.ClaudeWireHeaderOrderReplayEnabled\(cfg\)\)	internal/runtime/executor/claude_executor_request.go
+# === Claude serving 头构造「caller-owned anthropic claude-cli beta floor 回补」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬 #2c,与 X-App / dangerous-direct 同根):上游 caller-owned #5047 的
+#   早返回把 x-api-key→anthropic 的 betas 改成原样透传 caller(baseBetas=incomingBetas),caller 没发
+#   就发空,于是出站成「CLI 身份头 X-App=cli + dangerous-direct,但 anthropic-beta 空/窄」的半
+#   claude-cli 形状(低熵 A 类去匿名锚点)。a8ac0c20(applyClaudeHeaders:542)是把 claude-cli floor 与
+#   caller betas 取 UNION(only-up never-down,client-only 保留)。fix 在该分支内复刻 union,但用动态
+#   claudeCodeCLIBetas(非 oauth 变体,随 body 条件派生)而非 a8ac0c20 过时固定 7-beta。门:
+#   preserveCallerFingerprint && !preserveThreadCapabilities && isAnthropicBase && useAPIKey && !Uncloak
+#   && 无 operator beta strip/append(operator 显式 override 优先、跳 floor)。非 anthropic/OAuth/Thread/
+#   uncloak 均不补。行为由 claude_executor_test.go 的 AnthropicBetaFloorWithoutClient /
+#   AnthropicBetaUnionsClientWithFloor / DefaultPreservesCallerBetas 与 claude_executor_beta_policy_test.go
+#   的 UnknownBodyBetaPreservedOnAnthropic / KnownBodyBetaStillPlacedOnAnthropic / OperatorBetaStrip 守护。
+反关联-Claude-serving头	caller-owned anthropic claude-cli beta floor回补调用点	pattern	for _, floorBeta := range strings\.Split\(claudeCodeCLIBetas\(body, requestedMap, useOAuthBetas\), ","\)	internal/runtime/executor/claude_executor_request.go
 
 # === count_tokens 非 anthropic 网关 device_id 归一【调用点】守护(1) ===
 # 背景(v8 生产优先重建合并漏搬 #3):上游 caller-owned #5047 把 count_tokens 重构成 doc

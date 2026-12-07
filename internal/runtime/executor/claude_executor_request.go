@@ -1667,6 +1667,44 @@ func applyClaudeHeadersWithNativeProfile(
 		baseBetas = threadCapabilities
 	}
 	applyBetaHeader := func() {
+		// fork(anticorr): restore the a8ac0c20 claude-cli anthropic-beta FLOOR on the
+		// caller-owned x-api-key → first-party api.anthropic.com path. The v8 merge
+		// adopted upstream #5047's caller-owned early return, which forwards the caller's
+		// own betas verbatim (baseBetas = incomingBetas above). A caller that sent no (or
+		// a narrow) anthropic-beta then produced an "x-api-key with CLI identity headers
+		// (X-App=cli + dangerous-direct) but EMPTY/narrow anthropic-beta" half-shape that a
+		// genuine claude-cli never emits — a low-entropy A-class tell on the first-party
+		// endpoint (same Pattern-A loss as the X-App / dangerous-direct anchors).
+		//
+		// a8ac0c20 (applyClaudeHeaders:542) seeded baseBetas with the claude-cli floor and
+		// then UNIONed it with the client's real anthropic-beta set ("monotonically
+		// non-decreasing, only-up never-down; client-only betas are preserved"). Mirror
+		// that union here, but with the DYNAMIC floor (claudeCodeCLIBetas) instead of
+		// a8ac0c20's stale fixed 7-beta set, and the NON-OAuth variant because x-api-key is
+		// useAPIKey not OAuth — matches real claude-cli 2.1.321: no oauth-2025-04-20, and no
+		// mid-conversation-system unless the caller requests it. claudeCodeCLIBetas already
+		// derives every per-request condition from the body, so the per-turn gating /
+		// operator strip-append below apply to the floored set exactly as on the cloaked CLI
+		// path, and withClaudeBetaAppended keeps it an idempotent union (safe across the two
+		// applyBetaHeader calls on this path, and client-only betas stay preserved).
+		//
+		// Gated so it never fires when:
+		//   - cloak=never/uncloak (wirePolicy.Uncloak): operator opted out of the CLI
+		//     identity entirely, so betas stay caller-owned to match the stripped headers;
+		//   - the operator explicitly manages betas via anthropic-beta-strip/-append: their
+		//     exact-name override is the last word (keeps caller betas + operator edits
+		//     only, no floor — OperatorBetaStripAppliesToCallerOwnedBetas);
+		//   - a caller-declared Thread (preserveThreadCapabilities): a Thread requires an
+		//     identical anthropic-beta across turns, so the floor must not over-expand it;
+		//   - non-Anthropic base or an OAuth/Bearer credential (scope: first-party x-api-key
+		//     only; third-party gateways and OAuth keep their existing shapes).
+		if preserveCallerFingerprint && !preserveThreadCapabilities &&
+			isAnthropicBase && useAPIKey && !wirePolicy.Uncloak &&
+			len(hd.AnthropicBetaStrip) == 0 && len(hd.AnthropicBetaAppend) == 0 {
+			for _, floorBeta := range strings.Split(claudeCodeCLIBetas(body, requestedMap, useOAuthBetas), ",") {
+				baseBetas = withClaudeBetaAppended(baseBetas, floorBeta)
+			}
+		}
 		if wirePolicy.Uncloak {
 			baseBetas = withoutClaudeBeta(baseBetas, claudeCodeBeta)
 			baseBetas = withoutClaudeBeta(baseBetas, claudeOAuthBeta)
