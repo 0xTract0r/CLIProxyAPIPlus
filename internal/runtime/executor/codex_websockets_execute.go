@@ -146,12 +146,13 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	// current doc bytes (which already carry upstream's doc mutations). upstreamBody
 	// drives the fast prewarm/main turn and the HTTP-fallback size gate; identityState
 	// feeds the header + response rewriters below.
-	// MERGE-REVIEW: fork=byte pipeline (identity-confuse/fast on body) vs upstream=doc
-	// pipeline. upstreamBody is derived here BEFORE prepareSessionInstructions/
-	// FinalizePayloadDoc, so it lacks session-instruction finalization. Verify the fast
-	// path (buildCodexWebsocketFastMainBody) still carries session instructions and that
-	// the non-fast send (frameCodexWebsocketRequestBody(body)) is acceptable without the
-	// identity-confuse rewrite, or re-route it through upstreamBody.
+	// MERGE-REVIEW: upstreamBody is derived here BEFORE prepareSessionInstructions /
+	// FinalizePayloadDoc, so it lacks session-instruction finalization. The non-fast send
+	// no longer frames this pre-policy body: it builds a post-policy outboundBody from the
+	// finalized body further down (service_tier downgrade + identity normalization),
+	// closing the ban-surface leak (see TestCodexAutoExecutorWebsocketsWithoutFast). The
+	// fast path (buildCodexWebsocketFastMainBody) still reads this upstreamBody; its
+	// session-instruction coverage is a separate open item, out of scope for this change.
 	upstreamBody, identityState := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, doc.Bytes())
 	upstreamBody = applyCodexServiceTierPolicy(upstreamBody, fastEnabled)
 	reporter.SetCodexFastContext(originalPayloadSource, upstreamBody, fastEnabled)
@@ -223,8 +224,25 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		reporter.SetUpstreamModel(upstreamModel)
 	}
 	reporter.SetTranslatedReasoningEffort(body, to.String())
+	// fork(anticorr ban-surface): the non-fast outbound frame and routing hint must carry
+	// the post-policy body — service_tier downgraded (non-fast priority/fast -> default) and
+	// installation_id normalized — matching the fast path's upstreamBody, the HTTP executor,
+	// and the a8ac0c20 baseline. Sending the pre-policy body here leaked the client priority
+	// tier and the raw installation_id to upstream for non-fast accounts (fingerprint/ban
+	// surface + premium-credit theft). body is already past session instructions and
+	// FinalizePayloadDoc (whose user override rules can re-set service_tier), so the
+	// service-tier policy is applied last. applyCodexIdentityConfuseBody is deterministic
+	// (seeded by auth.ID + the original payload), so the frame's normalized identifiers match
+	// the identityState used for the outbound headers and the response rewrite below.
+	// SIWC (Sign-In-With-ChatGPT) uses the caller's own ChatGPT credentials, so the CPA
+	// account policy does not apply; keep its pre-policy body (prior SIWC behavior).
+	outboundBody := body
+	if !useSIWC {
+		outboundBody, _ = applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, body)
+		outboundBody = applyCodexServiceTierPolicy(outboundBody, fastEnabled)
+	}
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, nativeRequest, opts.Headers)
-	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
+	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, outboundBody, opts.Headers)
 	applyModelHeaderOverrides(wsHeaders, upstreamModel)
 	// codex 版本高水位持久化（真实 serving 路径：WS Execute 出站）。applyCodexWebsocketHeaders
 	// 内部的 ResolveCodexClientProfile 已解析出本次 CLI 高水位画像；这里透出给 auth manager
@@ -244,7 +262,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		authType, authValue = auth.AccountInfo()
 	}
 
-	wsReqBody := frameCodexWebsocketRequestBody(body)
+	wsReqBody := frameCodexWebsocketRequestBody(outboundBody)
 	wsReqLog := helps.UpstreamRequestLog{
 		URL:       wsURL,
 		Method:    "WEBSOCKET",
@@ -416,7 +434,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 				}
 				readCh = sess.activate(conn)
 				restoreMultiAgentV2 = !multiAgentV2Conflict && (optimizeMultiAgentV2 || sess.isMultiAgentV2Optimized(conn))
-				wsReqBodyRetry := frameCodexWebsocketRequestBody(body)
+				wsReqBodyRetry := frameCodexWebsocketRequestBody(outboundBody)
 				helps.RecordAPIWebsocketRequest(ctx, e.cfg, helps.UpstreamRequestLog{
 					URL:       wsURL,
 					Method:    "WEBSOCKET",

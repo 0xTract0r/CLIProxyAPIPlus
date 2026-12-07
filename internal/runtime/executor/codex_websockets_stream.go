@@ -170,7 +170,18 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	authLabel = auth.Label
 	authType, authValue = auth.AccountInfo()
 
-	wsReqBody := frameCodexWebsocketRequestBody(clientBody)
+	// fork(anticorr ban-surface): send the post-policy upstreamBody (service_tier downgraded
+	// for non-fast + installation_id normalized), not the pre-policy clientBody. upstreamBody
+	// is derived above from the already session-instruction-finalized clientBody, so it keeps
+	// the finalized instructions/input while applying the fork anti-corr hooks. Aligns with the
+	// fast path and the a8ac0c20 baseline; clientBody stays the downstream rendering reference.
+	// SIWC uses the caller's own ChatGPT credentials, so the CPA account policy does not apply;
+	// keep its pre-policy clientBody (prior SIWC behavior).
+	outboundBody := upstreamBody
+	if useSIWC {
+		outboundBody = clientBody
+	}
+	wsReqBody := frameCodexWebsocketRequestBody(outboundBody)
 	wsReqLog := helps.UpstreamRequestLog{
 		URL:       wsURL,
 		Method:    "WEBSOCKET",
@@ -394,7 +405,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 			}
 			readCh = sess.activate(conn)
 			restoreMultiAgentV2 = !multiAgentV2Conflict && (optimizeMultiAgentV2 || sess.isMultiAgentV2Optimized(conn))
-			wsReqBodyRetry := frameCodexWebsocketRequestBody(clientBody)
+			wsReqBodyRetry := frameCodexWebsocketRequestBody(outboundBody)
 			helps.RecordAPIWebsocketRequest(ctx, e.cfg, helps.UpstreamRequestLog{
 				URL:       wsURL,
 				Method:    "WEBSOCKET",
@@ -1260,7 +1271,13 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	}
 	upstreamModel := strings.TrimSpace(doc.Get("model").String())
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, preserveNativeOutput, opts.Headers)
-	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
+	// fork(anticorr ban-surface): the routing hint must reflect the post-policy service_tier
+	// (non-fast downgrades client priority/fast to default) so it matches the outbound frame,
+	// which ExecuteStream sends from the post-policy upstreamBody. applyCodexServiceTierPolicy
+	// only touches service_tier, so deriving the hint body here keeps hint<->frame tier
+	// consistent; the identity rewrite (applied to the frame) does not affect the tier.
+	hintBody := applyCodexServiceTierPolicy(body, codexFastEnabled(auth, baseModel))
+	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, hintBody, opts.Headers)
 	applyModelHeaderOverrides(wsHeaders, upstreamModel)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return nil, errValidate

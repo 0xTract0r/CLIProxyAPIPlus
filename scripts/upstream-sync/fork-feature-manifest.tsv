@@ -307,6 +307,19 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 反关联-Codex fast管理面视图	accountSettingsFastEnabled	symbol	^func accountSettingsFastEnabled\(	internal/api/handlers/management/auth_files_anticorr.go
 反关联-Codex fast管理面写入	applyAuthFastModelsMetadata	symbol	^func applyAuthFastModelsMetadata\(	internal/api/handlers/management/auth_files_anticorr.go
 
+# === Codex 非 fast 出站帧 service_tier 降级(封号面)守护(4) ===
+# 补硬:非 fast(且非 SIWC)账号的 WS 出站帧必须发 post-policy body——service_tier 从客户端
+#   priority/fast 降级为 default + installation_id 归一——否则非 fast 账号对上游声称 priority
+#   层 = 指纹异常 + 盗刷 premium credit。v8 采上游 Doc 管线后一度回退成发 pre-policy body
+#   (frameCodexWebsocketRequestBody(body)/(clientBody)),被 TestCodexAutoExecutorWebsocketsWithoutFast
+#   逮到。这里断言 execute/stream 两条 WS 出站路径发的是 post-policy outboundBody,且 execute 侧把
+#   service_tier 策略应用在 FinalizePayloadDoc 之后(override 规则不能把 priority 重新写回);
+#   stream 侧 outboundBody 取自已应用策略的 upstreamBody。SIWC 用自身凭据保留 pre-policy body,不在此守护内。
+反关联-Codex非fast出站帧post-policy@ws_execute	frameCodexWebsocketRequestBody@outboundBody@ws_execute	pattern	frameCodexWebsocketRequestBody\(outboundBody\)	internal/runtime/executor/codex_websockets_execute.go
+反关联-Codex非fast出站帧post-policy@ws_stream	frameCodexWebsocketRequestBody@outboundBody@ws_stream	pattern	frameCodexWebsocketRequestBody\(outboundBody\)	internal/runtime/executor/codex_websockets_stream.go
+反关联-Codex非fast降级outboundBody@ws_execute	applyCodexServiceTierPolicy@outboundBody@ws_execute	pattern	applyCodexServiceTierPolicy\(outboundBody, fastEnabled\)	internal/runtime/executor/codex_websockets_execute.go
+反关联-Codex非fast出站body接post-policy@ws_stream	outboundBody-from-upstreamBody@ws_stream	pattern	outboundBody := upstreamBody	internal/runtime/executor/codex_websockets_stream.go
+
 # === Codex fast 完整流程(prewarm -> main turn 链接)守护(3) ===
 # 补硬:完整流程是拿 priority 的必要条件(孤立 response.create 拿不到)。prewarm
 #   (generate:false)建连拿真 response_id -> 主请求 previous_response_id 同连接 turn 链接。

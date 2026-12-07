@@ -63,11 +63,14 @@ func newCodexWebsocketHintServer(t *testing.T, rec *codexWebsocketHintRecorder) 
 }
 
 // Native Codex sends the routing hint only in the websocket handshake and keeps
-// an open connection when the tier changes. The gateway mirrors that: an
-// incremental request that turns on Fast continues on the same socket with the
-// original handshake hint (its body carries the new tier), and the next fresh
-// connection is dialed with the current hint. Whether the backend honors a
-// mid-connection tier change is not established by this test.
+// an open connection when the tier changes. The gateway mirrors that: the first
+// request carries no tier, an incremental request that asks for priority
+// continues on the same socket, and the next fresh connection is dialed with the
+// current hint. This auth is non-fast (no fast_models), so the account policy
+// downgrades the client's requested priority to default on the wire (ban
+// surface): both the handshake hint and the body tier settle on default, never
+// priority. Whether the backend honors a mid-connection tier change is not
+// established by this test.
 func TestCodexWebsocketsFastToggleKeepsIncrementalConnection(t *testing.T) {
 	var rec codexWebsocketHintRecorder
 	server := newCodexWebsocketHintServer(t, &rec)
@@ -96,14 +99,15 @@ func TestCodexWebsocketsFastToggleKeepsIncrementalConnection(t *testing.T) {
 
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	wantHandshakes := []string{"model=gpt-5.5", "model=gpt-5.5;tier=priority"}
+	// Non-fast account: the requested priority is downgraded to default on the wire.
+	wantHandshakes := []string{"model=gpt-5.5", "model=gpt-5.5;tier=default"}
 	if len(rec.handshakes) != len(wantHandshakes) || rec.handshakes[0] != wantHandshakes[0] || rec.handshakes[1] != wantHandshakes[1] {
 		t.Fatalf("handshakes = %q, want %q", rec.handshakes, wantHandshakes)
 	}
 	wantFrames := []codexWebsocketHintFrame{
 		{conn: 0, model: "gpt-5.5"},
-		{conn: 0, model: "gpt-5.5", tier: "priority", previousResponseID: "resp-1"},
-		{conn: 1, model: "gpt-5.5", tier: "priority"},
+		{conn: 0, model: "gpt-5.5", tier: "default", previousResponseID: "resp-1"},
+		{conn: 1, model: "gpt-5.5", tier: "default"},
 	}
 	if len(rec.frames) != len(wantFrames) {
 		t.Fatalf("frames = %+v, want %+v", rec.frames, wantFrames)
@@ -118,14 +122,16 @@ func TestCodexWebsocketsFastToggleKeepsIncrementalConnection(t *testing.T) {
 // An operator rule that points at a client header the request does not carry
 // is skipped by the header resolver. It must not stop the gateway from
 // replacing the forwarded client hint with the one derived from the body, and
-// a rule that does resolve must win over the derived hint.
+// a rule that does resolve must win over the derived hint. This auth is
+// non-fast, so the derived hint reflects the policy-downgraded default tier,
+// not the client's requested priority (ban surface).
 func TestCodexWebsocketsRoutingHintDynamicOperatorRule(t *testing.T) {
 	cases := []struct {
 		name         string
 		operatorHint string
 		want         string
 	}{
-		{name: "missing reference falls back to derived hint", want: "model=gpt-5.5;tier=priority"},
+		{name: "missing reference falls back to derived hint", want: "model=gpt-5.5;tier=default"},
 		{name: "resolved reference wins", operatorHint: "model=operator-dynamic", want: "model=operator-dynamic"},
 	}
 	for _, tc := range cases {
@@ -169,7 +175,9 @@ func TestCodexWebsocketsRoutingHintDynamicOperatorRule(t *testing.T) {
 // A native Codex client forwards its own routing hint when cloaking is
 // disabled. That hint names the model and tier the client asked for, not the
 // ones the gateway resolved, so the handshake must carry the hint derived from
-// the final upstream body.
+// the final upstream body. A payload override sets service_tier=priority, but
+// this auth is non-fast, so the account policy downgrades it to default on the
+// wire (ban surface); the hint and frame must agree on default.
 func TestCodexWebsocketsRoutingHintOverridesForwardedClientHint(t *testing.T) {
 	var rec codexWebsocketHintRecorder
 	server := newCodexWebsocketHintServer(t, &rec)
@@ -203,17 +211,21 @@ func TestCodexWebsocketsRoutingHintOverridesForwardedClientHint(t *testing.T) {
 
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	if len(rec.handshakes) != 1 || rec.handshakes[0] != "model=gpt-5.5;tier=priority" {
-		t.Fatalf("handshakes = %q, want [\"model=gpt-5.5;tier=priority\"]", rec.handshakes)
+	if len(rec.handshakes) != 1 || rec.handshakes[0] != "model=gpt-5.5;tier=default" {
+		t.Fatalf("handshakes = %q, want [\"model=gpt-5.5;tier=default\"]", rec.handshakes)
 	}
-	if len(rec.frames) != 1 || rec.frames[0].model != "gpt-5.5" || rec.frames[0].tier != "priority" {
-		t.Fatalf("frames = %+v, want one frame with model=gpt-5.5 and service_tier=priority", rec.frames)
+	if len(rec.frames) != 1 || rec.frames[0].model != "gpt-5.5" || rec.frames[0].tier != "default" {
+		t.Fatalf("frames = %+v, want one frame with model=gpt-5.5 and service_tier=default", rec.frames)
 	}
 	if rec.handshakes[0] != "model="+rec.frames[0].model+";tier="+rec.frames[0].tier {
 		t.Fatalf("handshake hint = %q, does not match frame %+v", rec.handshakes[0], rec.frames[0])
 	}
 }
 
+// The streaming path derives its routing hint from the final upstream body and
+// must match the outbound frame. This auth is non-fast, so the client's
+// requested priority is downgraded to default on the wire (ban surface); the
+// hint and frame must agree on the resolved model and the default tier.
 func TestCodexWebsocketsStreamRoutingHintMatchesBodyModel(t *testing.T) {
 	var rec codexWebsocketHintRecorder
 	server := newCodexWebsocketHintServer(t, &rec)
@@ -240,8 +252,8 @@ func TestCodexWebsocketsStreamRoutingHintMatchesBodyModel(t *testing.T) {
 	if len(rec.handshakes) != 1 || len(rec.frames) != 1 {
 		t.Fatalf("handshakes = %q, frames = %+v, want one each", rec.handshakes, rec.frames)
 	}
-	if rec.frames[0].model != "gpt-5.5" || rec.frames[0].tier != "priority" {
-		t.Fatalf("frame = %+v, want model=gpt-5.5 and service_tier=priority", rec.frames[0])
+	if rec.frames[0].model != "gpt-5.5" || rec.frames[0].tier != "default" {
+		t.Fatalf("frame = %+v, want model=gpt-5.5 and service_tier=default", rec.frames[0])
 	}
 	if rec.handshakes[0] != "model="+rec.frames[0].model+";tier="+rec.frames[0].tier {
 		t.Fatalf("handshake hint = %q, does not match frame %+v", rec.handshakes[0], rec.frames[0])
