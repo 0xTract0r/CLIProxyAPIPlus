@@ -344,7 +344,11 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				sess.markTerminalError(conn, errSend)
 				e.invalidateUpstreamConn(sess, conn, "send_error", errSend)
 				sess.clearActive(conn, readCh)
-				sess.reqMu.Unlock()
+				// Release via the shared helper so streamSessionLocked is cleared; a bare
+				// sess.reqMu.Unlock() here leaves the flag set, and the deferred
+				// !streamOwnsConnection cleanup then unlocks the same mutex a second time
+				// (fatal: unlock of unlocked mutex).
+				unlockStreamSession()
 				return nil, errSend
 			}
 		}
