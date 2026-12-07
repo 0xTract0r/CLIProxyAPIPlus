@@ -84,7 +84,7 @@ func runCodexDuplexPayloadTurns(t *testing.T, rules config.PayloadConfig, turns 
 	exec := NewCodexWebsocketsExecutor(cfg)
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
 	defer exec.CloseExecutionSession(t.Name())
-	auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "codex", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "codex", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "websockets": "true"}}
 	if useSIWC {
 		auth.Metadata = map[string]any{"use_siwc": true, "siwc": map[string]any{"access_token": "siwc-test"}}
 	}
@@ -470,7 +470,7 @@ func TestCodexWebsocketUnconfiguredInstructionsSnapshot(t *testing.T) {
 			if tc.from == sdktranslator.FormatCodex {
 				headers.Set(codexResponsesLiteHeader, "true")
 			}
-			prepared, errPrepare := exec.prepareCodexWebsocketStream(t.Context(), &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "test", "base_url": "https://example.invalid"}}, req, core.Options{SourceFormat: tc.from, Headers: headers})
+			prepared, errPrepare := exec.prepareCodexWebsocketStream(t.Context(), &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "test", "base_url": "https://example.invalid"}}, req, core.Options{SourceFormat: tc.from, Headers: headers})
 			if errPrepare != nil {
 				t.Fatal(errPrepare)
 			}

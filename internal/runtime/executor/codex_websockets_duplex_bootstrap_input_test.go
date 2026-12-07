@@ -92,7 +92,7 @@ func TestCodexDuplexBootstrapPreservesFollowup(t *testing.T) {
 			manager.RegisterExecutor(executor)
 			model := "duplex-bootstrap-followup-model"
 			for i, key := range []string{"bad-key", "good-key"} {
-				candidate := &auth.Auth{ID: fmt.Sprintf("%s-%d", t.Name(), i), Provider: "codex", Status: auth.StatusActive, Attributes: map[string]string{
+				candidate := &auth.Auth{ProxyURL: "direct", ID: fmt.Sprintf("%s-%d", t.Name(), i), Provider: "codex", Status: auth.StatusActive, Attributes: map[string]string{
 					"api_key": key, "base_url": upstream.URL, "websockets": "true", "priority": fmt.Sprint(4 - i),
 				}}
 				registry.GetGlobalRegistry().RegisterClient(candidate.ID, "codex", []*registry.ModelInfo{{ID: model}})
@@ -164,7 +164,7 @@ func TestCodexDuplexBootstrapCancellationPreservesInput(t *testing.T) {
 	cfg.CodexResponseSteering = true
 	executor := NewCodexWebsocketsExecutor(cfg)
 	executor.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
-	candidate := &auth.Auth{ID: t.Name(), Provider: "codex", Status: auth.StatusActive, Attributes: map[string]string{"api_key": "test-key", "base_url": upstream.URL, "websockets": "true"}}
+	candidate := &auth.Auth{ProxyURL: "direct", ID: t.Name(), Provider: "codex", Status: auth.StatusActive, Attributes: map[string]string{"api_key": "test-key", "base_url": upstream.URL, "websockets": "true"}}
 	result, err := executor.ExecuteStream(ctx, candidate, core.Request{Model: "bootstrap-cancel-model", Payload: []byte(`{"model":"bootstrap-cancel-model","input":[]}`)}, core.Options{
 		SourceFormat: translator.FromString("codex"), Metadata: map[string]any{core.ExecutionSessionMetadataKey: t.Name()},
 	})
