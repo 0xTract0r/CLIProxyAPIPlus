@@ -179,23 +179,29 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	}
 	var sess *codexWebsocketSession
 	isEphemeralSession := false
-	sessionLocked := false
+	var lease *codexWebsocketSessionLease
 	unlockSession := func() {
-		if sess != nil && sessionLocked {
-			sess.reqMu.Unlock()
-			sessionLocked = false
+		if lease != nil {
+			lease.release()
 		}
 	}
-	// MERGE-REVIEW: fork used an acquireSessionLease(...) model here; the surrounding
-	// shared code (isEphemeralSession / sessionReceipt / explicit unlockSession calls)
-	// committed to upstream's getOrCreateSession + reqMu model, so the lease remnants
-	// were removed for coherence. Verify fast-transport connection reuse/concurrency.
+	// A persistent fast/session request takes a session lease (the fork model). When the base
+	// session is busy an eligible fast request gets its own extra session, and lease.release()
+	// closes that extra session and removes it from the store. The earlier getOrCreateSession +
+	// reqMu path indexed a session under a bare sessionID key and only unlocked reqMu on release,
+	// so a concurrent/fault turn leaked its session in the store (extra=0 but sessions=2).
 	if executionSessionID != "" {
-		sess = e.getOrCreateSession(executionSessionID)
-		sess.reqMu.Lock()
-		sessionLocked = true
+		var errLease error
+		lease, errLease = e.acquireSessionLease(ctx, executionSessionID, auth, wsURL, codexFastIndependentRequest(ctx, req, opts, upstreamBody, fastEnabled))
+		if errLease != nil {
+			return resp, errLease
+		}
+		if lease != nil {
+			sess = lease.session
+		}
 		defer unlockSession()
-	} else {
+	}
+	if sess == nil {
 		isEphemeralSession = true
 		sess = newEphemeralCodexWebsocketSession()
 	}
@@ -273,6 +279,9 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		bodyErr := recordWebsocketDialFailure(ctx, e.cfg, wsReqLog, respHS, errDial)
 		if respHS != nil && respHS.StatusCode == http.StatusUpgradeRequired {
 			if opts.ExecutionLifecycle == nil && !cliproxyexecutor.DownstreamWebsocket(ctx) {
+				// Release the (possibly extra) lease before HTTP recovery so the fallback does
+				// not run while this request still holds a temporary session in the store.
+				unlockSession()
 				return e.CodexExecutor.Execute(ctx, auth, req, opts)
 			}
 			if cliproxyexecutor.UpstreamAttempted(dialCtx) {
