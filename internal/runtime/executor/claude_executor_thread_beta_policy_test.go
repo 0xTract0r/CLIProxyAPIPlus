@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -160,13 +162,33 @@ func TestClaudeThreadManagerRoutesToOriginalCredential(t *testing.T) {
 					if _, sticky := manager.Selector().(*cliproxyauth.SessionAffinitySelector); sticky {
 						t.Fatal("test requires default round-robin without session affinity")
 					}
+					// Fork alignment: the Manager routes Claude serving through the
+					// core-managed uTLS fingerprint transport (anti-correlation), which
+					// takes priority over an injected context RoundTripper. Drive the real
+					// transport against a local server via base_url (same pattern as
+					// claude_executor_fable_ratelimit_test.go) so the routing assertions
+					// still exercise a real dispatch. plan_type=max admits the Opus route
+					// model through the fork subscription gate. Neither relaxes any
+					// routing/affinity assertion below.
+					var calls atomic.Int32
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						calls.Add(1)
+						if stream {
+							w.Header().Set("Content-Type", "text/event-stream")
+							_, _ = w.Write([]byte(claudeThreadTestSSE("msg_thread_1")))
+							return
+						}
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(claudeThreadTestMessage("msg_thread_1")))
+					}))
+					t.Cleanup(server.Close)
 					auths := make([]*cliproxyauth.Auth, 0, 2)
 					for i := range 2 {
 						key := "key-thread-routing"
 						if !sameKey {
 							key += fmt.Sprint(i)
 						}
-						auth := &cliproxyauth.Auth{ID: fmt.Sprintf("%s-%d", caller, i), ProxyURL: "direct", Provider: "claude", Attributes: map[string]string{"api_key": key}}
+						auth := &cliproxyauth.Auth{ID: fmt.Sprintf("%s-%d", caller, i), ProxyURL: "direct", Provider: "claude", Attributes: map[string]string{"api_key": key, "base_url": server.URL, "plan_type": "max"}}
 						registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: "claude-opus-5"}})
 						t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
 						if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
@@ -174,15 +196,7 @@ func TestClaudeThreadManagerRoutesToOriginalCredential(t *testing.T) {
 						}
 						auths = append(auths, auth)
 					}
-					calls := 0
-					transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-						calls++
-						if stream {
-							return claudeThreadTestResponse(req, http.StatusOK, "text/event-stream", claudeThreadTestSSE("msg_thread_1")), nil
-						}
-						return claudeThreadTestResponse(req, http.StatusOK, "application/json", claudeThreadTestMessage("msg_thread_1")), nil
-					})
-					ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+					ctx := context.Background()
 					var selected []string
 					opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, Headers: http.Header{"Anthropic-Beta": []string{"message-threads-2026-08-12"}}, Metadata: map[string]any{
 						cliproxyexecutor.CallerScopeMetadataKey:          caller,
@@ -230,12 +244,12 @@ func TestClaudeThreadManagerRoutesToOriginalCredential(t *testing.T) {
 					request.Payload = []byte(`{"model":"claude-opus-5","thread":{"type":"continue","previous_message_id":"msg_thread_1"},"messages":[{"role":"user","content":"second"}]}`)
 					errExecute := execute(request)
 					if variant == "normal" {
-						if errExecute != nil || calls != 2 || len(selected) != 2 || selected[1] != selected[0] {
-							t.Fatalf("Thread lost original credential: error=%v, calls=%d, selections=%v", errExecute, calls, selected)
+						if errExecute != nil || calls.Load() != 2 || len(selected) != 2 || selected[1] != selected[0] {
+							t.Fatalf("Thread lost original credential: error=%v, calls=%d, selections=%v", errExecute, calls.Load(), selected)
 						}
 					} else {
-						if errExecute == nil || calls != 1 {
-							t.Fatalf("unsafe continuation: error=%v, calls=%d, selections=%v", errExecute, calls, selected)
+						if errExecute == nil || calls.Load() != 1 {
+							t.Fatalf("unsafe continuation: error=%v, calls=%d, selections=%v", errExecute, calls.Load(), selected)
 						}
 						if variant != "foreign caller" && len(selected) != 1 {
 							t.Fatalf("selected a different credential instead of honoring ownership: %v", selected)
