@@ -446,7 +446,14 @@ func TestNewAntigravityOAuthHTTPClientFallbackAndCustomRoundTripper(t *testing.T
 		}
 	})
 
-	t.Run("custom non-Transport http.DefaultTransport is preserved", func(t *testing.T) {
+	t.Run("direct egress builds its own proxy-aware transport, not a swapped DefaultTransport", func(t *testing.T) {
+		// T041 proxy-aware egress: a "direct" credential resolves to a concrete,
+		// isolated *http.Transport via NewProxyAwareHTTPClient so egress always obeys
+		// the fail-closed proxy / direct-sentinel policy. It no longer silently defers
+		// to a globally swapped http.DefaultTransport — the supported per-request
+		// transport injection seam is the context RoundTripper (exercised in the
+		// sub-tests above). A custom non-*http.Transport on http.DefaultTransport is
+		// bypassed by design, not consumed, so egress cannot escape the proxy guard.
 		origDefault := http.DefaultTransport
 		http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, io.EOF
@@ -458,8 +465,12 @@ func TestNewAntigravityOAuthHTTPClientFallbackAndCustomRoundTripper(t *testing.T
 		client, cleanup := newAntigravityOAuthHTTPClient(context.Background(), &config.Config{}, &cliproxyauth.Auth{ProxyURL: "direct", ID: "custom-default"}, 0)
 		defer cleanup()
 
-		if client.Transport != nil {
-			t.Fatalf("Transport = %#v, want nil to preserve custom http.DefaultTransport", client.Transport)
+		tr, ok := client.Transport.(*http.Transport)
+		if !ok || tr == nil {
+			t.Fatalf("Transport = %#v, want an isolated *http.Transport (proxy-aware direct egress, not the swapped DefaultTransport)", client.Transport)
+		}
+		if tr.MaxIdleConnsPerHost != -1 {
+			t.Fatalf("Transport.MaxIdleConnsPerHost = %d, want -1 (per-refresh isolated clone)", tr.MaxIdleConnsPerHost)
 		}
 	})
 }

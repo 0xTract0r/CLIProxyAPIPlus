@@ -13582,7 +13582,11 @@ func TestRemapOAuthToolNames_Lowercase_ReverseApplied(t *testing.T) {
 	}
 }
 
-func TestRemapOAuthToolNames_MixedCase_OnlyRenamedToolsReversed(t *testing.T) {
+func TestRemapOAuthToolNames_MixedCase_BothAliasedAndReversed(t *testing.T) {
+	// MCP-alias scheme (supersedes the old TitleCase remap): BOTH the TitleCase
+	// `Bash` and the lowercase `glob` client tools are rewritten to distinct
+	// per-request MCP aliases (the old "TitleCase passes through, only lowercase
+	// renamed" behavior is gone); each alias reverses to its exact original name.
 	body := []byte(`{"tools":[` +
 		`{"name":"Bash","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}}}},` +
 		`{"name":"glob","input_schema":{"type":"object","properties":{"filePattern":{"type":"string"}}}}` +
@@ -13590,55 +13594,53 @@ func TestRemapOAuthToolNames_MixedCase_OnlyRenamedToolsReversed(t *testing.T) {
 
 	out, reverseMap := remapOAuthToolNames(body)
 
-	// Forward: TitleCase `Bash` is not a forward-map key, must pass through.
-	if got := ojson.GetBytes(out, "tools.0.name").String(); got != "Bash" {
-		t.Fatalf("tools.0.name = %q, want %q (TitleCase tool must not be renamed)", got, "Bash")
+	bashAlias := ojson.GetBytes(out, "tools.0.name").String()
+	globAlias := ojson.GetBytes(out, "tools.1.name").String()
+	if !helps.IsClaudeMCPToolName(bashAlias) || !helps.IsClaudeMCPToolName(globAlias) || bashAlias == globAlias {
+		t.Fatalf("aliases = %q, %q, want distinct MCP names", bashAlias, globAlias)
 	}
-	// Forward: `glob` is a forward-map key, upstream sees `Glob`.
-	if got := ojson.GetBytes(out, "tools.1.name").String(); got != "Glob" {
-		t.Fatalf("tools.1.name = %q, want %q", got, "Glob")
-	}
-
-	// Reverse map records ONLY the rename that happened.
-	if len(reverseMap) != 1 || reverseMap["Glob"] != "glob" {
-		t.Fatalf("reverseMap = %v, want {Glob:glob}", reverseMap)
+	// Both renames are recorded, each mapping back to its exact original name.
+	if len(reverseMap) != 2 || reverseMap[bashAlias] != "Bash" || reverseMap[globAlias] != "glob" {
+		t.Fatalf("reverseMap = %v, want {%q:Bash, %q:glob}", reverseMap, bashAlias, globAlias)
 	}
 
-	// Upstream responds with a `Bash` tool_use. Since we never renamed `Bash`,
-	// reverseRemap MUST leave it alone.
-	bashResp := []byte(`{"content":[{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"cmd":"ls"}}]}`)
+	// Upstream responds with the Bash alias tool_use; reverseRemap restores `Bash`.
+	bashResp := []byte(`{"content":[{"type":"tool_use","id":"toolu_01","name":"` + bashAlias + `","input":{"cmd":"ls"}}]}`)
 	reversed, errReverse := reverseRemapOAuthToolNames(bashResp, reverseMap)
 	if errReverse != nil {
 		t.Fatalf("reverseRemapOAuthToolNames() error = %v", errReverse)
 	}
 	if got := ojson.GetBytes(reversed, "content.0.name").String(); got != "Bash" {
-		t.Fatalf("content.0.name = %q, want %q (Bash must be preserved; was never forward-renamed)", got, "Bash")
+		t.Fatalf("content.0.name = %q, want %q (alias must restore the client's original `Bash`)", got, "Bash")
 	}
 
-	// Upstream responds with a `Glob` tool_use. Since we renamed `glob`→`Glob`,
-	// reverseRemap MUST restore the original `glob`.
-	globResp := []byte(`{"content":[{"type":"tool_use","id":"toolu_02","name":"Glob","input":{"filePattern":"**/*.go"}}]}`)
+	// Upstream responds with the glob alias tool_use; reverseRemap restores `glob`.
+	globResp := []byte(`{"content":[{"type":"tool_use","id":"toolu_02","name":"` + globAlias + `","input":{"filePattern":"**/*.go"}}]}`)
 	reversed, errReverse = reverseRemapOAuthToolNames(globResp, reverseMap)
 	if errReverse != nil {
 		t.Fatalf("reverseRemapOAuthToolNames() error = %v", errReverse)
 	}
 	if got := ojson.GetBytes(reversed, "content.0.name").String(); got != "glob" {
-		t.Fatalf("content.0.name = %q, want %q (Glob must be restored to client's original `glob`)", got, "glob")
+		t.Fatalf("content.0.name = %q, want %q (alias must restore the client's original `glob`)", got, "glob")
 	}
 }
 
-func TestRemapOAuthToolNames_TitleCase_NoReverseNeeded(t *testing.T) {
+func TestRemapOAuthToolNames_TitleCase_AliasedAndReversed(t *testing.T) {
+	// MCP-alias scheme (supersedes the old TitleCase remap): a TitleCase client
+	// tool `Bash` no longer passes through unchanged — it is rewritten to a
+	// per-request MCP alias and MUST be reversed on the way back.
 	body := []byte(`{"tools":[{"name":"Bash","description":"Run shell commands","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}}}}],"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 
 	out, reverseMap := remapOAuthToolNames(body)
-	if len(reverseMap) != 0 {
-		t.Fatalf("reverseMap = %v, want empty", reverseMap)
+	alias := ojson.GetBytes(out, "tools.0.name").String()
+	if !helps.IsClaudeMCPToolName(alias) {
+		t.Fatalf("tools.0.name = %q, want MCP alias", alias)
 	}
-	if got := ojson.GetBytes(out, "tools.0.name").String(); got != "Bash" {
-		t.Fatalf("tools.0.name = %q, want %q", got, "Bash")
+	if len(reverseMap) != 1 || reverseMap[alias] != "Bash" {
+		t.Fatalf("reverseMap = %v, want {%q:Bash}", reverseMap, alias)
 	}
 
-	resp := []byte(`{"content":[{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"cmd":"ls"}}]}`)
+	resp := []byte(`{"content":[{"type":"tool_use","id":"toolu_01","name":"` + alias + `","input":{"cmd":"ls"}}]}`)
 	reversed, errReverse := reverseRemapOAuthToolNames(resp, reverseMap)
 	if errReverse != nil {
 		t.Fatalf("reverseRemapOAuthToolNames() error = %v", errReverse)
