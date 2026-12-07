@@ -55,7 +55,7 @@ func TestMetaExecutor_ChatAudioReachesUpstream(t *testing.T) {
 				defer server.Close()
 
 				exec := NewMetaExecutor(&config.Config{})
-				auth := &cliproxyauth.Auth{Provider: "meta", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "meta", Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
 				payload := []byte(fmt.Sprintf(`{"model":"muse-ember-1.0","messages":[{"role":"user","content":[{"type":"text","text":"Transcribe this audio."},{"type":"input_audio","input_audio":{"data":"YXVkaW8=","format":%q}}]}]}`, format))
 				req := cliproxyexecutor.Request{Model: "muse-ember-1.0", Payload: payload}
 				opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI, Stream: stream}

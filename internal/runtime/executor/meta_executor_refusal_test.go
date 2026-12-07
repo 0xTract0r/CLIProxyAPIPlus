@@ -32,6 +32,7 @@ func TestMetaExecutor_SynthesizesUnstreamedRefusalAcrossFormats(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -165,6 +166,7 @@ func TestMetaExecutor_AlreadyStreamedRefusalNotDuplicated(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -230,6 +232,7 @@ func TestMetaExecutor_SynthesizesUnstreamedIncompleteRefusalAcrossFormats(t *tes
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",

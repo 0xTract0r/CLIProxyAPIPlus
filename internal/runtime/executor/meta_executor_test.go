@@ -42,6 +42,7 @@ func TestMetaExecutor_Identifier(t *testing.T) {
 func TestMetaExecutor_MetaCredsResolution(t *testing.T) {
 	t.Run("from attributes", func(t *testing.T) {
 		auth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			Attributes: map[string]string{
 				"api_key":  "attr-key",
 				"base_url": "https://custom.meta.com/v1",
@@ -55,6 +56,7 @@ func TestMetaExecutor_MetaCredsResolution(t *testing.T) {
 
 	t.Run("from metadata", func(t *testing.T) {
 		auth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			Metadata: map[string]any{
 				"access_token": "meta-oauth-token",
 			},
@@ -164,6 +166,7 @@ func TestMetaExecutor_ExecuteSuccessAndRateLimit(t *testing.T) {
 	exec := NewMetaExecutor(cfg)
 
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "valid-token",
 			"base_url": server.URL,
@@ -264,6 +267,7 @@ func TestMetaExecutor_Refresh_RequiresManagerAcceptance(t *testing.T) {
 	t.Setenv("META_MINT_URL", server.URL+"/key")
 
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "meta-test.json",
 		FileName: "meta-test.json",
 		Provider: "meta",
@@ -378,6 +382,7 @@ func TestMetaExecutor_PrepareConcurrentAccounts(t *testing.T) {
 	// 10 concurrent refreshes for account 1
 	var wg sync.WaitGroup
 	auth1 := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "meta-acct1",
 		Provider: "meta",
 		Metadata: map[string]any{"dca_token": "dca:acct1"},
@@ -420,7 +425,7 @@ func TestMetaExecutor_PrepareConcurrentAccounts(t *testing.T) {
 	inFlight.Wait()
 
 	// A second account must complete while the first account's mint is blocked.
-	auth2 := &cliproxyauth.Auth{ID: "meta-acct2", Provider: "meta", Metadata: map[string]any{"dca_token": "dca:acct2"}}
+	auth2 := &cliproxyauth.Auth{ProxyURL: "direct", ID: "meta-acct2", Provider: "meta", Metadata: map[string]any{"dca_token": "dca:acct2"}}
 	if _, err := manager.Register(context.Background(), auth2); err != nil {
 		t.Fatal(err)
 	}
@@ -471,6 +476,7 @@ func TestMetaExecutor_Execute_DCARecovery(t *testing.T) {
 
 	// Auth has ONLY a DCA token
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Metadata: map[string]any{
 			"dca_token": "dca:execute-recover-me",
@@ -520,7 +526,7 @@ func TestMetaExecutorManagerRecoversUnauthorizedKey(t *testing.T) {
 	t.Setenv("META_MINT_URL", server.URL+"/key")
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(NewMetaExecutor(&config.Config{}))
-	auth := &cliproxyauth.Auth{ID: "meta-401-recovery", Provider: "meta", Metadata: map[string]any{"access_token": "LLM|revoked", "api_key": "LLM|revoked", "dca_token": "dca:valid", "auth_kind": "oauth"}, Attributes: map[string]string{"base_url": server.URL}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "meta-401-recovery", Provider: "meta", Metadata: map[string]any{"access_token": "LLM|revoked", "api_key": "LLM|revoked", "dca_token": "dca:valid", "auth_kind": "oauth"}, Attributes: map[string]string{"base_url": server.URL}}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +554,7 @@ func TestMetaExecutorRefreshUsesMintedBaseURL(t *testing.T) {
 			defer server.Close()
 			t.Setenv("META_MINT_URL", server.URL)
 			path := filepath.Join(t.TempDir(), "meta.json")
-			auth := &cliproxyauth.Auth{Provider: "meta", Metadata: map[string]any{"dca_token": "dca:test", "base_url": "https://previous.meta.example/v1"}, Attributes: map[string]string{"base_url": "https://previous.meta.example/v1", cliproxyauth.AttributePath: path}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "meta", Metadata: map[string]any{"dca_token": "dca:test", "base_url": "https://previous.meta.example/v1"}, Attributes: map[string]string{"base_url": "https://previous.meta.example/v1", cliproxyauth.AttributePath: path}}
 			updated, err := NewMetaExecutor(nil).Refresh(context.Background(), auth)
 			if err != nil {
 				t.Fatal(err)
@@ -587,6 +593,7 @@ func TestMetaExecutor_ExecuteStreamRateLimit(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "test-key",
@@ -642,17 +649,18 @@ func TestMetaExecutor_RequestAuthPreparer(t *testing.T) {
 	t.Setenv("META_MINT_URL", server.URL+"/key")
 	exec := NewMetaExecutor(&config.Config{})
 
-	authWithKey := &cliproxyauth.Auth{Provider: "meta", Attributes: map[string]string{"api_key": "exists"}}
+	authWithKey := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "meta", Attributes: map[string]string{"api_key": "exists"}}
 	if exec.ShouldPrepareRequestAuth(authWithKey) {
 		t.Errorf("ShouldPrepareRequestAuth should be false when api_key is present")
 	}
 
-	authNoDCA := &cliproxyauth.Auth{Provider: "meta"}
+	authNoDCA := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "meta"}
 	if exec.ShouldPrepareRequestAuth(authNoDCA) {
 		t.Errorf("ShouldPrepareRequestAuth should be false when dca_token is missing")
 	}
 
 	authConfigDCA := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":                    "dca:invalid-for-config",
@@ -664,6 +672,7 @@ func TestMetaExecutor_RequestAuthPreparer(t *testing.T) {
 	}
 
 	authDCAOnly := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "meta-prep-test.json",
 		Provider: "meta",
 		Metadata: map[string]any{
@@ -753,7 +762,7 @@ func TestMetaMintRejectsRemovedOrReloadedCredential(t *testing.T) {
 				store.SetBaseDir(dir)
 				manager := cliproxyauth.NewManager(store, nil, nil)
 				storage := &metaauth.MetaTokenStorage{AccessToken: "dca:initial", DCAToken: "dca:initial"}
-				auth, err := manager.Register(context.Background(), &cliproxyauth.Auth{ID: "meta-lifecycle.json", Provider: "meta", Storage: storage, Metadata: map[string]any{"type": "meta", "access_token": "dca:initial", "dca_token": "dca:initial"}})
+				auth, err := manager.Register(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct", ID: "meta-lifecycle.json", Provider: "meta", Storage: storage, Metadata: map[string]any{"type": "meta", "access_token": "dca:initial", "dca_token": "dca:initial"}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -779,7 +788,7 @@ func TestMetaMintRejectsRemovedOrReloadedCredential(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					_, err := manager.Register(context.Background(), &cliproxyauth.Auth{ID: auth.ID, Provider: "meta", Metadata: map[string]any{"type": "meta", "api_key": "LLM|reloaded", "access_token": "LLM|reloaded", "dca_token": "dca:reloaded"}})
+					_, err := manager.Register(context.Background(), &cliproxyauth.Auth{ProxyURL: "direct", ID: auth.ID, Provider: "meta", Metadata: map[string]any{"type": "meta", "api_key": "LLM|reloaded", "access_token": "LLM|reloaded", "dca_token": "dca:reloaded"}})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -838,6 +847,7 @@ func TestMetaExecutor_ExecuteShapesResponsesRequest(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -890,6 +900,7 @@ func TestMetaExecutor_ExecuteStreamUsesResponses(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -936,6 +947,7 @@ func TestMetaExecutor_PreservesPreviousResponseID(t *testing.T) {
 	defer server.Close()
 
 	_, err := NewMetaExecutor(&config.Config{}).Execute(context.Background(), &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{"api_key": "meta-token", "base_url": server.URL},
 	}, cliproxyexecutor.Request{
 		Model:   "muse-spark-1.3",
@@ -951,7 +963,7 @@ func TestMetaExecutor_PreservesPreviousResponseID(t *testing.T) {
 
 func TestMetaExecutor_CompactNotSupported(t *testing.T) {
 	exec := NewMetaExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "meta-token", "base_url": "https://api.meta.ai/v1"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "meta-token", "base_url": "https://api.meta.ai/v1"}}
 	req := cliproxyexecutor.Request{Model: "muse-spark-1.3", Payload: []byte(`{"model":"muse-spark-1.3"}`)}
 	opts := cliproxyexecutor.Options{Alt: "responses/compact", SourceFormat: sdktranslator.FromString("openai-response")}
 
@@ -1002,6 +1014,7 @@ func TestMetaExecutor_ExecuteNonStreamMultiEventSSE_RecordsModelAndWarnsOnSubsti
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -1050,6 +1063,7 @@ func TestMetaExecutor_PrepareRequest_ClientIdHeader_Issue6117(t *testing.T) {
 		t.Fatal(errReq)
 	}
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key": "test-key",
@@ -1078,6 +1092,7 @@ func TestMetaExecutor_ApplyMetaAPIHeaders_ClientIdHeader_Issue6117(t *testing.T)
 		t.Fatal(errReq)
 	}
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key": "test-key",
@@ -1124,6 +1139,7 @@ func TestMetaExecutor_ContributorModeHeader_Issue7272(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -1291,6 +1307,7 @@ func TestMetaExecutor_Execute_SendsClientIdHeader_Issue6117(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -1326,6 +1343,7 @@ func TestMetaExecutor_Refresh_PreservesSubscriptionMetadata_Issue6117(t *testing
 	t.Setenv("META_MINT_URL", server.URL)
 
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Metadata: map[string]any{
 			"dca_token": "dca:test-sub",
@@ -1366,6 +1384,7 @@ func TestMetaExecutor_Refresh_ClearsStaleSubscriptionMetadata_Issue6117(t *testi
 	t.Setenv("META_MINT_URL", server.URL)
 
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Metadata: map[string]any{
 			"dca_token":      "dca:test-sub",
@@ -1407,6 +1426,7 @@ func TestMetaExecutor_NotFoundCooldown_Shortened_Issue6117(t *testing.T) {
 	manager := cliproxyauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(NewMetaExecutor(&config.Config{}))
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "meta-404-test",
 		Provider: "meta",
 		Metadata: map[string]any{
@@ -1461,6 +1481,7 @@ func TestMetaExecutor_Execute_StripsSearchContentTypesFromWebSearch(t *testing.T
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -1518,6 +1539,7 @@ func TestMetaExecutor_ExecuteStream_StripsSearchContentTypesFromWebSearch(t *tes
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -1576,6 +1598,7 @@ func TestMetaExecutor_NormalizesToolFieldsForCodexUserAgent(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "test-key",
@@ -1803,6 +1826,7 @@ func TestMetaExecutor_Execute_PreservesMuseReasoningEncryptedContent_Issue6450(t
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -1901,6 +1925,7 @@ func TestMetaExecutor_FiltersSubscriptionUsageGlobally(t *testing.T) {
 
 	exec := NewMetaExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -2028,6 +2053,7 @@ func TestMetaExecutor_ResponsesCompactionTriggerAndReplay_Issue6781(t *testing.T
 		},
 	})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",
@@ -2263,6 +2289,7 @@ func TestMetaExecutor_PromptCacheRetentionPassthrough_Issue7424(t *testing.T) {
 	defer server.Close()
 
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "meta",
 		Attributes: map[string]string{
 			"api_key":  "meta-token",

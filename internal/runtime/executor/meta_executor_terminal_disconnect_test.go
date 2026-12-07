@@ -57,6 +57,7 @@ func runMetaClaudeDisconnect(t *testing.T, upstreamSSE, cancelAfter string) usag
 	defer server.Close()
 
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       t.Name(),
 		Provider: "meta",
 		Attributes: map[string]string{
