@@ -424,6 +424,17 @@ func claudePersistedHighWaterProfile(auth *cliproxyauth.Auth) (ClaudeDeviceProfi
 // so it acts as the zero-observation global fallback ceiling, exactly as a live
 // cross-account observation would. Returns false when the auth carries no usable
 // persisted triple.
+// claudeGlobalObservationCacheKey returns the hashed cache key of the shared
+// "global" observation bucket. SeedClaudeObservedHighWaterFromAuth writes
+// cross-account persisted high-waters under this key so they act as the
+// zero-observation fleet fallback. claudeFallbackBaseline excludes this key when
+// computing an account's OWN high-water (Item3b respects the account's own
+// below-floor version, but the cross-account global stays floor-bounded).
+func claudeGlobalObservationCacheKey() string {
+	sum := sha256.Sum256([]byte("global"))
+	return hex.EncodeToString(sum[:])
+}
+
 func SeedClaudeObservedHighWaterFromAuth(auth *cliproxyauth.Auth) bool {
 	// 反关联 A1：农场号出站版本跟随容器实际版本、不进跨账号全局高水位池；因此绝不把
 	// 农场号（历史遗留的）持久化高水位三元组 seed 进全局观测，否则会经全局回退把农场
@@ -435,8 +446,7 @@ func SeedClaudeObservedHighWaterFromAuth(auth *cliproxyauth.Auth) bool {
 	if !ok {
 		return false
 	}
-	sum := sha256.Sum256([]byte("global"))
-	globalKey := hex.EncodeToString(sum[:])
+	globalKey := claudeGlobalObservationCacheKey()
 	claudeDeviceProfileCacheMu.Lock()
 	recordClaudeDeviceProfileObservation(globalKey, profile, time.Now())
 	claudeDeviceProfileCacheMu.Unlock()
@@ -1049,33 +1059,72 @@ func claudeFallbackBaseline(auth *cliproxyauth.Auth, apiKey string, cfg *config.
 		return baseline
 	}
 
-	// 反关联修复 B（R5）：抬高 floor 时把版本三元组当原子单元处理。
-	// 优先取本账号观测到的最高版本**完整三元组**；本账号零观测时回退全局最高版本
-	// **完整三元组**。三元组（UA/version + pkg + runtime）全部来自同一次真实观测，
-	// 绝不把抬高的 UA 与 baseline 旧常量 pkg/runtime 拼接。
+	// 反关联修复 B（R5）：抬高 floor 时把版本三元组当原子单元处理，三元组整体来自同一次
+	// 真实观测，绝不把抬高的 UA 与 baseline 旧常量 pkg/runtime 拼接。
+	//
+	// 反关联 Item3b（用户决策=尊重观测值）：区分「本账号自己的真实高水位」与「跨账号全局
+	// 高水位」。
+	//   - 本账号自己的真实高水位 = 本账号自己的内存观测（own scope keys，排除跨账号共享的
+	//     "global" 种子桶）与本账号持久化进 auth.Metadata 的高水位，取 max。
+	//   - 跨账号全局高水位 = 任一真实客户端在本代理上呈现过的最高版本（globalClaude
+	//     ObservedHighWaterProfile 扫描所有非农场观测），仅用于本账号零（自身）观测时的
+	//     fleet 兜底。
 	observationKeys := claudeDeviceProfileObservationCacheKeys(auth, apiKey)
-	ceilingProfile, hasCeiling := claudeObservedHighWaterProfile(observationKeys)
-	if !hasCeiling {
-		ceilingProfile, hasCeiling = globalClaudeObservedHighWaterProfile()
+	ownObservationKeys := observationKeys
+	if globalKey := claudeGlobalObservationCacheKey(); globalKey != "" {
+		ownObservationKeys = make([]string, 0, len(observationKeys))
+		for _, key := range observationKeys {
+			if key == globalKey {
+				continue
+			}
+			ownObservationKeys = append(ownObservationKeys, key)
+		}
 	}
-
-	// claude 版本高水位持久化：重启/部署后内存观测被清空，会回落到 floor 2.1.211。
-	// 这里把上一次 persist 进 auth.Metadata 的高水位三元组作为额外的 ceiling 候选，
-	// 与内存观测取 max。persisted 三元组本身来自上一进程里已过 sanity-ceiling gate 的
-	// 真实观测（写回点在 RaiseClaudeDeviceHighWater 之前已做 sanity 校验），因此不会
-	// 固化伪造超高版本。第一笔请求即可从 persisted 值起步，而非回 floor。
+	ownProfile, hasOwn := claudeObservedHighWaterProfile(ownObservationKeys)
+	// claude 版本高水位持久化：重启/部署后内存观测被清空，会回落到 floor。这里把上一次
+	// persist 进 auth.Metadata 的高水位三元组作为本账号自身的 ceiling 候选，与内存观测取
+	// max。persisted 三元组本身来自上一进程里已过 sanity-ceiling gate 的真实观测（写回点在
+	// RaiseClaudeDeviceHighWater 之前已做 sanity 校验），因此不会固化伪造超高版本。第一笔
+	// 请求即可从 persisted 值起步，而非回 floor。
 	if persisted, hasPersisted := claudePersistedHighWaterProfile(auth); hasPersisted {
-		if !hasCeiling || persisted.version.Compare(ceilingProfile.version) > 0 {
-			ceilingProfile = persisted
-			hasCeiling = true
+		if !hasOwn || persisted.version.Compare(ownProfile.version) > 0 {
+			ownProfile = persisted
+			hasOwn = true
 		}
 	}
 
-	// 只有当存在同一次真实观测的完整三元组、且其版本高于 baseline 时才整体抬升；
-	// 否则三元组整体停在 baseline（baseline 自身是内部自洽的真实发布三元组：
-	// 2.1.211 / 0.94.0 / v26.3.0）。
-	if hasCeiling && (!baseline.hasVersion || ceilingProfile.version.Compare(baseline.version) > 0) {
-		baseline = withClaudeFloorProfile(baseline, ceilingProfile, observedManagedHeaderProfileSource())
+	globalProfile, hasGlobal := globalClaudeObservedHighWaterProfile()
+
+	// 反关联 Item3b 应用方式：静态硬编码 floor（defaultClaudeFingerprint*，当前
+	// 2.1.321 / 0.128.0 / v26.12.1）只作为「零（自身）观测新账号」的兜底下限，绝不覆盖
+	// 账号自己已观测/存储到的真实版本。把某账号自己真实观测/存储到的 below-floor 版本
+	// （例如 2.1.211）垫高到 2.1.321 = 账号对外声称一个它从没发过的版本 = 去匿名破绽，比
+	// 出站真实较低版本更糟。
+	//   - 本账号自己有真实高水位（hasOwn）：整体采用该真实三元组——即便它低于静态 floor。
+	//     （观测之间仍单调向上，见 claudeObservedHighWaterProfile 取 max；这里只是不让静态
+	//     floor 再把它顶高。）
+	//   - 否则若有跨账号全局高水位（hasGlobal）：这是别号的版本、本账号从没发过，floor 仍是
+	//     下限——零观测账号至少出站 floor 版本，不被别号的 below-floor 版本拉低。
+	//   - 两者都无：三元组停在 baseline（= 静态 floor 或 operator 配置）。
+	//
+	// operator 例外：operator 显式配置了 claude-header-defaults.user-agent 时，该 baseline
+	// 是 operator 的权威 floor（与 ClaudeDeviceProfileStaleGuardActive 把 operator UA 视作权威
+	// floor、压制 stale-guard 的语义一致）。此时即便本账号自己的观测低于配置 floor 也 floor-up
+	// 到配置值（operator 等于断言整个 fleet 至少运行该版本；由
+	// TestResolveClaudeDeviceProfile_FloorsUpObservedCLIBelowConfiguredFallback 守护）。改动
+	// 只针对 stale-prone 的硬编码静态 floor，不弱化 operator 显式 floor。
+	operatorConfiguredBaseline := cfg != nil && strings.TrimSpace(cfg.ClaudeHeaderDefaults.UserAgent) != ""
+	switch {
+	case hasOwn && !operatorConfiguredBaseline:
+		baseline = withClaudeFloorProfile(baseline, ownProfile, observedManagedHeaderProfileSource())
+	case hasOwn:
+		if !baseline.hasVersion || ownProfile.version.Compare(baseline.version) > 0 {
+			baseline = withClaudeFloorProfile(baseline, ownProfile, observedManagedHeaderProfileSource())
+		}
+	case hasGlobal:
+		if !baseline.hasVersion || globalProfile.version.Compare(baseline.version) > 0 {
+			baseline = withClaudeFloorProfile(baseline, globalProfile, observedManagedHeaderProfileSource())
+		}
 	}
 
 	// online-update（npm latest）只产出一个 version 数字，没有与之配套的真实
