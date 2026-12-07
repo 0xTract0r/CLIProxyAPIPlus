@@ -2153,10 +2153,52 @@ func applyClaudeHeadersWithNativeProfile(
 // call. Folding the wire-casing pass in here makes it structurally impossible
 // for one of the three request paths to drift away from the others, which is
 // exactly how the streaming and non-streaming beta sets diverged before.
+//
+// It also owns the warmup-pacing HTTP attempt gate. Every native Claude send
+// must pass through BeginClaudeHTTPAttempt (Reserve -> MarkSent) and settle via
+// the permit (WrapResponse/TransportFailed -> Finish) so the warmup pacer records
+// real token usage. Otherwise the send survives only on the account-gate day
+// window +1 and refreshWarmupPacingLocked -> ReconcileLegacy imports it as
+// unknown-token-history, deterministically denying later resume. a8ac0c20 ran
+// this gate inside doClaudeHTTPWithTransportRetry; the v8 send-boundary refactor
+// dropped it, so it is restored here. The ClaimClaudeAttemptResponse /
+// ObserveDecoded / Abandon lifecycle in the execute/stream/tokens callers is
+// already wired and only becomes live once WrapResponse installs the tracked body.
 func doClaudeUpstreamRequest(client *http.Client, req *http.Request) (*http.Response, error) {
 	applyClaudeWireHeaderCasing(req)
-	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
-	return client.Do(req)
+	ctx := req.Context()
+	if client == nil {
+		client = http.DefaultClient
+	}
+	// When gated, the permit tracks the response body to EOF/close. Following a
+	// redirect would let the client consume/replace that body underneath the
+	// gate, so disable redirect following on a client copy (a8ac0c20 behavior).
+	// Non-gated passthrough (e.g. third-party gateways) keeps the default policy.
+	if cliproxyexecutor.HTTPAttemptGateFromContext(ctx) != nil {
+		copyClient := *client
+		copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &copyClient
+	}
+	permit, gateErr := helps.BeginClaudeHTTPAttempt(ctx, req)
+	if gateErr != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, gateErr
+	}
+	// Mark the transport boundary only after the gate admits: a local pacing
+	// rejection must not be tagged as an upstream attempt (it would change
+	// failover accounting). MarkSent already ran inside BeginClaudeHTTPAttempt.
+	cliproxyexecutor.MarkUpstreamAttempt(ctx)
+	resp, err := client.Do(req)
+	if permit != nil {
+		if err != nil {
+			_ = permit.TransportFailed(err)
+		} else {
+			permit.WrapResponse(resp)
+		}
+	}
+	return resp, err
 }
 
 // claudeWireHeaderCasing maps Go's canonical header name to the exact casing

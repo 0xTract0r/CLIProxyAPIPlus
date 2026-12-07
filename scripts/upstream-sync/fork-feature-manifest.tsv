@@ -498,6 +498,7 @@ scheduling-warmup-pacing	execute-count-hook	pattern	m\.executePacingAttempt\(	sd
 scheduling-warmup-pacing	stream-hook	pattern	m\.pacingSendContext\(	sdk/cliproxy/auth/conductor_stream.go
 scheduling-warmup-pacing	safety-usage	pattern	coreauth\.RecordAccountPacingUsage\(	internal/usage/logger_plugin.go
 scheduling-warmup-pacing	actual-http-hook	pattern	helps\.BeginClaudeHTTPAttempt\(	internal/runtime/executor/claude_transport_retry.go
+scheduling-warmup-pacing	native-send-http-hook	pattern	helps\.BeginClaudeHTTPAttempt\(	internal/runtime/executor/claude_executor_request.go
 scheduling-warmup-pacing	read-only-snapshot	symbol	^func \(p \*WarmupPacer\) Snapshot\(	sdk/cliproxy/auth/warmup_pacing_snapshot.go
 scheduling-warmup-pacing	manager-snapshot	symbol	^func \(m \*Manager\) WarmupTrafficPacingSnapshot\(	sdk/cliproxy/auth/warmup_pacing_snapshot.go
 scheduling-warmup-pacing	management-snapshot	pattern	view\["warmup_traffic_pacing"\] = h\.authManager\.WarmupTrafficPacingSnapshot	internal/api/handlers/management/auth_files_adaptive_scheduling.go
