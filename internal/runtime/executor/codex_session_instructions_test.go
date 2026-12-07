@@ -250,7 +250,14 @@ func TestCodexSessionInstructionsWebsocket(t *testing.T) {
 			}
 			turn(`{"type":"response.create","previous_response_id":"unknown","input":"next"}`, opts, true)
 			if mode == "stream" {
-				sess := exec.getOrCreateSession(t.Name())
+				// ExecuteStream resolves its session through the fork's isolated store key
+				// (sessionID + auth + wsURL + proxy) via acquireSessionLease, so resolve the
+				// SAME isolated session here to invalidate the live connection it created.
+				wsURL, errWS := buildCodexResponsesWebsocketURL(strings.TrimSuffix(server.URL, "/") + "/responses")
+				if errWS != nil {
+					t.Fatalf("build codex websocket url: %v", errWS)
+				}
+				sess := exec.getOrCreateSession(t.Name(), auth, wsURL)
 				sess.connMu.Lock()
 				original := sess.conn
 				sess.connMu.Unlock()

@@ -80,14 +80,44 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		// id to reuse the warm connection and run prewarm -> main. Fast path only.
 		executionSessionID = codexFastSessionFallbackID(opts, req)
 	}
+
+	// Body prep runs before the session lease: the lease store key needs wsURL and the
+	// fast-independence decision needs the pre-session-instruction body. Session
+	// instructions then finalize on the leased session (finalizeCodexWebsocketStream).
+	// This mirrors Execute and the a8ac0c20 ExecuteStream baseline, which acquire the lease
+	// between the body derivation and the session-instruction step. The earlier stream path
+	// indexed the session under a bare sessionID key (getOrCreateSession + reqMu), which does
+	// not match the isolation store key Execute/acquireSessionLease use: a mixed execute/stream
+	// pair then leaked a second store entry (sessions=2) and two streams serialized on one bare
+	// session instead of taking independent leases.
+	bodyPrepared, err := e.prepareCodexWebsocketStreamBody(ctx, auth, req, opts)
+	if err != nil {
+		return nil, codexWebsocketTurnEventID(err, req.Payload)
+	}
+
 	var sess *codexWebsocketSession
 	isEphemeralSession := false
-	if executionSessionID != "" {
-		sess = e.getOrCreateSession(executionSessionID)
-		if sess != nil {
-			sess.reqMu.Lock()
+	var lease *codexWebsocketSessionLease
+	streamOwnsConnection := false
+	// unlockStreamSession releases the lease (base reqMu unlock + extra-session store cleanup).
+	// lease.release() is sync.Once-idempotent, so the per-error-path calls, the deferred
+	// !streamOwnsConnection cleanup, and the duplex goroutine handoff all stay safe.
+	unlockStreamSession := func() {
+		if lease != nil {
+			lease.release()
 		}
-	} else {
+	}
+	if executionSessionID != "" {
+		var errLease error
+		lease, errLease = e.acquireSessionLease(ctx, executionSessionID, auth, bodyPrepared.wsURL, codexFastIndependentRequest(ctx, req, opts, bodyPrepared.independenceBody, fastEnabled))
+		if errLease != nil {
+			return nil, errLease
+		}
+		if lease != nil {
+			sess = lease.session
+		}
+	}
+	if sess == nil {
 		isEphemeralSession = true
 		sess = newEphemeralCodexWebsocketSession()
 	}
@@ -97,21 +127,13 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		sess.turnContext = ctx
 		sess.connMu.Unlock()
 	}
-	streamSessionLocked := sess != nil && !isEphemeralSession
-	streamOwnsConnection := false
-	unlockStreamSession := func() {
-		if sess != nil && streamSessionLocked {
-			sess.reqMu.Unlock()
-			streamSessionLocked = false
-		}
-	}
 	defer func() {
 		if !streamOwnsConnection {
 			unlockStreamSession()
 		}
 	}()
 
-	prepared, err := e.prepareCodexWebsocketStream(ctx, auth, req, opts, sess)
+	prepared, err := e.finalizeCodexWebsocketStream(bodyPrepared, auth, req, opts, sess)
 	if err != nil {
 		unlockStreamSession()
 		return nil, codexWebsocketTurnEventID(err, req.Payload)
@@ -1154,7 +1176,42 @@ type codexWebsocketPrepared struct {
 	unconfiguredInstructions string
 }
 
-func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sessions ...*codexWebsocketSession) (*codexWebsocketPrepared, error) {
+// codexWebsocketStreamBody carries the pre-session-instruction body preparation so the
+// session lease can be acquired between body prep and session-instruction finalization
+// (see ExecuteStream). It mirrors how Execute derives the body/upstreamBody before
+// acquireSessionLease and finalizes the session instructions afterward.
+type codexWebsocketStreamBody struct {
+	ctx                  context.Context
+	doc                  *ojson.Doc
+	from                 sdktranslator.Format
+	responseFormat       sdktranslator.Format
+	to                   sdktranslator.Format
+	preserveNativeOutput bool
+	originalPayload      []byte
+	wsURL                string
+	wsHeaders            http.Header
+	apiKey               string
+	baseModel            string
+	useSIWC              bool
+	replayScope          codexReasoningReplayScope
+	optimizeMultiAgentV2 bool
+	multiAgentV2Conflict bool
+
+	// Immutable pre-payload JSON value for duplex inheritance; never rebuild from the body.
+	unconfiguredInstructions string
+
+	// independenceBody is the pre-session-instruction body used only for the fast-lease
+	// independence decision (codexFastIndependentRequest), matching Execute. Session
+	// instructions mutate the doc afterward, so this stays a stable copy.
+	independenceBody []byte
+}
+
+// prepareCodexWebsocketStreamBody runs every request mutation that does not need a bound
+// session: translation, thinking, instruction/tool normalization, prompt-cache headers and
+// the wsURL. It stops before prepareSessionInstructions so ExecuteStream can take the session
+// lease (which needs wsURL + the independence body) first. finalizeCodexWebsocketStream then
+// finalizes the session instructions on the leased session.
+func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStreamBody(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*codexWebsocketStreamBody, error) {
 	if errPrev := rejectSyntheticCompactionPreviousResponseID(ctx, req.Payload); errPrev != nil {
 		return nil, errPrev
 	}
@@ -1253,16 +1310,54 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if useSIWC {
 		applyCodexSIWCWebsocketBodyRulesDoc(doc, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
 	}
-	var sess *codexWebsocketSession
-	if len(sessions) > 0 {
-		sess = sessions[0]
-	}
+
+	// Pre-session-instruction body for the fast-lease independence decision only; it feeds
+	// codexFastIndependentRequest in ExecuteStream. Derived like Execute (identity-confuse +
+	// service tier) so the lease decision matches the non-stream path. Session instructions
+	// mutate the doc below, so this copy must be taken here. The outbound frame and fast turn
+	// still use the post-instruction body derived in ExecuteStream; this copy is lease-only.
+	independenceBody, _ := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayload, doc.Bytes())
+	independenceBody = applyCodexServiceTierPolicy(independenceBody, codexFastEnabled(auth, baseModel))
+
+	return &codexWebsocketStreamBody{
+		ctx:                      ctx,
+		doc:                      doc,
+		from:                     from,
+		responseFormat:           responseFormat,
+		to:                       to,
+		preserveNativeOutput:     preserveNativeOutput,
+		originalPayload:          originalPayload,
+		wsURL:                    wsURL,
+		wsHeaders:                wsHeaders,
+		apiKey:                   apiKey,
+		baseModel:                baseModel,
+		useSIWC:                  useSIWC,
+		replayScope:              replayScope,
+		optimizeMultiAgentV2:     optimizeMultiAgentV2,
+		multiAgentV2Conflict:     multiAgentV2Conflict,
+		unconfiguredInstructions: unconfiguredInstructions,
+		independenceBody:         independenceBody,
+	}, nil
+}
+
+// finalizeCodexWebsocketStream completes stream preparation on an already-resolved session:
+// session instructions, payload finalization, outbound headers and the routing hint. sess is
+// the session the caller leased (ExecuteStream) or the active duplex session. It reuses the
+// finalizer-augmented ctx captured during body prep so FinalizePayloadDoc behaves as before.
+func (e *CodexWebsocketsExecutor) finalizeCodexWebsocketStream(bodyPrepared *codexWebsocketStreamBody, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sess *codexWebsocketSession) (*codexWebsocketPrepared, error) {
+	ctx := bodyPrepared.ctx
+	doc := bodyPrepared.doc
+	from := bodyPrepared.from
+	useSIWC := bodyPrepared.useSIWC
+	wsURL := bodyPrepared.wsURL
+	wsHeaders := bodyPrepared.wsHeaders
+
 	sessionInstructions, errSession := e.prepareSessionInstructions(ctx, doc, auth, req, opts, sess, wsURL, useSIWC)
 	if errSession != nil {
 		return nil, errSession
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
-	body = doc.Bytes()
+	body := doc.Bytes()
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
 		return nil, errMarker
 	}
@@ -1270,13 +1365,13 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		return nil, errFinal
 	}
 	upstreamModel := strings.TrimSpace(doc.Get("model").String())
-	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, preserveNativeOutput, opts.Headers)
+	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, bodyPrepared.apiKey, e.cfg, bodyPrepared.preserveNativeOutput, opts.Headers)
 	// fork(anticorr ban-surface): the routing hint must reflect the post-policy service_tier
 	// (non-fast downgrades client priority/fast to default) so it matches the outbound frame,
 	// which ExecuteStream sends from the post-policy upstreamBody. applyCodexServiceTierPolicy
 	// only touches service_tier, so deriving the hint body here keeps hint<->frame tier
 	// consistent; the identity rewrite (applied to the frame) does not affect the tier.
-	hintBody := applyCodexServiceTierPolicy(body, codexFastEnabled(auth, baseModel))
+	hintBody := applyCodexServiceTierPolicy(body, codexFastEnabled(auth, bodyPrepared.baseModel))
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, hintBody, opts.Headers)
 	applyModelHeaderOverrides(wsHeaders, upstreamModel)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
@@ -1285,20 +1380,34 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 
 	return &codexWebsocketPrepared{
 		from:                 from,
-		responseFormat:       responseFormat,
-		to:                   to,
-		preserveNativeOutput: preserveNativeOutput,
-		originalPayload:      originalPayload,
+		responseFormat:       bodyPrepared.responseFormat,
+		to:                   bodyPrepared.to,
+		preserveNativeOutput: bodyPrepared.preserveNativeOutput,
+		originalPayload:      bodyPrepared.originalPayload,
 		clientBody:           body,
 		upstreamModel:        upstreamModel,
 		wsURL:                wsURL,
 		wsHeaders:            wsHeaders,
 		useSIWC:              useSIWC,
-		replayScope:          replayScope,
-		optimizeMultiAgentV2: optimizeMultiAgentV2,
-		multiAgentV2Conflict: multiAgentV2Conflict,
+		replayScope:          bodyPrepared.replayScope,
+		optimizeMultiAgentV2: bodyPrepared.optimizeMultiAgentV2,
+		multiAgentV2Conflict: bodyPrepared.multiAgentV2Conflict,
 		sessionInstructions:  sessionInstructions,
 
-		unconfiguredInstructions: unconfiguredInstructions,
+		unconfiguredInstructions: bodyPrepared.unconfiguredInstructions,
 	}, nil
+}
+
+// prepareCodexWebsocketStream keeps the single-call form for the duplex continuation path,
+// which already owns an active session. It runs body prep then finalizes on that session.
+func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sessions ...*codexWebsocketSession) (*codexWebsocketPrepared, error) {
+	bodyPrepared, err := e.prepareCodexWebsocketStreamBody(ctx, auth, req, opts)
+	if err != nil {
+		return nil, err
+	}
+	var sess *codexWebsocketSession
+	if len(sessions) > 0 {
+		sess = sessions[0]
+	}
+	return e.finalizeCodexWebsocketStream(bodyPrepared, auth, req, opts, sess)
 }

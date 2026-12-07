@@ -57,7 +57,12 @@ func TestCodexWebsocketWriteLossIsRecordedForNextContinuation(t *testing.T) {
 	const sessionID = "write-loss-session"
 	exec := NewCodexWebsocketsExecutor(&config.Config{})
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
-	sess := exec.getOrCreateSession(sessionID)
+	auth := &cliproxyauth.Auth{ID: "auth-a", Provider: "codex", Attributes: map[string]string{"api_key": "k", "base_url": server.URL}}
+	// Codex isolates websocket sessions per account (fork anti-corr): ExecuteStream resolves
+	// its session through acquireSessionLease -> getOrCreateSession(sessionID, auth, wsURL),
+	// keyed by sessionID + auth + wsURL + proxy. Prime that SAME isolated session (not the
+	// bare sessionID) so the deliberately broken connection is the one the create reuses.
+	sess := exec.getOrCreateSession(sessionID, auth, wsURL)
 	sess.connMu.Lock()
 	sess.conn = conn
 	sess.connCloser = newWebsocketConnectionCloser(conn)
@@ -69,8 +74,6 @@ func TestCodexWebsocketWriteLossIsRecordedForNextContinuation(t *testing.T) {
 	if errClose := conn.Close(); errClose != nil {
 		t.Fatal(errClose)
 	}
-
-	auth := &cliproxyauth.Auth{ID: "auth-a", Provider: "codex", Attributes: map[string]string{"api_key": "k", "base_url": server.URL}}
 	opts := cliproxyexecutor.Options{
 		SourceFormat: sdktranslator.FormatOpenAIResponse,
 		Metadata:     map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: sessionID},
