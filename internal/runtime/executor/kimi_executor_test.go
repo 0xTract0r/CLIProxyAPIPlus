@@ -96,6 +96,7 @@ func TestKimiExecutorResponsesPassthrough(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-kimi-key"},
 	}
@@ -155,6 +156,7 @@ func TestKimiExecutorResponsesStreamPassthrough(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-kimi-key"},
 	}
@@ -208,6 +210,7 @@ func TestKimiExecutorResponsesStreamPassthrough(t *testing.T) {
 func TestKimiExecutorResponsesCompactReturnsNotImplemented(t *testing.T) {
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-kimi-key"},
 	}
@@ -262,6 +265,7 @@ func TestKimiExecutorResponsesAppliesSuffixThinking(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-kimi-key"},
 	}
@@ -304,6 +308,7 @@ func TestKimiExecutorResponsesSuffixOverridesBodyThinking(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-kimi-key"},
 	}
@@ -343,6 +348,7 @@ func TestKimiExecutorResponsesStreamAppliesSuffixThinking(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-kimi-key"},
 	}
@@ -385,6 +391,7 @@ func TestKimiExecutorClaudeRequestPreservesInternalModelSemantics(t *testing.T) 
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -430,6 +437,7 @@ func TestKimiExecutorPreservesAssistantContentAndToolCallsFromResponsesHistory(t
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -492,6 +500,7 @@ func TestKimiExecutorCountTokensUsesCanonicalUpstreamModel(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -525,6 +534,7 @@ func TestKimiExecutorCountTokensInvalidGzipErrorBodyReturnsDecodeMessage(t *test
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -571,6 +581,7 @@ func TestKimiExecutorClaudeStreamForwardsAnthropicBetaAndLogsUpstream(t *testing
 	cfg := &config.Config{SDKConfig: config.SDKConfig{RequestLog: true}}
 	executor := NewKimiExecutor(cfg)
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		ID:         "kimi-test-auth",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
@@ -1042,6 +1053,7 @@ func TestKimiExecutorNormalizesToolSchemasForMoonshot(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -1131,6 +1143,7 @@ func TestKimiExecutorStreamNormalizesToolSchemasFromResponses(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -1267,6 +1280,7 @@ func TestKimiExecutorStreamNormalizesNamespacedToolSchemasFromResponses(t *testi
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -1526,6 +1540,7 @@ func TestKimiExecutor_MappedModelDoesNotWarnWhenUpstreamServesMappedModel(t *tes
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "kimi",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-key"},
@@ -1587,6 +1602,7 @@ func TestKimiExecutor_WarnsWhenUpstreamServesUnexpectedModel(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "kimi",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-key"},
@@ -1640,6 +1656,7 @@ func TestKimiExecutor_KimiAI_TargetURL(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "kimi-ai-test",
 		Provider: "kimi-ai",
 		Metadata: map[string]any{"access_token": "ai-access-token"},
@@ -1696,6 +1713,7 @@ func TestKimiExecutor_KimiAI_Refresh(t *testing.T) {
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "kimi-ai-refresh-test",
 		Provider: "kimi-ai",
 		Metadata: map[string]any{
@@ -1760,6 +1778,7 @@ func TestKimiExecutorExecuteResponses_InterleavedToolOutputsReordered(t *testing
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -1820,6 +1839,7 @@ func TestKimiExecutorExecuteResponsesStream_InterleavedToolOutputsReordered(t *t
 
 	executor := NewKimiExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Attributes: map[string]string{},
 		Metadata:   map[string]any{"access_token": "test-token"},
 	}
@@ -1898,7 +1918,7 @@ func TestKimiApplyPatchSSEFramingAndIncompleteEOF(t *testing.T) {
 			}))
 			defer server.Close()
 			exec := NewKimiExecutor(&config.Config{})
-			result, errExecute := exec.ExecuteStream(t.Context(), &cliproxyauth.Auth{Provider: "kimi", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}, cliproxyexecutor.Request{Model: "kimi-k2.5", Payload: []byte(`{"input":[],"tools":[{"type":"custom","name":"apply_patch"}]}`)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
+			result, errExecute := exec.ExecuteStream(t.Context(), &cliproxyauth.Auth{ProxyURL: "direct", Provider: "kimi", Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}, cliproxyexecutor.Request{Model: "kimi-k2.5", Payload: []byte(`{"input":[],"tools":[{"type":"custom","name":"apply_patch"}]}`)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
 			if errExecute != nil {
 				t.Fatal(errExecute)
 			}
@@ -1988,6 +2008,7 @@ func TestKimiExecutor_ResponsesCompactionTriggerAndReplay_Issue6781(t *testing.T
 		},
 	})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "kimi",
 		Attributes: map[string]string{
 			"api_key":  "test-kimi-key",
