@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/httptransport"
 	"golang.org/x/net/http2"
@@ -294,11 +295,21 @@ func TestAntigravityRefreshTokenSingleFlightIsolatesDirectCredentialsAndClosesId
 	customDefault := newLocalDialTransport(server.Listener.Addr().String())
 	http.DefaultTransport = customDefault
 	antigravityBaseTransport = customDefault
+	// This test drives the global-base "direct" egress path (ProxyURL="direct", no
+	// context RoundTripper) while http.DefaultTransport is a local-dial transport that
+	// forwards every dial to this test server. That path builds and caches a client in
+	// the shared helps.httpClientCache under the bare "direct" key (not scoped per
+	// auth). Restoring http.DefaultTransport is not enough: the cached "direct" client
+	// still dials this (now closed) server, so every later test using direct egress
+	// would hang/fail dialing the dead port. Purge the shared proxy-transport caches on
+	// cleanup to contain the swap to this test.
+	helps.ResetProxyTransports()
 	t.Cleanup(func() {
 		http.DefaultTransport = origDefault
 		antigravityBaseTransport = origAntigravityBase
 		customDefault.CloseIdleConnections()
 		ResetAntigravityTransports()
+		helps.ResetProxyTransports()
 	})
 
 	exec := NewAntigravityExecutor(&config.Config{})

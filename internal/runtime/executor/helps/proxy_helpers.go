@@ -406,8 +406,27 @@ func RetireProxyPoolPublisher(publisher uint64) {
 	}
 }
 
-// ResetProxyTransports closes idle connections in cached explicit proxy transports.
-func ResetProxyTransports() { proxyTransportCache.Purge() }
+// ResetProxyTransports closes idle connections in cached explicit proxy transports
+// and drops the derived-key HTTP client cache. The httpClientCache entries key only
+// on the proxy string (e.g. the "direct" sentinel) and are NOT scoped per auth, so a
+// test that builds a client while http.DefaultTransport is swapped to a local-dial
+// transport would otherwise leave a stale, wrong-dialer client cached under that key
+// for every later test on the same proxy string. Purging both here keeps the reset a
+// complete proxy-transport reset. This helper is test-support only (no production
+// caller), so clearing the live map is safe.
+func ResetProxyTransports() {
+	proxyTransportCache.Purge()
+	httpClientCacheMutex.Lock()
+	for key, client := range httpClientCache {
+		if client != nil {
+			if tr, ok := client.Transport.(*http.Transport); ok && tr != nil {
+				tr.CloseIdleConnections()
+			}
+		}
+		delete(httpClientCache, key)
+	}
+	httpClientCacheMutex.Unlock()
+}
 
 func pooledProxyTransport(proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) *http.Transport {
 	tr, pooled := pooledTransport(proxyPoolKindStandard, proxyURL, cfg, auth, func() (*http.Transport, error) {
