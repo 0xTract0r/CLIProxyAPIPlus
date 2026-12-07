@@ -162,6 +162,7 @@ func TestIssue7442_DevinEmptyCompletionFailsOverWithoutCredentialCooldown(t *tes
 
 				const model = "devin/swe-2"
 				badAuth := &cliproxyauth.Auth{
+					ProxyURL: "direct",
 					ID:       prefix + "-bad",
 					Provider: "devin",
 					Status:   cliproxyauth.StatusActive,
@@ -172,6 +173,7 @@ func TestIssue7442_DevinEmptyCompletionFailsOverWithoutCredentialCooldown(t *tes
 					},
 				}
 				goodAuth := &cliproxyauth.Auth{
+					ProxyURL: "direct",
 					ID:       prefix + "-good",
 					Provider: "devin",
 					Status:   cliproxyauth.StatusActive,
@@ -337,6 +339,7 @@ func TestIssue7442_DevinAllDeadCredentialsFailOverToFallbackProviderLayerWithout
 
 			prefix := "issue7442-layer-" + uuid.NewString()
 			devinAuth1 := &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				ID:       prefix + "-devin-1",
 				Provider: "devin",
 				Status:   cliproxyauth.StatusActive,
@@ -347,6 +350,7 @@ func TestIssue7442_DevinAllDeadCredentialsFailOverToFallbackProviderLayerWithout
 				},
 			}
 			devinAuth2 := &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				ID:       prefix + "-devin-2",
 				Provider: "devin",
 				Status:   cliproxyauth.StatusActive,
@@ -357,6 +361,7 @@ func TestIssue7442_DevinAllDeadCredentialsFailOverToFallbackProviderLayerWithout
 				},
 			}
 			fallbackAuth := &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				ID:       prefix + "-fb",
 				Provider: "openai-compatibility",
 				Status:   cliproxyauth.StatusActive,
@@ -466,6 +471,7 @@ func TestIssue7442_DevinDanglingStreamCanceledDoesNotEmitCompletedOrRecordSucces
 		cfg := &config.Config{}
 		exec := NewDevinExecutor(cfg)
 		auth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			ID:       prefix + "-auth",
 			Provider: "devin",
 			Attributes: map[string]string{
@@ -559,6 +565,7 @@ func TestIssue7442_DevinDanglingStreamCanceledDoesNotEmitCompletedOrRecordSucces
 		cfg := &config.Config{}
 		exec := NewDevinExecutor(cfg)
 		auth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			ID:       prefix + "-auth",
 			Provider: "devin",
 			Attributes: map[string]string{
@@ -651,6 +658,7 @@ func TestIssue7442_DevinDanglingStreamCanceledDoesNotEmitCompletedOrRecordSucces
 		cfg := &config.Config{}
 		exec := NewDevinExecutor(cfg)
 		auth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			ID:       prefix + "-auth",
 			Provider: "devin",
 			Attributes: map[string]string{
@@ -761,12 +769,14 @@ func TestIssue7442_DevinDeclaredApplyPatchPreservesEmptyCompletionAndQuotaErrors
 				const model = "devin/swe-2"
 				prefix := "issue7442-patch-" + uuid.NewString()
 				badAuth := &cliproxyauth.Auth{
+					ProxyURL:   "direct",
 					ID:         prefix + "-bad",
 					Provider:   "devin",
 					Status:     cliproxyauth.StatusActive,
 					Attributes: map[string]string{"api_key": "bad-patch", "base_url": server.URL, "priority": "10"},
 				}
 				goodAuth := &cliproxyauth.Auth{
+					ProxyURL:   "direct",
 					ID:         prefix + "-good",
 					Provider:   "devin",
 					Status:     cliproxyauth.StatusActive,
@@ -838,6 +848,7 @@ func TestIssue7442_DevinDeclaredApplyPatchPreservesEmptyCompletionAndQuotaErrors
 
 			exec := NewDevinExecutor(&config.Config{})
 			auth := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				ID:         "issue7442-patch-429-" + mode,
 				Provider:   "devin",
 				Attributes: map[string]string{"api_key": "tok", "base_url": server.URL},
@@ -905,12 +916,14 @@ func TestIssue7442_DevinDeclaredApplyPatchPreservesEmptyCompletionAndQuotaErrors
 			const model = "devin/swe-2"
 			prefix := "issue7442-truncpatch-" + uuid.NewString()
 			auth1 := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				ID:         prefix + "-1",
 				Provider:   "devin",
 				Status:     cliproxyauth.StatusActive,
 				Attributes: map[string]string{"api_key": "tp1", "base_url": server.URL, "priority": "10"},
 			}
 			auth2 := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				ID:         prefix + "-2",
 				Provider:   "devin",
 				Status:     cliproxyauth.StatusActive,
@@ -1005,6 +1018,7 @@ func TestIssue7442_DevinDeclaredApplyPatchPreservesEmptyCompletionAndQuotaErrors
 
 				exec := NewDevinExecutor(&config.Config{})
 				auth := &cliproxyauth.Auth{
+					ProxyURL:   "direct",
 					ID:         prefix + "-auth",
 					Provider:   "devin",
 					Attributes: map[string]string{"api_key": "pu", "base_url": server.URL},
@@ -1072,6 +1086,7 @@ func TestIssue7442_DevinEmptyCompletionExhaustedReturns502AndSupportsRequestScop
 		prefix := "issue7442-exhaust-" + uuid.NewString()
 		for i, prio := range []string{"10", "5"} {
 			candidate := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				ID:         fmt.Sprintf("%s-%d", prefix, i),
 				Provider:   "devin",
 				Status:     cliproxyauth.StatusActive,
@@ -1159,6 +1174,7 @@ func TestIssue7442_DevinEmptyCompletionExhaustedReturns502AndSupportsRequestScop
 		prefix := "issue7442-stoprule-" + uuid.NewString()
 		for i, prio := range []string{"10", "5"} {
 			candidate := &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				ID:       fmt.Sprintf("%s-%d", prefix, i),
 				Provider: "devin",
 				Status:   cliproxyauth.StatusActive,
@@ -1224,12 +1240,14 @@ func TestIssue7442_DevinPartialOutputPrematureEOFIsStreamTruncatedWithoutReplayO
 	const model = "devin/swe-2"
 	prefix := "issue7442-partial-" + uuid.NewString()
 	auth1 := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		ID:         prefix + "-1",
 		Provider:   "devin",
 		Status:     cliproxyauth.StatusActive,
 		Attributes: map[string]string{"api_key": "p1", "base_url": server.URL, "priority": "10"},
 	}
 	auth2 := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		ID:         prefix + "-2",
 		Provider:   "devin",
 		Status:     cliproxyauth.StatusActive,
