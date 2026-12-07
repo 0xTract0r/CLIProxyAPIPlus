@@ -1001,6 +1001,17 @@ func executionSessionIDFromOptions(opts cliproxyexecutor.Options) string {
 // subscriber created via the bare-sessionID path may not resolve the same
 // session object created via the isolated request path. Confirm the intended
 // keying for UpstreamDisconnectChan during integration.
+//
+// 已知缺口（KNOWN GAP，暂不修）：断连通知路径用裸 sessionID（UpstreamDisconnectChan ->
+// getOrCreateSession(sessionID)，无 keyArgs），与请求路径创建会话所用的隔离复合 key
+// （sessionID|auth|proxy|wsURL|TLS profile）不匹配，故 openai responses WS passthrough 的
+// 订阅者（sdk/api/handlers/openai/openai_responses_websocket.go 以 passthroughSessionID 订阅）
+// 可能解析到另一个 session 对象，拿不到真正服务请求的那个会话的 upstreamDisconnectCh。该缺口
+// 在 a8ac0c20 既有（当时 UpstreamDisconnectChan 同样用裸 sessionID；Execute 路径亦经同一订阅
+// 口受影响，非 stream 专属）。订阅口与请求路径的 keying 对齐需要生产 WS API 的 keying 设计决策，
+// 待 lead / 真机确认后再改，这里不改任何逻辑。两测试
+// TestCodexWebsocketsExecutor_BootstrapNonOverload_StillNotifiesDownstreamDisconnect 与
+// TestCodexWebsocketsExecutor_UnbufferedUpstreamErrorIsDeliveredBeforeDisconnectNotify 据此保留红。
 func (e *CodexWebsocketsExecutor) getOrCreateSession(sessionID string, keyArgs ...any) *codexWebsocketSession {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
