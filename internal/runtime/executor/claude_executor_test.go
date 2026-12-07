@@ -23,7 +23,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
-	xxHash64 "github.com/pierrec/xxHash/xxHash64"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -13473,106 +13472,38 @@ func TestClaudeExecutor_CountTokensStripsOpenAIEncryptedThinkingBeforeUpstream(t
 	}
 }
 
-func TestClaudeExecutor_ExperimentalCCHSigningDisabledByDefaultKeepsLegacyHeader(t *testing.T) {
-	var seenBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		seenBody = bytes.Clone(body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","model":"claude-3-5-sonnet","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`))
-	}))
-	defer server.Close()
-
-	executor := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
-	}}
-	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
-
-	_, err := executor.Execute(context.Background(), auth, cliproxyexecutor.Request{
-		Model:   "claude-3-5-sonnet-20241022",
-		Payload: payload,
-	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude")})
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-	if len(seenBody) == 0 {
-		t.Fatal("expected request body to be captured")
-	}
-
-	billingHeader := ojson.GetBytes(seenBody, "system.0.text").String()
-	if !strings.HasPrefix(billingHeader, "x-anthropic-billing-header:") {
-		t.Fatalf("system.0.text = %q, want billing header", billingHeader)
-	}
-	if strings.Contains(billingHeader, "cch=00000;") {
-		t.Fatalf("legacy mode should not forward cch placeholder, got %q", billingHeader)
-	}
-}
-
-func TestClaudeExecutor_ExperimentalCCHSigningOptInSignsFinalBody(t *testing.T) {
-	var seenBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		seenBody = bytes.Clone(body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","model":"claude-3-5-sonnet","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`))
-	}))
-	defer server.Close()
-
-	executor := NewClaudeExecutor(&config.Config{
-		ClaudeKey: []config.ClaudeKey{{
-			APIKey:                 "key-123",
-			BaseURL:                server.URL,
-			ExperimentalCCHSigning: true,
-		}},
-	})
-	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
-	}}
-	const messageText = "please keep literal cch=00000 in this message"
-	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"please keep literal cch=00000 in this message"}]}]}`)
-
-	_, err := executor.Execute(context.Background(), auth, cliproxyexecutor.Request{
-		Model:   "claude-3-5-sonnet-20241022",
-		Payload: payload,
-	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude")})
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-	if len(seenBody) == 0 {
-		t.Fatal("expected request body to be captured")
-	}
-	if got := ojson.GetBytes(seenBody, "messages.0.content.0.text").String(); got != messageText {
-		t.Fatalf("message text = %q, want %q", got, messageText)
-	}
-
-	billingPattern := regexp.MustCompile(`(x-anthropic-billing-header:[^"]*?\bcch=)([0-9a-f]{5})(;)`)
-	match := billingPattern.FindSubmatch(seenBody)
-	if match == nil {
-		t.Fatalf("expected signed billing header in body: %s", string(seenBody))
-	}
-	actualCCH := string(match[2])
-	unsignedBody := billingPattern.ReplaceAll(seenBody, []byte(`${1}00000${3}`))
-	wantCCH := fmt.Sprintf("%05x", xxHash64.Checksum(unsignedBody, 0x6E52736AC806831E)&0xFFFFF)
-	if actualCCH != wantCCH {
-		t.Fatalf("cch = %q, want %q\nbody: %s", actualCCH, wantCCH, string(seenBody))
-	}
-}
+// Archived: TestClaudeExecutor_ExperimentalCCHSigningDisabledByDefaultKeepsLegacyHeader and
+// TestClaudeExecutor_ExperimentalCCHSigningOptInSignsFinalBody asserted that a plain api_key
+// request against a custom (non-anthropic) base_url injects a billing header and that the
+// experimental-cch-signing config knob toggles cch signing on that body. v8 deliberately made
+// both inert: a plain api_key with no inbound client identity keeps its caller-owned shape (no
+// billing header is injected at all — see the cloak-gate MERGE-DECISION in
+// claude_executor_cloaking.go), and ExperimentalCCHSigning is retained for config compatibility
+// only ("CCH signing is automatic for Claude OAuth and supported direct upstreams" —
+// internal/config/config_types.go). The cch gate is now claudeCCHSigningEnabled (OAuth / Vertex /
+// anthropic-base only). These two cases therefore asserted the OPPOSITE of the deliberate current
+// behavior and were archived. Their correct replacements already exist and pass:
+// TestClaudeExecutor_CustomBaseURLPreservesBodyByDefault and
+// TestClaudeExecutor_CustomBaseURLAPIKeyDoesNotEnableCCHSigning (same key-123 + custom base_url +
+// experimental-cch-signing setup, asserting no billing header is injected), plus
+// TestClaudeExecutor_CustomBaseURLOAuthGeneratesMissingCCH and claude_signing_test.go for the gate.
 
 func TestRemapOAuthToolNames_Lowercase_ReverseApplied(t *testing.T) {
+	// MCP-alias scheme (supersedes the old TitleCase remap): every client tool
+	// name is rewritten to a per-request MCP alias on the way upstream, and the
+	// reverse map restores the client's exact original name in the response.
 	body := []byte(`{"tools":[{"name":"bash","description":"Run shell commands","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}}}}],"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 
 	out, reverseMap := remapOAuthToolNames(body)
-	if reverseMap["Bash"] != "bash" {
-		t.Fatalf("reverseMap = %v, want entry Bash->bash", reverseMap)
+	alias := ojson.GetBytes(out, "tools.0.name").String()
+	if !helps.IsClaudeMCPToolName(alias) {
+		t.Fatalf("tools.0.name = %q, want MCP alias", alias)
 	}
-	if got := ojson.GetBytes(out, "tools.0.name").String(); got != "Bash" {
-		t.Fatalf("tools.0.name = %q, want %q", got, "Bash")
+	if reverseMap[alias] != "bash" {
+		t.Fatalf("reverseMap = %v, want entry %q->bash", reverseMap, alias)
 	}
 
-	resp := []byte(`{"content":[{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"cmd":"ls"}}]}`)
+	resp := []byte(`{"content":[{"type":"tool_use","id":"toolu_01","name":"` + alias + `","input":{"cmd":"ls"}}]}`)
 	reversed, errReverse := reverseRemapOAuthToolNames(resp, reverseMap)
 	if errReverse != nil {
 		t.Fatalf("reverseRemapOAuthToolNames() error = %v", errReverse)
