@@ -6767,7 +6767,7 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 				t.Fatalf("%s = %q, want empty for official API", header, got)
 			}
 		}
-		if got, want := req.Header.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersionValue; got != want {
+		if got, want := req.Header.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersion(); got != want {
 			t.Fatalf("User-Agent = %q, want %q for official API default", got, want)
 		}
 	})
@@ -6791,8 +6791,8 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 		if got := req.Header.Get(xaiTokenAuthHeader); got != xaiTokenAuthValue {
 			t.Fatalf("%s = %q, want %q", xaiTokenAuthHeader, got, xaiTokenAuthValue)
 		}
-		if got := req.Header.Get(xaiClientVersionHeader); got != xaiClientVersionValue {
-			t.Fatalf("%s = %q, want %q", xaiClientVersionHeader, got, xaiClientVersionValue)
+		if got := req.Header.Get(xaiClientVersionHeader); got != xaiClientVersion() {
+			t.Fatalf("%s = %q, want %q", xaiClientVersionHeader, got, xaiClientVersion())
 		}
 		if got := req.Header.Get("x-grok-client-identifier"); got != "grok-shell" {
 			t.Fatalf("x-grok-client-identifier = %q, want grok-shell", got)
@@ -6800,8 +6800,8 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 		if got := req.Header.Get("x-authenticateresponse"); got != "authenticate-response" {
 			t.Fatalf("x-authenticateresponse = %q, want authenticate-response", got)
 		}
-		if got := req.Header.Get("User-Agent"); got != "xai-grok-workspace/"+xaiClientVersionValue {
-			t.Fatalf("User-Agent = %q, want xai-grok-workspace/%s", got, xaiClientVersionValue)
+		if got := req.Header.Get("User-Agent"); got != "xai-grok-workspace/"+xaiClientVersion() {
+			t.Fatalf("User-Agent = %q, want xai-grok-workspace/%s", got, xaiClientVersion())
 		}
 	})
 
@@ -6826,7 +6826,7 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 				t.Fatalf("%s = %q, want empty for custom gateway", header, got)
 			}
 		}
-		if got, want := req.Header.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersionValue; got != want {
+		if got, want := req.Header.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersion(); got != want {
 			t.Fatalf("User-Agent = %q, want %q for custom gateway default", got, want)
 		}
 	})
@@ -6866,7 +6866,7 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 			},
 		}
 		applyXAIChatHeaders(proxyReq, proxyAuth, "xai-token", true, "conv-1", clientHeaders)
-		if got, want := proxyReq.Header.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersionValue; got != want {
+		if got, want := proxyReq.Header.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersion(); got != want {
 			t.Fatalf("CLI chat proxy User-Agent = %q, want %q", got, want)
 		}
 	})
@@ -6912,8 +6912,8 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 		if got := req.Header.Get(xaiTokenAuthHeader); got != xaiTokenAuthValue {
 			t.Fatalf("%s = %q, want %q", xaiTokenAuthHeader, got, xaiTokenAuthValue)
 		}
-		if got := req.Header.Get(xaiClientVersionHeader); got != xaiClientVersionValue {
-			t.Fatalf("%s = %q, want %q", xaiClientVersionHeader, got, xaiClientVersionValue)
+		if got := req.Header.Get(xaiClientVersionHeader); got != xaiClientVersion() {
+			t.Fatalf("%s = %q, want %q", xaiClientVersionHeader, got, xaiClientVersion())
 		}
 	})
 }

@@ -11227,16 +11227,19 @@ func TestApplyClaudeHeaders_StaleGuardOffPreservesObservedNewerClient(t *testing
 		Attributes: map[string]string{"api_key": "key-stale-guard"},
 	}
 
-	// Real client far newer than the frozen built-in baseline (2.1.211).
+	// Real client far newer than the frozen built-in baseline (2.1.321). The
+	// observed version is rebased above the current high-water floor so the test
+	// still exercises "observed newer client wins over the stale floor" rather than
+	// being flattened up to the floor (floor bumped 2.1.211 -> 2.1.321, MERGE-DECISION).
 	req := newClaudeHeaderTestRequest(t, http.Header{
-		"User-Agent":                  []string{"claude-cli/2.1.278 (external, cli)"},
+		"User-Agent":                  []string{"claude-cli/2.1.378 (external, cli)"},
 		"X-Stainless-Package-Version": []string{"0.94.0"},
 		"X-Stainless-Runtime-Version": []string{"v24.3.0"},
 		"X-Stainless-Os":              []string{"MacOS"},
 		"X-Stainless-Arch":            []string{"arm64"},
 	})
 	applyClaudeHeaders(req, auth, "key-stale-guard", false, nil, nil, cfg, nil, true)
-	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.278 (external, cli)", "0.94.0", "v24.3.0", "MacOS", "arm64")
+	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.378 (external, cli)", "0.94.0", "v24.3.0", "MacOS", "arm64")
 }
 
 func TestInsertClaudeMidConversationSystemMessages_FollowsToolResultUserTurn(t *testing.T) {

@@ -49,11 +49,15 @@ func TestXAIChatProxyIdentityHeadersDeriveFromOneConstant(t *testing.T) {
 	}
 	applyXAIChatHeaders(req, auth, "token", false, "")
 
-	if got := req.Header.Get(xaiClientVersionHeader); got != xaiClientVersionValue {
-		t.Fatalf("%s = %q, want %q", xaiClientVersionHeader, got, xaiClientVersionValue)
+	// Identity headers derive from the single live version source production actually
+	// emits (xaiClientVersion() -> dynamic npm value, falling back to
+	// DefaultXAIFallbackClientVersion offline), not the legacy static xaiClientVersionValue pin.
+	wantVersion := xaiClientVersion()
+	if got := req.Header.Get(xaiClientVersionHeader); got != wantVersion {
+		t.Fatalf("%s = %q, want %q", xaiClientVersionHeader, got, wantVersion)
 	}
-	if got, want := req.Header.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersionValue; got != want {
-		t.Fatalf("User-Agent = %q, want %q (must derive from xaiClientVersionValue)", got, want)
+	if got, want := req.Header.Get("User-Agent"), "xai-grok-workspace/"+wantVersion; got != want {
+		t.Fatalf("User-Agent = %q, want %q (must derive from one version source)", got, want)
 	}
 }
 
