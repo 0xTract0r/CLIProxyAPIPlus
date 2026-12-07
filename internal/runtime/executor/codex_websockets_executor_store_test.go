@@ -87,10 +87,18 @@ func TestManagerRegisterExecutor_PreservesSharedWebsocketSessionsAcrossExecutorR
 		newExecutor         func(*config.Config) cliproxyauth.ProviderExecutor
 		newIsolatedExecutor func(*config.Config) cliproxyauth.ProviderExecutor
 		getSession          func(cliproxyauth.ProviderExecutor, string) *codexWebsocketSession
+		// wantIsolatedPhysicalCloses is the expected physical websocket close count
+		// after an isolated-store executor orphans the previous session. The fork's
+		// codex CloseExecutionSession(CloseAll) is a deliberate no-op (protects
+		// in-flight downstream, locked by SessionStoreSurvivesExecutorReplacement), so
+		// codex keeps the orphaned upstream ws (0). XAI retains upstream's
+		// closeAllExecutionSessions("executor_shutdown") close-on-replacement (1).
+		wantIsolatedPhysicalCloses int32
 	}{
 		{
-			name:  "CodexAutoExecutor",
-			store: globalCodexWebsocketSessionStore,
+			name:                       "CodexAutoExecutor",
+			wantIsolatedPhysicalCloses: 0,
+			store:                      globalCodexWebsocketSessionStore,
 			newExecutor: func(cfg *config.Config) cliproxyauth.ProviderExecutor {
 				return NewCodexAutoExecutor(cfg)
 			},
@@ -104,8 +112,9 @@ func TestManagerRegisterExecutor_PreservesSharedWebsocketSessionsAcrossExecutorR
 			},
 		},
 		{
-			name:  "XAIAutoExecutor",
-			store: globalXAIWebsocketSessionStore,
+			name:                       "XAIAutoExecutor",
+			wantIsolatedPhysicalCloses: 1,
+			store:                      globalXAIWebsocketSessionStore,
 			newExecutor: func(cfg *config.Config) cliproxyauth.ProviderExecutor {
 				return NewXAIAutoExecutor(cfg)
 			},
@@ -163,8 +172,8 @@ func TestManagerRegisterExecutor_PreservesSharedWebsocketSessionsAcrossExecutorR
 			}
 
 			manager.RegisterExecutor(tt.newIsolatedExecutor(&config.Config{}))
-			if got := physical.closes.Load(); got != 1 {
-				t.Fatalf("physical websocket closes after isolated executor replacement = %d, want 1", got)
+			if got := physical.closes.Load(); got != tt.wantIsolatedPhysicalCloses {
+				t.Fatalf("physical websocket closes after isolated executor replacement = %d, want %d", got, tt.wantIsolatedPhysicalCloses)
 			}
 		})
 	}
