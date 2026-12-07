@@ -252,8 +252,17 @@ func TestClaudePacingManagerNativeHTTP(t *testing.T) {
 			if entry == "stream-after-admission-deadline" && time.Since(started) < time.Second {
 				t.Fatal("stream fixture did not cross admission deadline")
 			}
-			if sends.Load() != 1 {
-				t.Fatalf("native send count=%d", sends.Load())
+			wantSends := int32(1)
+			if entry == "count" {
+				// v8 count-local: CountTokens on a custom base_url uses local
+				// estimation and never reaches native HTTP (shouldUseClaudeUpstreamTokenCount
+				// routes upstream only for the first-party api.anthropic.com origin). The
+				// warmup pacing gate still governs admission (denied at zero credit above,
+				// admitted here), but no upstream send occurs.
+				wantSends = 0
+			}
+			if sends.Load() != wantSends {
+				t.Fatalf("native send count=%d, want %d", sends.Load(), wantSends)
 			}
 			latest, ok := manager.GetByID(a.ID)
 			if !ok {

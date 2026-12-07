@@ -505,6 +505,22 @@ func TestClaudeHTTPAttemptRealExecutorEntries(t *testing.T) {
 			default:
 				_, err = exec.Execute(ctx, auth, req, opts)
 			}
+			if entry == "count" {
+				// v8 count-local: CountTokens on a custom base_url uses local
+				// estimation (shouldUseClaudeUpstreamTokenCount routes upstream only for
+				// the first-party api.anthropic.com origin), so it issues no upstream
+				// HTTP request and never enters the HTTP attempt gate. The corrupt-response
+				// server (decode-failure variant) is therefore never contacted, so local
+				// estimation still succeeds. This asserts the v8 invariant rather than the
+				// pre-count-local expectation that count ran an HTTP attempt.
+				if err != nil {
+					t.Fatalf("count-local returned error: %v", err)
+				}
+				if sends.Load() != 0 || len(gate.permits) != 0 {
+					t.Fatalf("count-local hit upstream/gate: sends=%d permits=%d", sends.Load(), len(gate.permits))
+				}
+				return
+			}
 			if !invalidCompression && err != nil {
 				t.Fatal(err)
 			}
