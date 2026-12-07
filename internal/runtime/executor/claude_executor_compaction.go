@@ -245,8 +245,19 @@ func claudeCompactionResponsesUsage(payload []byte) (inputTokens, outputTokens, 
 	rawInput := int(usage.Get("input_tokens").Int())
 	outputTokens = int(usage.Get("output_tokens").Int())
 	cacheCreation := int(usage.Get("cache_creation_input_tokens").Int())
-	cachedTokens = int(usage.Get("cache_read_input_tokens").Int())
-	inputTokens = rawInput + cacheCreation + cachedTokens
+	cacheRead := int(usage.Get("cache_read_input_tokens").Int())
+	cachedTokens = cacheRead
+	// The summary response is already translated to the OpenAI Responses shape, where
+	// input_tokens is the folded total and the cache-read count lives under
+	// input_tokens_details.cached_tokens (the Claude-native cache_read_input_tokens is
+	// absent). Fall back to that field for the cached count so the compaction usage
+	// surfaces cache reads instead of reporting 0. Only the Claude-native cacheRead is
+	// added into inputTokens, so the OpenAI-shape path (input_tokens already folded,
+	// cacheRead == 0) is not double-counted.
+	if cachedTokens == 0 {
+		cachedTokens = int(usage.Get("input_tokens_details.cached_tokens").Int())
+	}
+	inputTokens = rawInput + cacheCreation + cacheRead
 	totalTokens = inputTokens + outputTokens
 	return inputTokens, outputTokens, totalTokens, cachedTokens
 }
