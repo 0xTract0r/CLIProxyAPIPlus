@@ -23,6 +23,7 @@ import (
 
 func TestXAISpeechRequestURLStaysOnOfficialAPI(t *testing.T) {
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"auth_kind": "oauth",
 			"base_url":  xaiauth.CLIChatProxyBaseURL,
@@ -37,7 +38,7 @@ func TestXAISpeechRequestURLStaysOnOfficialAPI(t *testing.T) {
 		t.Fatalf("speech URL pinned to CLI chat proxy: %s", got)
 	}
 
-	custom := &cliproxyauth.Auth{Attributes: map[string]string{"base_url": "https://gateway.example/v1"}}
+	custom := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"base_url": "https://gateway.example/v1"}}
 	if got := xaiSpeechRequestURL(custom); got != "https://gateway.example/v1/tts" {
 		t.Fatalf("custom speech URL = %q", got)
 	}
@@ -71,6 +72,7 @@ func TestXAIExecutorExecuteSpeechPostsAudioRequest(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "xai",
 		Attributes: map[string]string{
 			"base_url":  server.URL + "/v1",
@@ -147,6 +149,7 @@ func TestXAIExecutorExecuteSpeechPayloadRulesMatchOpenAIProtocol(t *testing.T) {
 	}}}}
 	exec := NewXAIExecutor(cfg)
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "xai",
 		Attributes: map[string]string{
 			"base_url":  server.URL + "/v1",
@@ -209,6 +212,7 @@ func TestXAIExecutorExecuteSpeechUpstreamErrorScope(t *testing.T) {
 
 			exec := NewXAIExecutor(&config.Config{})
 			auth := &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"base_url":  server.URL + "/v1",
@@ -262,6 +266,7 @@ func newXAISpeechScopeManager(t *testing.T, baseURL string, count int) (*cliprox
 	authIDs := make([]string, 0, count)
 	for i := 0; i < count; i++ {
 		auth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			ID:       uuid.NewString() + "-xai-speech-scope",
 			Provider: "xai",
 			Attributes: map[string]string{

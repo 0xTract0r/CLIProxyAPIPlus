@@ -417,6 +417,7 @@ func TestXAIExecutorExecuteFoldsNamespacesWhenToolsExceed200(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -526,6 +527,7 @@ func TestXAIExecutorExecuteStreamFoldsNamespacesWhenToolsExceed200(t *testing.T)
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -859,6 +861,7 @@ func TestXAIExecutorExecuteAcceptsResponseIncomplete(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -894,6 +897,7 @@ func TestXAIExecutorExecuteStreamAcceptsResponseIncomplete(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -2762,6 +2766,7 @@ func TestXAIExecutorCompactDropsOrphanedImageGenerationToolChoice(t *testing.T) 
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "xai",
 		Attributes: map[string]string{
 			"base_url": server.URL,
@@ -3820,6 +3825,7 @@ func TestXAIExecutorExecuteImagesPayloadDefaultUsesOriginalRequest(t *testing.T)
 	}
 	exec := NewXAIExecutor(cfg)
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -4203,6 +4209,7 @@ func TestXAIExecutorExecuteVideosPublishesFailureUsage(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -4242,6 +4249,7 @@ func TestXAIExecutorExecuteVideosPublishesRequestBuildFailureUsage(t *testing.T)
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": "://invalid"},
 	}
@@ -5079,6 +5087,7 @@ func TestXAIExecutorDeduplicatesToolsAcrossAdditionalTools(t *testing.T) {
 					payload := fmt.Sprintf(`{"model":"grok-4.7","tools":[%s],"input":[{"type":"additional_tools","role":"developer","tools":[%s]},{"role":"user","content":"say hello"}]}`, tc.top, tc.history)
 					exec := NewXAIExecutor(&config.Config{})
 					auth := &cliproxyauth.Auth{
+						ProxyURL:   "direct",
 						Provider:   "xai",
 						Attributes: map[string]string{"base_url": server.URL, "api_key": "fake-token"},
 					}
@@ -5678,6 +5687,7 @@ func TestApplyXAIHeaders_EmptyAPIKey_OmitsAuthorization(t *testing.T) {
 	}
 	req.Header.Set("Authorization", "Bearer preexisting-bearer")
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "xai",
 		Attributes: map[string]string{
 			"auth_kind":           "apikey",
@@ -6518,7 +6528,7 @@ func TestXAIChatBaseURL(t *testing.T) {
 		},
 		{
 			name: "empty base url defaults to official api without using_api",
-			auth: &cliproxyauth.Auth{Provider: "xai"},
+			auth: &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai"},
 			want: xaiauth.DefaultAPIBaseURL,
 		},
 		{
@@ -6653,7 +6663,7 @@ func TestXAICompactBaseURL(t *testing.T) {
 	}{
 		{
 			name: "empty base url defaults to official api",
-			auth: &cliproxyauth.Auth{Provider: "xai"},
+			auth: &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai"},
 			want: xaiauth.DefaultAPIBaseURL,
 		},
 		{
@@ -6826,6 +6836,7 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 
 		apiReq := httptest.NewRequest(http.MethodPost, "https://api.x.ai/v1/responses", nil)
 		apiAuth := &cliproxyauth.Auth{
+			ProxyURL:   "direct",
 			Attributes: map[string]string{"base_url": xaiauth.DefaultAPIBaseURL},
 		}
 		applyXAIChatHeaders(apiReq, apiAuth, "xai-token", true, "conv-1", clientHeaders)
@@ -6835,6 +6846,7 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 
 		customReq := httptest.NewRequest(http.MethodPost, "https://gateway.example.com/responses", nil)
 		customAuth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			Attributes: map[string]string{
 				"base_url":      "https://gateway.example.com/v1",
 				xaiUsingAPIAttr: "false",
@@ -6847,6 +6859,7 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 
 		proxyReq := httptest.NewRequest(http.MethodPost, xaiauth.CLIChatProxyBaseURL+"/responses", nil)
 		proxyAuth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			Attributes: map[string]string{
 				"auth_kind": "oauth",
 				"base_url":  xaiauth.DefaultAPIBaseURL,
@@ -6990,6 +7003,7 @@ func TestXAIExecutorExecuteImagesOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "oauth credential defaults to cli-chat-proxy",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"auth_kind": "oauth",
@@ -7002,6 +7016,7 @@ func TestXAIExecutorExecuteImagesOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "oauth credential with empty base_url defaults to cli-chat-proxy",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"auth_kind": "oauth",
@@ -7013,6 +7028,7 @@ func TestXAIExecutorExecuteImagesOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "api key credential defaults to official api",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"api_key": "xai-api-key",
@@ -7023,6 +7039,7 @@ func TestXAIExecutorExecuteImagesOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "oauth credential with custom base_url honors custom base_url",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"auth_kind": "oauth",
@@ -7077,6 +7094,7 @@ func TestXAIExecutorExecuteVideosOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "oauth credential defaults to cli-chat-proxy",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"auth_kind": "oauth",
@@ -7089,6 +7107,7 @@ func TestXAIExecutorExecuteVideosOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "oauth credential with empty base_url defaults to cli-chat-proxy",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"auth_kind": "oauth",
@@ -7100,6 +7119,7 @@ func TestXAIExecutorExecuteVideosOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "api key credential defaults to official api",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"api_key": "xai-api-key",
@@ -7110,6 +7130,7 @@ func TestXAIExecutorExecuteVideosOAuthBaseURLResolution(t *testing.T) {
 		{
 			name: "oauth credential with custom base_url honors custom base_url",
 			auth: &cliproxyauth.Auth{
+				ProxyURL: "direct",
 				Provider: "xai",
 				Attributes: map[string]string{
 					"auth_kind": "oauth",
@@ -7262,6 +7283,7 @@ func TestXAIExecutorRestoresAliasedWebSearchInStreamAndExecute(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -7464,6 +7486,7 @@ func TestXAIExecutorDoesNotRestoreNamespacedClientfnWebSearch(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -7584,6 +7607,7 @@ func TestXAIExecutorFoldsNamespaceNamedWebSearchWithoutAliasing(t *testing.T) {
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -7654,7 +7678,7 @@ func testApplyPatchResponsesExecutor(t *testing.T, provider string, exec interfa
 				_, _ = fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", `{"type":"response.output_item.done","output_index":0,"item":`+item+`}`, completed)
 			}))
 			defer server.Close()
-			auth := &cliproxyauth.Auth{Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 			req := cliproxyexecutor.Request{Model: model, Payload: request}
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Stream: stream}
 			var output []byte
@@ -7804,7 +7828,7 @@ func TestXAIApplyPatchFoldedNamespaceHTTP(t *testing.T) {
 			}))
 			defer server.Close()
 			exec := NewXAIExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test"}}
+			auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test"}}
 			req := cliproxyexecutor.Request{Model: "grok-4", Payload: request}
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
 			var final, output []byte
@@ -7934,7 +7958,7 @@ func TestXAIApplyPatchDispatcherEvidenceLifecycle(t *testing.T) {
 					declarations = append(declarations, fmt.Sprintf(`{"type":"function","name":"lookup%d","parameters":{"type":"object"}}`, i))
 				}
 				request := []byte(`{"input":[],"tools":[{"type":"function","name":"plain","parameters":{"type":"object"}},{"type":"namespace","name":"n","tools":[` + strings.Join(declarations, ",") + `]}]}`)
-				auth := &cliproxyauth.Auth{Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test", "websockets": "true"}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test", "websockets": "true"}}
 				req := cliproxyexecutor.Request{Model: "grok-4", Payload: request}
 				opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
 				var output, final []byte
@@ -8032,7 +8056,7 @@ func TestApplyPatchResponsesExecutorLocalFailures(t *testing.T) {
 					exec = NewKimiExecutor(&config.Config{})
 					model = "kimi-k2.5"
 				}
-				auth := &cliproxyauth.Auth{ID: "task6-owned", Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "task6-owned", Provider: provider, Attributes: map[string]string{"api_key": "test", "base_url": server.URL}}
 				checkUsage := task6CaptureFailureUsage(t, auth.ID)
 				defer checkUsage()
 				req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"input":[],"tools":[{"type":"custom","name":"apply_patch"}]}`)}
@@ -8095,7 +8119,7 @@ func TestXAIWebsocketUsagePreservesFilteredSearch(t *testing.T) {
 	t.Cleanup(func() { usage.RegisterNamedPlugin(t.Name(), multiProviderNoopUsagePlugin{}) })
 	ctx := usage.WithRequestedModelAlias(cliproxyexecutor.WithDownstreamWebsocket(context.Background()), alias)
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "websockets": "true"}, Metadata: map[string]any{"access_token": "test"}}
+	auth := &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "websockets": "true"}, Metadata: map[string]any{"access_token": "test"}}
 	result, err := exec.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "grok-4.5", Payload: []byte(`{"model":"grok-4.5","input":"search","tools":[{"type":"x_search"}]}`)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, ResponseFormat: sdktranslator.FormatOpenAIResponse, Stream: true})
 	if err != nil {
 		t.Fatal(err)
@@ -8217,6 +8241,7 @@ func TestXAIExecutorExecuteReturnsTerminalStreamFailures(t *testing.T) {
 
 			exec := NewXAIExecutor(&config.Config{})
 			auth := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				Provider:   "xai",
 				Attributes: map[string]string{"base_url": server.URL},
 				Metadata:   map[string]any{"access_token": "xai-token"},
@@ -8290,6 +8315,7 @@ func TestXAIExecutorExecuteEmptyStreamReturns502(t *testing.T) {
 
 			exec := NewXAIExecutor(&config.Config{})
 			auth := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				Provider:   "xai",
 				Attributes: map[string]string{"base_url": server.URL},
 				Metadata:   map[string]any{"access_token": "xai-token"},
@@ -8355,6 +8381,7 @@ func TestXAIExecutorExecuteIncompleteStreamDoesNotCooldownCredential(t *testing.
 
 	authID := "xai-single-cred-issue-7419"
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		ID:         authID,
 		Provider:   "xai",
 		Status:     cliproxyauth.StatusActive,
@@ -8436,6 +8463,7 @@ func TestXAIExecutorExecuteTruncatedCompletedFrameReturnsIncompleteStream(t *tes
 
 	exec := NewXAIExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL:   "direct",
 		Provider:   "xai",
 		Attributes: map[string]string{"base_url": server.URL},
 		Metadata:   map[string]any{"access_token": "xai-token"},
@@ -8522,6 +8550,7 @@ func TestXAIExecutorExecuteCustomApplyPatchEmptyAndIncompleteStreamsDoNotCooldow
 
 			authID := "xai-patch-cooldown-" + tc.name
 			auth := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				ID:         authID,
 				Provider:   "xai",
 				Status:     cliproxyauth.StatusActive,
@@ -8624,6 +8653,7 @@ func TestXAIExecutorPreservesPartialUpstreamBodyOnReadErrorWhenRequestLogDisable
 			ctx := context.WithValue(context.Background(), "gin", ginCtx)
 			exec := NewXAIExecutor(&config.Config{})
 			auth := &cliproxyauth.Auth{
+				ProxyURL:   "direct",
 				Provider:   "xai",
 				Attributes: map[string]string{"base_url": server.URL},
 				Metadata:   map[string]any{"access_token": "test-token"},

@@ -86,6 +86,7 @@ func TestXAIWebsocketMissingRequiredSessionDoesNotMarkUpstreamAttempt(t *testing
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "xai-required-session",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -522,6 +523,7 @@ func TestXAIWebsocketsExecuteStreamRestoresAliasedWebSearch(t *testing.T) {
 
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "xai",
 		Attributes: map[string]string{
 			"base_url":   server.URL,
@@ -615,6 +617,7 @@ func TestXAIWebsocketsExecuteStreamDoesNotRestoreNamespacedClientfnWebSearch(t *
 
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		Provider: "xai",
 		Attributes: map[string]string{
 			"base_url":   server.URL,
@@ -2082,6 +2085,7 @@ func TestXAIWebsocketsCompactionTriggerFreshSessionFallback(t *testing.T) {
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
 	exec.idStore = &xaiWebsocketIDStateStore{sessions: make(map[string]*xaiWebsocketIDState)}
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "xai-auth-compaction-fresh",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -2378,6 +2382,7 @@ func TestXAIWebsockets_KeepalivePingDuringUpload_WithSession(t *testing.T) {
 
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "auth-xai-session-ping",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -2493,6 +2498,7 @@ func TestXAIWebsockets_KeepalivePingDuringUpload_Sessionless(t *testing.T) {
 
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "auth-xai-sessionless-ping",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -2592,7 +2598,7 @@ func TestXAIWebsocketApplyPatchTransport(t *testing.T) {
 				}
 				exec := NewXAIWebsocketsExecutor(cfg)
 				exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
-				auth := &cliproxyauth.Auth{ID: "patch-ws", Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test", "websockets": "true"}}
+				auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "patch-ws", Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test", "websockets": "true"}}
 				ctx := t.Context()
 				if downstreamWS {
 					ctx = cliproxyexecutor.WithDownstreamWebsocket(ctx)
@@ -2664,7 +2670,7 @@ func TestXAIWebsocketApplyPatchIncompleteEOF(t *testing.T) {
 	defer server.Close()
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
-	result, errExecute := exec.ExecuteStream(cliproxyexecutor.WithDownstreamWebsocket(t.Context()), &cliproxyauth.Auth{Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test", "websockets": "true"}}, cliproxyexecutor.Request{Model: "grok-4", Payload: []byte(`{"input":[],"tools":[{"type":"custom","name":"apply_patch"}]}`)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
+	result, errExecute := exec.ExecuteStream(cliproxyexecutor.WithDownstreamWebsocket(t.Context()), &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai", Attributes: map[string]string{"base_url": server.URL, "api_key": "test", "websockets": "true"}}, cliproxyexecutor.Request{Model: "grok-4", Payload: []byte(`{"input":[],"tools":[{"type":"custom","name":"apply_patch"}]}`)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
 	if errExecute != nil {
 		t.Fatal(errExecute)
 	}
@@ -2684,7 +2690,7 @@ func TestXAIWebsocketApplyPatchIncompleteEOF(t *testing.T) {
 
 func TestApplyXAIWebsocketHeaders_UserAgent(t *testing.T) {
 	t.Run("defaults to Grok workspace User-Agent when downstream User-Agent is absent", func(t *testing.T) {
-		headers := applyXAIWebsocketHeaders(context.Background(), nil, &cliproxyauth.Auth{Provider: "xai"}, "token", "sess-1")
+		headers := applyXAIWebsocketHeaders(context.Background(), nil, &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai"}, "token", "sess-1")
 		if got, want := headers.Get("User-Agent"), "xai-grok-workspace/"+xaiClientVersion(); got != want {
 			t.Fatalf("User-Agent = %q, want %q", got, want)
 		}
@@ -2692,7 +2698,7 @@ func TestApplyXAIWebsocketHeaders_UserAgent(t *testing.T) {
 
 	t.Run("forwards downstream User-Agent when provided", func(t *testing.T) {
 		clientHeaders := http.Header{"User-Agent": []string{"ws-downstream-client/1.0"}}
-		headers := applyXAIWebsocketHeaders(context.Background(), nil, &cliproxyauth.Auth{Provider: "xai"}, "token", "sess-1", clientHeaders)
+		headers := applyXAIWebsocketHeaders(context.Background(), nil, &cliproxyauth.Auth{ProxyURL: "direct", Provider: "xai"}, "token", "sess-1", clientHeaders)
 		if got := headers.Get("User-Agent"); got != "ws-downstream-client/1.0" {
 			t.Fatalf("User-Agent = %q, want ws-downstream-client/1.0", got)
 		}
@@ -2701,6 +2707,7 @@ func TestApplyXAIWebsocketHeaders_UserAgent(t *testing.T) {
 	t.Run("custom header:User-Agent overrides downstream User-Agent", func(t *testing.T) {
 		clientHeaders := http.Header{"User-Agent": []string{"ws-downstream-client/1.0"}}
 		auth := &cliproxyauth.Auth{
+			ProxyURL: "direct",
 			Provider: "xai",
 			Attributes: map[string]string{
 				"header:User-Agent": "ws-custom-ua/2.0",
@@ -2750,6 +2757,7 @@ func TestXAIWebsocketReconnectUpgradeRejectionRecordedWhenRequestLogDisabled(t *
 	exec := NewXAIWebsocketsExecutor(&config.Config{})
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "xai-ws-reconnect",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -2838,6 +2846,7 @@ func TestXAIWebsocketReconnectUpgradeRejectionRecordedWhenRequestLogDisabled(t *
 		_, errSub := subExec.ExecuteStream(
 			subCtx,
 			&cliproxyauth.Auth{
+				ProxyURL: "direct",
 				ID:       "xai-ws-transport",
 				Provider: "xai",
 				Attributes: map[string]string{
@@ -2911,6 +2920,7 @@ func TestXAIWebsocketReconnectUpgradeRejectionRecordedWhenRequestLogDisabled(t *
 				_, errInit := initExec.ExecuteStream(
 					initCtx,
 					&cliproxyauth.Auth{
+						ProxyURL: "direct",
 						ID:       "xai-ws-init",
 						Provider: "xai",
 						Attributes: map[string]string{
@@ -2974,6 +2984,7 @@ func TestXAIWebsocketIDStateEvictsEphemeralSessionOnStreamCompletion(t *testing.
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
 	exec.idStore = &xaiWebsocketIDStateStore{sessions: make(map[string]*xaiWebsocketIDState)}
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "xai-auth-ephemeral",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -3019,6 +3030,7 @@ func TestXAIWebsocketIDStateEvictsEphemeralSessionOnEarlyError(t *testing.T) {
 	exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
 	exec.idStore = &xaiWebsocketIDStateStore{sessions: make(map[string]*xaiWebsocketIDState)}
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "xai-auth-ephemeral-err",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -3263,6 +3275,7 @@ func TestXAIWebsocketIDStateConcurrentEphemeralAndPersistentNoRace(t *testing.T)
 	}
 	defer exec.CloseExecutionSession(cliproxyauth.CloseAllExecutionSessionsID)
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "xai-auth-concurrent",
 		Provider: "xai",
 		Attributes: map[string]string{
@@ -3411,6 +3424,7 @@ func TestXAIWebsocketIDStateRetainsExplicitReqMetadataSessionAcrossEphemeralTurn
 	defer exec.CloseExecutionSession(cliproxyauth.CloseAllExecutionSessionsID)
 
 	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
 		ID:       "xai-auth-req-meta",
 		Provider: "xai",
 		Attributes: map[string]string{
