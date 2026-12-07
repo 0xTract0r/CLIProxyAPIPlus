@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,11 +20,20 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
-func claudeIssue7638OAuthAuth(id, token, accountUUID string) *cliproxyauth.Auth {
+// claudeIssue7638OAuthAuth builds an OAuth-style Claude credential pinned to a
+// loopback base_url. Fork Claude serving always routes through the core-managed
+// uTLS fingerprint transport (anti-correlation), which takes priority over an
+// injected context RoundTripper; so issue7638 tests must drive a real dial
+// against a local server (base_url) rather than a context RoundTripper mock —
+// the same convention used across claude_executor_test.go. This does not weaken
+// any advisor-ownership assertion: those operate on the request body the
+// executor emits, independent of the transport.
+func claudeIssue7638OAuthAuth(id, token, accountUUID, baseURL string) *cliproxyauth.Auth {
 	return &cliproxyauth.Auth{ProxyURL: "direct",
-		ID:       id,
-		Provider: "claude",
-		Status:   cliproxyauth.StatusActive,
+		ID:         id,
+		Provider:   "claude",
+		Status:     cliproxyauth.StatusActive,
+		Attributes: map[string]string{"base_url": baseURL},
 		Metadata: map[string]any{
 			"access_token": token,
 			"account_uuid": accountUUID,
@@ -31,22 +41,68 @@ func claudeIssue7638OAuthAuth(id, token, accountUUID string) *cliproxyauth.Auth 
 	}
 }
 
-func claudeIssue7638JSONResponse(req *http.Request, body string) *http.Response {
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Request:    req,
-	}
+// claudeIssue7638Recorded captures one upstream request the local server observed.
+type claudeIssue7638Recorded struct {
+	path       string
+	authHeader string
+	body       []byte
 }
 
-func claudeIssue7638SSEResponse(req *http.Request, events string) *http.Response {
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-		Body:       io.NopCloser(strings.NewReader(events)),
-		Request:    req,
+// claudeIssue7638Upstream is a loopback upstream that records every request and
+// replies via the responder passed to startClaudeIssue7638Upstream. It replaces
+// the former context-RoundTripper mock (see claudeIssue7638OAuthAuth) and is
+// safe to read after the executor call returns via bodies()/records().
+type claudeIssue7638Upstream struct {
+	mu   sync.Mutex
+	reqs []claudeIssue7638Recorded
+}
+
+// startClaudeIssue7638Upstream starts the server. respond(callIdx, rec) returns
+// the HTTP status, Content-Type and body for the 1-based callIdx-th request;
+// an empty Content-Type defaults to application/json and a zero status to 200.
+func startClaudeIssue7638Upstream(t *testing.T, respond func(callIdx int, rec claudeIssue7638Recorded) (int, string, string)) (*claudeIssue7638Upstream, string) {
+	t.Helper()
+	up := &claudeIssue7638Upstream{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		rec := claudeIssue7638Recorded{path: r.URL.Path, authHeader: r.Header.Get("Authorization"), body: body}
+		up.mu.Lock()
+		up.reqs = append(up.reqs, rec)
+		idx := len(up.reqs)
+		up.mu.Unlock()
+		status, contentType, respBody := respond(idx, rec)
+		if contentType == "" {
+			contentType = "application/json"
+		}
+		w.Header().Set("Content-Type", contentType)
+		if status == 0 {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, respBody)
+	}))
+	t.Cleanup(server.Close)
+	return up, server.URL
+}
+
+// bodies returns a copy of each recorded request body, indexed in arrival order.
+func (u *claudeIssue7638Upstream) bodies() [][]byte {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([][]byte, len(u.reqs))
+	for i := range u.reqs {
+		out[i] = u.reqs[i].body
 	}
+	return out
+}
+
+// records returns a copy of every recorded request.
+func (u *claudeIssue7638Upstream) records() []claudeIssue7638Recorded {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]claudeIssue7638Recorded, len(u.reqs))
+	copy(out, u.reqs)
+	return out
 }
 
 func claudeIssue7638AdvisorMintJSON(id, text string) string {
@@ -85,26 +141,21 @@ func TestClaudeIssue7638_ExecuteStripsForeignAdvisorBlocksAndPreservesOwn(t *tes
 	if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 		t.Fatal(errShutdown)
 	}
-	var captured [][]byte
-	callIdx := 0
-	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		body, _ := io.ReadAll(req.Body)
-		captured = append(captured, body)
-		callIdx++
+	upstream, baseURL := startClaudeIssue7638Upstream(t, func(callIdx int, _ claudeIssue7638Recorded) (int, string, string) {
 		switch callIdx {
 		case 1:
-			return claudeIssue7638JSONResponse(req, claudeIssue7638AdvisorMintJSON("srvtoolu_adv_a", "from A")), nil
+			return 0, "", claudeIssue7638AdvisorMintJSON("srvtoolu_adv_a", "from A")
 		case 2:
-			return claudeIssue7638JSONResponse(req, claudeIssue7638AdvisorMintJSON("srvtoolu_adv_b", "from B")), nil
+			return 0, "", claudeIssue7638AdvisorMintJSON("srvtoolu_adv_b", "from B")
 		default:
-			return claudeIssue7638JSONResponse(req, `{"id":"msg_3","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`), nil
+			return 0, "", `{"id":"msg_3","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
 		}
 	})
 
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	ctx := context.Background()
 	exec := NewClaudeExecutor(&config.Config{})
-	authA := claudeIssue7638OAuthAuth("cred-a", "sk-ant-oat-a", "11111111-1111-4111-8111-111111111111")
-	authB := claudeIssue7638OAuthAuth("cred-b", "sk-ant-oat-b", "22222222-2222-4222-8222-222222222222")
+	authA := claudeIssue7638OAuthAuth("cred-a", "sk-ant-oat-a", "11111111-1111-4111-8111-111111111111", baseURL)
+	authB := claudeIssue7638OAuthAuth("cred-b", "sk-ant-oat-b", "22222222-2222-4222-8222-222222222222", baseURL)
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 
 	// Turn 1 on A: mints srvtoolu_adv_a.
@@ -134,6 +185,7 @@ func TestClaudeIssue7638_ExecuteStripsForeignAdvisorBlocksAndPreservesOwn(t *tes
 		t.Fatalf("turn 2 Execute() error = %v", err)
 	}
 
+	captured := upstream.bodies()
 	if strings.Contains(string(captured[1]), "srvtoolu_adv_a") {
 		t.Fatalf("turn 2 sent foreign advisor block srvtoolu_adv_a to cred-b: %s", captured[1])
 	}
@@ -171,6 +223,7 @@ func TestClaudeIssue7638_ExecuteStripsForeignAdvisorBlocksAndPreservesOwn(t *tes
 		t.Fatalf("turn 3 Execute() error = %v", err)
 	}
 
+	captured = upstream.bodies()
 	if strings.Contains(string(captured[2]), "srvtoolu_adv_a") {
 		t.Fatalf("turn 3 sent foreign advisor block srvtoolu_adv_a to cred-b: %s", captured[2])
 	}
@@ -183,29 +236,23 @@ func TestClaudeIssue7638_ExecuteStreamTracksMintedAdvisorAndStripsOnRebind(t *te
 	if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 		t.Fatal(errShutdown)
 	}
-	var captured [][]byte
-	callIdx := 0
-	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		body, _ := io.ReadAll(req.Body)
-		captured = append(captured, body)
-		callIdx++
+	upstream, baseURL := startClaudeIssue7638Upstream(t, func(callIdx int, _ claudeIssue7638Recorded) (int, string, string) {
 		if callIdx == 1 {
-			return claudeIssue7638SSEResponse(req, claudeIssue7638AdvisorMintSSE("srvtoolu_stream_a", "stream from A")), nil
+			return 0, "text/event-stream", claudeIssue7638AdvisorMintSSE("srvtoolu_stream_a", "stream from A")
 		}
-		return claudeIssue7638SSEResponse(req,
-			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s2\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"+
-				"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
-				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"+
-				"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
-				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}\n\n"+
-				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
-		), nil
+		return 0, "text/event-stream",
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s2\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n" +
+				"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n" +
+				"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}\n\n" +
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
 	})
 
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	ctx := context.Background()
 	exec := NewClaudeExecutor(&config.Config{})
-	authA := claudeIssue7638OAuthAuth("cred-stream-a", "sk-ant-oat-sa", "11111111-1111-4111-8111-111111111112")
-	authB := claudeIssue7638OAuthAuth("cred-stream-b", "sk-ant-oat-sb", "22222222-2222-4222-8222-222222222223")
+	authA := claudeIssue7638OAuthAuth("cred-stream-a", "sk-ant-oat-sa", "11111111-1111-4111-8111-111111111112", baseURL)
+	authB := claudeIssue7638OAuthAuth("cred-stream-b", "sk-ant-oat-sb", "22222222-2222-4222-8222-222222222223", baseURL)
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, Stream: true}
 
 	// Turn 1 streaming on A: mints srvtoolu_stream_a.
@@ -255,6 +302,7 @@ func TestClaudeIssue7638_ExecuteStreamTracksMintedAdvisorAndStripsOnRebind(t *te
 		}
 	}
 
+	captured := upstream.bodies()
 	if strings.Contains(string(captured[1]), "srvtoolu_stream_a") {
 		t.Fatalf("turn 2 stream sent foreign advisor block to cred-stream-b: %s", captured[1])
 	}
@@ -271,54 +319,32 @@ func TestClaudeIssue7638_InRequestFailover429StripsForeignAdvisorOnRetry(t *test
 	if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 		t.Fatal(errShutdown)
 	}
-	var mu sync.Mutex
-	var attempts []struct {
-		authHeader string
-		body       []byte
-	}
-	turn := 0
-	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		body, _ := io.ReadAll(req.Body)
-		authHeader := req.Header.Get("Authorization")
-		mu.Lock()
-		attempts = append(attempts, struct {
-			authHeader string
-			body       []byte
-		}{authHeader: authHeader, body: body})
-		turn++
-		cur := turn
-		mu.Unlock()
-		switch cur {
+	upstream, baseURL := startClaudeIssue7638Upstream(t, func(callIdx int, rec claudeIssue7638Recorded) (int, string, string) {
+		switch callIdx {
 		case 1:
 			// Turn 1 on A mints srvtoolu_failover.
-			return claudeIssue7638JSONResponse(req, claudeIssue7638AdvisorMintJSON("srvtoolu_failover", "advice")), nil
+			return 0, "", claudeIssue7638AdvisorMintJSON("srvtoolu_failover", "advice")
 		case 2:
 			// Turn 2 first lands on A, which returns 429 to trigger in-request failover to B.
-			return &http.Response{
-				StatusCode: http.StatusTooManyRequests,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"rate_limit_error","message":"rate limited"}}`)),
-				Request:    req,
-			}, nil
+			return http.StatusTooManyRequests, "", `{"type":"error","error":{"type":"rate_limit_error","message":"rate limited"}}`
 		default:
 			// Retry on B must receive cleaned body without srvtoolu_failover.
-			if strings.Contains(string(body), "srvtoolu_failover") {
-				return &http.Response{
-					StatusCode: http.StatusBadRequest,
-					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"invalid_request_error","message":"Advisor tool result content could not be processed."}}`)),
-					Request:    req,
-				}, nil
+			if strings.Contains(string(rec.body), "srvtoolu_failover") {
+				return http.StatusBadRequest, "", `{"type":"error","error":{"type":"invalid_request_error","message":"Advisor tool result content could not be processed."}}`
 			}
-			return claudeIssue7638JSONResponse(req, `{"id":"msg_ok","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"recovered"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`), nil
+			return 0, "", `{"id":"msg_ok","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"recovered"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
 		}
 	})
 
 	manager := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
 	manager.SetRetryConfig(2, 0, 0)
 	manager.RegisterExecutor(NewClaudeExecutor(&config.Config{}))
-	authA := claudeIssue7638OAuthAuth("cred-issue7638-a", "sk-ant-oat-a", "11111111-1111-4111-8111-111111111111")
-	authB := claudeIssue7638OAuthAuth("cred-issue7638-b", "sk-ant-oat-b", "22222222-2222-4222-8222-222222222222")
+	// plan_type=max admits the Opus route model through the fork subscription gate
+	// in the Manager selection path (direct exec.Execute tests do not need it).
+	authA := claudeIssue7638OAuthAuth("cred-issue7638-a", "sk-ant-oat-a", "11111111-1111-4111-8111-111111111111", baseURL)
+	authA.Attributes["plan_type"] = "max"
+	authB := claudeIssue7638OAuthAuth("cred-issue7638-b", "sk-ant-oat-b", "22222222-2222-4222-8222-222222222222", baseURL)
+	authB.Attributes["plan_type"] = "max"
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(authA.ID, "claude", []*registry.ModelInfo{{ID: "claude-opus-5-5"}})
 	reg.RegisterClient(authB.ID, "claude", []*registry.ModelInfo{{ID: "claude-opus-5-5"}})
@@ -333,7 +359,7 @@ func TestClaudeIssue7638_InRequestFailover429StripsForeignAdvisorOnRetry(t *test
 		t.Fatal(err)
 	}
 
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	ctx := context.Background()
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 
 	// Turn 1: A serves and mints srvtoolu_failover.
@@ -365,8 +391,7 @@ func TestClaudeIssue7638_InRequestFailover429StripsForeignAdvisorOnRetry(t *test
 		t.Fatalf("turn 2 failover manager.Execute() error = %v", err)
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
+	attempts := upstream.records()
 	if len(attempts) != 3 {
 		t.Fatalf("expected 3 upstream attempts (turn1-A, turn2-A-429, turn2-B-200), got %d", len(attempts))
 	}
@@ -392,19 +417,32 @@ func TestClaudeIssue7638_CountTokensAndKVPersistenceAcrossRestart(t *testing.T) 
 		}
 	})
 
+	// FLAGGED — Fork-vs-Upstream, left red pending lead decision. Unlike the other
+	// issue7638 tests (converted to a loopback base_url server), this one asserts on
+	// the upstream count_tokens WIRE body. count_tokens only reaches upstream when
+	// isAnthropicUpstreamBase(base) is true (shouldUseClaudeUpstreamTokenCount); a
+	// local base_url makes count_tokens use a local estimate that never calls the
+	// advisor stripper (stripForeignClaudeAdvisorBlocksDoc is upstream-only in
+	// countTokensUpstream). An api.anthropic.com base, however, forces the fork's
+	// core-managed uTLS fingerprint transport, which takes priority over an injected
+	// context RoundTripper (long-standing fork behavior, identical in a8ac0c20) and
+	// performs a real dial. So the count_tokens upstream wire cannot be captured for a
+	// Claude credential in the fork. Aligning without weakening would require changing
+	// the anti-correlation transport priority (封号面, out of scope for this batch).
 	var captured [][]byte
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(req.Body)
 		captured = append(captured, body)
+		respBody := claudeIssue7638AdvisorMintJSON("srvtoolu_persist", "persisted")
 		if strings.Contains(req.URL.Path, "count_tokens") {
-			return claudeIssue7638JSONResponse(req, `{"input_tokens":42}`), nil
+			respBody = `{"input_tokens":42}`
 		}
-		return claudeIssue7638JSONResponse(req, claudeIssue7638AdvisorMintJSON("srvtoolu_persist", "persisted")), nil
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(respBody)), Request: req}, nil
 	})
-
+	// baseURL="" → defaults to api.anthropic.com so count_tokens takes the upstream path.
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
-	authA := claudeIssue7638OAuthAuth("cred-persist-a", "sk-ant-oat-pa", "11111111-1111-4111-8111-111111111113")
-	authB := claudeIssue7638OAuthAuth("cred-persist-b", "sk-ant-oat-pb", "22222222-2222-4222-8222-222222222224")
+	authA := claudeIssue7638OAuthAuth("cred-persist-a", "sk-ant-oat-pa", "11111111-1111-4111-8111-111111111113", "")
+	authB := claudeIssue7638OAuthAuth("cred-persist-b", "sk-ant-oat-pb", "22222222-2222-4222-8222-222222222224", "")
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 
 	exec1 := NewClaudeExecutor(&config.Config{})
@@ -460,28 +498,18 @@ func TestClaudeIssue7638_AllAdvisorBlockShapesAndRequestFallbackLearning(t *test
 	if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 		t.Fatal(errShutdown)
 	}
-	var captured [][]byte
-	callIdx := 0
-	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		body, _ := io.ReadAll(req.Body)
-		captured = append(captured, body)
-		callIdx++
+	upstream, baseURL := startClaudeIssue7638Upstream(t, func(callIdx int, _ claudeIssue7638Recorded) (int, string, string) {
 		if callIdx == 1 {
 			// Failed 400 on B must NOT record B as the owner of srvtoolu_pre.
-			return &http.Response{
-				StatusCode: http.StatusBadRequest,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"invalid_request_error","message":"Advisor tool result content could not be processed."}}`)),
-				Request:    req,
-			}, nil
+			return http.StatusBadRequest, "", `{"type":"error","error":{"type":"invalid_request_error","message":"Advisor tool result content could not be processed."}}`
 		}
-		return claudeIssue7638JSONResponse(req, `{"id":"msg_ok","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`), nil
+		return 0, "", `{"id":"msg_ok","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
 	})
 
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	ctx := context.Background()
 	exec := NewClaudeExecutor(&config.Config{})
-	authA := claudeIssue7638OAuthAuth("cred-shape-a", "sk-ant-oat-sha", "11111111-1111-4111-8111-111111111114")
-	authB := claudeIssue7638OAuthAuth("cred-shape-b", "sk-ant-oat-shb", "22222222-2222-4222-8222-222222222225")
+	authA := claudeIssue7638OAuthAuth("cred-shape-a", "sk-ant-oat-sha", "11111111-1111-4111-8111-111111111114", baseURL)
+	authB := claudeIssue7638OAuthAuth("cred-shape-b", "sk-ant-oat-shb", "22222222-2222-4222-8222-222222222225", baseURL)
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 
 	payload := []byte(`{
@@ -531,7 +559,7 @@ func TestClaudeIssue7638_AllAdvisorBlockShapesAndRequestFallbackLearning(t *test
 		t.Fatalf("B Execute() error = %v", err)
 	}
 
-	bodyB := string(captured[2])
+	bodyB := string(upstream.bodies()[2])
 	if strings.Contains(bodyB, "srvtoolu_pre") || strings.Contains(bodyB, "enc_redacted") || strings.Contains(bodyB, "enc_obj") || strings.Contains(bodyB, "enc_mixed") {
 		t.Fatalf("B still received foreign advisor blocks: %s", bodyB)
 	}
@@ -546,24 +574,19 @@ func TestClaudeIssue7638_ForAPIKeyAndWithConfigShareAdvisorOwnerStore(t *testing
 	if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 		t.Fatal(errShutdown)
 	}
-	var captured [][]byte
-	callIdx := 0
-	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		body, _ := io.ReadAll(req.Body)
-		captured = append(captured, body)
-		callIdx++
+	upstream, baseURL := startClaudeIssue7638Upstream(t, func(callIdx int, _ claudeIssue7638Recorded) (int, string, string) {
 		if callIdx == 1 {
-			return claudeIssue7638JSONResponse(req, claudeIssue7638AdvisorMintJSON("srvtoolu_shared", "from A")), nil
+			return 0, "", claudeIssue7638AdvisorMintJSON("srvtoolu_shared", "from A")
 		}
-		return claudeIssue7638JSONResponse(req, `{"id":"msg_2","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`), nil
+		return 0, "", `{"id":"msg_2","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
 	})
 
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	ctx := context.Background()
 	base := NewClaudeExecutor(&config.Config{})
 	copyA := base.ForAPIKey().(*ClaudeExecutor)
 	copyB := base.WithConfig(&config.Config{})
-	authA := claudeIssue7638OAuthAuth("cred-share-a", "sk-ant-oat-sha1", "11111111-1111-4111-8111-111111111115")
-	authB := claudeIssue7638OAuthAuth("cred-share-b", "sk-ant-oat-shb1", "22222222-2222-4222-8222-222222222226")
+	authA := claudeIssue7638OAuthAuth("cred-share-a", "sk-ant-oat-sha1", "11111111-1111-4111-8111-111111111115", baseURL)
+	authB := claudeIssue7638OAuthAuth("cred-share-b", "sk-ant-oat-shb1", "22222222-2222-4222-8222-222222222226", baseURL)
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 
 	if _, err := copyA.Execute(ctx, authA, cliproxyexecutor.Request{
@@ -592,6 +615,7 @@ func TestClaudeIssue7638_ForAPIKeyAndWithConfigShareAdvisorOwnerStore(t *testing
 	if _, err := copyB.Execute(ctx, authB, cliproxyexecutor.Request{Model: "claude-opus-5-5", Payload: replay}, opts); err != nil {
 		t.Fatalf("copyB.Execute() error = %v", err)
 	}
+	captured := upstream.bodies()
 	if strings.Contains(string(captured[1]), "srvtoolu_shared") {
 		t.Fatalf("WithConfig/ForAPIKey copies did not share advisor owner store: %s", captured[1])
 	}
@@ -601,16 +625,11 @@ func TestClaudeIssue7638_PayloadRuleRemainsFinalSemanticBarrier(t *testing.T) {
 	if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 		t.Fatal(errShutdown)
 	}
-	var captured [][]byte
-	callIdx := 0
-	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		body, _ := io.ReadAll(req.Body)
-		captured = append(captured, body)
-		callIdx++
+	upstream, baseURL := startClaudeIssue7638Upstream(t, func(callIdx int, _ claudeIssue7638Recorded) (int, string, string) {
 		if callIdx == 1 {
-			return claudeIssue7638JSONResponse(req, claudeIssue7638AdvisorMintJSON("srvtoolu_barrier", "from A")), nil
+			return 0, "", claudeIssue7638AdvisorMintJSON("srvtoolu_barrier", "from A")
 		}
-		return claudeIssue7638JSONResponse(req, `{"id":"msg_2","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`), nil
+		return 0, "", `{"id":"msg_2","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
 	})
 
 	cfg := &config.Config{
@@ -623,10 +642,10 @@ func TestClaudeIssue7638_PayloadRuleRemainsFinalSemanticBarrier(t *testing.T) {
 			},
 		},
 	}
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	ctx := context.Background()
 	exec := NewClaudeExecutor(cfg)
-	authA := claudeIssue7638OAuthAuth("cred-bar-a", "sk-ant-oat-ba", "11111111-1111-4111-8111-111111111116")
-	authB := claudeIssue7638OAuthAuth("cred-bar-b", "sk-ant-oat-bb", "22222222-2222-4222-8222-222222222227")
+	authA := claudeIssue7638OAuthAuth("cred-bar-a", "sk-ant-oat-ba", "11111111-1111-4111-8111-111111111116", baseURL)
+	authB := claudeIssue7638OAuthAuth("cred-bar-b", "sk-ant-oat-bb", "22222222-2222-4222-8222-222222222227", baseURL)
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
 
 	if _, err := exec.Execute(ctx, authA, cliproxyexecutor.Request{
@@ -655,6 +674,7 @@ func TestClaudeIssue7638_PayloadRuleRemainsFinalSemanticBarrier(t *testing.T) {
 	if _, err := exec.Execute(ctx, authB, cliproxyexecutor.Request{Model: "claude-opus-5-5", Payload: replay}, opts); err != nil {
 		t.Fatalf("turn 2 error = %v", err)
 	}
+	captured := upstream.bodies()
 	if strings.Contains(string(captured[1]), "srvtoolu_barrier") {
 		t.Fatalf("foreign advisor block was not stripped: %s", captured[1])
 	}
@@ -673,26 +693,22 @@ func TestClaudeIssue7638_PayloadRuleRemovingUnknownAdvisorDoesNotClaimOwner(t *t
 			if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 				t.Fatal(errShutdown)
 			}
-			var captured [][]byte
-			transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-				body, _ := io.ReadAll(req.Body)
-				captured = append(captured, body)
+			upstream, baseURL := startClaudeIssue7638Upstream(t, func(_ int, _ claudeIssue7638Recorded) (int, string, string) {
 				if stream {
-					return claudeIssue7638SSEResponse(req,
-						"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_f\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"+
-							"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
-							"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"+
-							"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
-							"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}\n\n"+
-							"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
-					), nil
+					return 0, "text/event-stream",
+						"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_f\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n" +
+							"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+							"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n" +
+							"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+							"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}\n\n" +
+							"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
 				}
-				return claudeIssue7638JSONResponse(req, `{"id":"msg_f","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`), nil
+				return 0, "", `{"id":"msg_f","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
 			})
 
-			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
-			authA := claudeIssue7638OAuthAuth("cred-filt-a", "sk-ant-oat-fa", "11111111-1111-4111-8111-111111111117")
-			authB := claudeIssue7638OAuthAuth("cred-filt-b", "sk-ant-oat-fb", "22222222-2222-4222-8222-222222222228")
+			ctx := context.Background()
+			authA := claudeIssue7638OAuthAuth("cred-filt-a", "sk-ant-oat-fa", "11111111-1111-4111-8111-111111111117", baseURL)
+			authB := claudeIssue7638OAuthAuth("cred-filt-b", "sk-ant-oat-fb", "22222222-2222-4222-8222-222222222228", baseURL)
 
 			// Override replaces messages so srvtoolu_filtered never reaches upstream B.
 			overrideCfg := &config.Config{
@@ -753,6 +769,7 @@ func TestClaudeIssue7638_PayloadRuleRemovingUnknownAdvisorDoesNotClaimOwner(t *t
 			// Call 1 on B with payload rule removing srvtoolu_filtered: B succeeds,
 			// but MUST NOT claim ownership of srvtoolu_filtered.
 			runReq(exec, authB)
+			captured := upstream.bodies()
 			if strings.Contains(string(captured[0]), "srvtoolu_filtered") {
 				t.Fatalf("expected payload rule to remove srvtoolu_filtered before upstream B: %s", captured[0])
 			}
@@ -761,6 +778,7 @@ func TestClaudeIssue7638_PayloadRuleRemovingUnknownAdvisorDoesNotClaimOwner(t *t
 			// srvtoolu_filtered must NOT be stripped for A!
 			plainExec := exec.WithConfig(&config.Config{})
 			runReq(plainExec, authA)
+			captured = upstream.bodies()
 			if !strings.Contains(string(captured[1]), "srvtoolu_filtered") {
 				t.Fatalf("cred-filt-a had srvtoolu_filtered stripped because cred-filt-b falsely claimed ownership after payload removal: %s", captured[1])
 			}
