@@ -466,8 +466,27 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		stages.ObserveRead(started, event.arrival, event.readDuration, event.err != nil)
 		return event
 	}
+	// StreamBootstrapBuffering defaults to false. When enabled the bootstrap window must start
+	// before the httpFallback probe below reads the first frame: the probe blocks on that read,
+	// so a first-frame overload/error that only arrives after the window has elapsed must still be
+	// recognized as past-timeout and delivered in-stream rather than failed over. Setting the
+	// start after the probe left the probe's own wait untimed, so a late first frame was processed
+	// with timeSinceStart ~= 0 (failover) instead of counting against the timeout.
+	buffering := e.cfg != nil && e.cfg.Codex.StreamBootstrapBuffering
+	var bootstrapTimeout time.Duration
+	var bootstrapStart time.Time
+	var exhaustionLogged bool
+	if buffering {
+		bootstrapTimeout = e.cfg.Codex.StreamBootstrapTimeoutDuration()
+		bootstrapStart = nowCodexBootstrap()
+	}
+
 	// Fork httpFallback probe runs first: read one frame to detect a 1009 too-big so the HTTP
 	// fallback can take over. On success the frame is stashed in firstRead for the goroutine.
+	// The bootstrap loop below consumes firstRead before reading readCh again (same pattern as the
+	// non-buffering goroutine), so the two never pre-read readCh out of order. Previously buffering
+	// was skipped whenever the probe ran (firstRead != nil), which disabled overload/capacity
+	// fail-over on the production default path (httpFallback is allowed for most requests).
 	var firstRead *codexWebsocketRead
 	if httpFallbackAllowed {
 		event := readMain()
@@ -492,21 +511,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		}
 		firstRead = &event
 		httpFallbackAllowed = false
-	}
-
-	// StreamBootstrapBuffering defaults to false. The fork httpFallback probe above may have
-	// already consumed the first frame into firstRead; the bootstrap loop below consumes
-	// firstRead before reading readCh again (same pattern as the non-buffering goroutine), so
-	// the two never pre-read readCh out of order. Previously buffering was skipped whenever the
-	// probe ran (firstRead != nil), which disabled overload/capacity fail-over on the production
-	// default path (httpFallback is allowed for most requests) — a regression the loop now avoids.
-	buffering := e.cfg != nil && e.cfg.Codex.StreamBootstrapBuffering
-	var bootstrapTimeout time.Duration
-	var bootstrapStart time.Time
-	var exhaustionLogged bool
-	if buffering {
-		bootstrapTimeout = e.cfg.Codex.StreamBootstrapTimeoutDuration()
-		bootstrapStart = nowCodexBootstrap()
 	}
 
 	claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
