@@ -1530,7 +1530,20 @@ func applyClaudeHeadersWithNativeProfile(
 	r.Header.Set("Content-Type", "application/json")
 
 	stabilizeDeviceProfile := helps.ClaudeDeviceProfileStabilizationEnabled(cfg)
-	var deviceProfile helps.ClaudeDeviceProfile
+	// fork(anticorr) unconditional device-profile observation: resolve (and thereby record)
+	// the per-request device-profile observation EXACTLY ONCE, unconditionally, regardless of
+	// stabilize mode or which header branch runs below — restoring the a8ac0c20 top-of-function
+	// resolveClaudeDeviceProfileForRequest (applyClaudeHeaders a8:522).
+	// resolveClaudeDeviceProfileForRequest memoizes a single resolution into the gin-context, so
+	// every later branch and the cloaked billing cc_version (resolveClaudeBillingVersion) reuse
+	// this same resolution and never add a second observation (ResolveClaudeDeviceProfile records
+	// at most one observation per resolve). The v8 per-branch restructure dropped this top call:
+	// the legacy (stabilize=off), explicit-never, and non-structured caller-owned paths only set
+	// headers via ApplyClaudeLegacyDeviceHeaders and never recorded, so a genuine client's version
+	// silently never entered the per-account observed high-water on those paths. The confirmed /
+	// unconfirmed stabilize branches below REUSE this resolution (never re-resolve raw) so the
+	// count stays exactly one.
+	deviceProfile := resolveClaudeDeviceProfileForRequest(r.Context(), auth, apiKey, incomingHeaders, cfg)
 
 	incomingBetas := strings.TrimSpace(strings.Join(helps.HeaderValuesCaseInsensitive(incomingHeaders, "Anthropic-Beta"), ","))
 	countTokens := r.URL != nil && strings.HasSuffix(r.URL.Path, "/count_tokens")
@@ -2036,11 +2049,12 @@ func applyClaudeHeadersWithNativeProfile(
 		helps.ApplyClaudeLegacyDeviceHeaders(r, incomingHeaders, cfg, true, true)
 	} else if stabilizeDeviceProfile {
 		if confirmedClaudeCode {
-			var errDeviceProfile error
-			deviceProfile, errDeviceProfile = helps.ResolveClaudeDeviceProfileRequired(r.Context(), auth, apiKey, incomingHeaders, cfg)
-			if errDeviceProfile != nil {
-				return errDeviceProfile
-			}
+			// fork(anticorr) unconditional device-profile observation: reuse the single
+			// top-of-function resolution (the memoized resolveClaudeDeviceProfileForRequest above)
+			// instead of a second RAW ResolveClaudeDeviceProfileRequired. The raw call bypasses the
+			// gin-context memo and would record the observation a SECOND time (double-count) now
+			// that the unconditional top resolve is restored; the resolved profile is identical
+			// (same auth/apiKey/incomingHeaders/cfg), so the emitted headers are unchanged.
 			// Confirmed native clients keep the stabilized high-water device-profile
 			// version/platform plus their own (ordered) request-extension fields, which
 			// ApplyClaudeDeviceProfileHeaders merges from the inbound UA.
