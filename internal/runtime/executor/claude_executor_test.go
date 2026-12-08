@@ -1171,8 +1171,21 @@ func TestClaudeExecutor_ConfirmedNewerPatchClaudeCodeRequestPreservesInteractive
 	if got := ojson.GetBytes(seenBody, "system.#").Int(); got != 1 {
 		t.Fatalf("system block count = %d, want 1", got)
 	}
-	if got := ojson.GetBytes(seenBody, "metadata.user_id").String(); got != userID {
-		t.Fatalf("metadata.user_id = %q, want preserved %q", got, userID)
+	// fork(anticorr) align: the account-scoped synthetic device_id (SyntheticDeviceID)
+	// is rewritten into metadata.user_id on EVERY claude serving request, including a
+	// confirmed native claude-cli client — the unconditional a8ac0c20 invariant restored
+	// in claude_executor_cloaking.go applyCloakingInternalDoc (F1 block, runs before the
+	// ShouldCloak gate). A confirmed newer-patch client therefore keeps its native UA /
+	// system block / Anthropic-Beta (the #5820 intent asserted above) but its raw device_id
+	// is replaced by the per-account synthetic value; only account_uuid and session_id are
+	// preserved. This test was imported verbatim from upstream #5820 (commit 83a4913aa,
+	// absent at a8ac0c20, which has no synthetic-device_id feature), so its original
+	// raw-device_id pass-through assertion would silently mask a loss of the device_id
+	// anti-correlation rewrite. Assert the synthetic value instead.
+	syntheticDeviceID := helps.SyntheticDeviceID("", auth, "")
+	wantUserID := `{"device_id":"` + syntheticDeviceID + `","account_uuid":"","session_id":"` + sessionID + `"}`
+	if got := ojson.GetBytes(seenBody, "metadata.user_id").String(); got != wantUserID {
+		t.Fatalf("metadata.user_id = %q, want synthetic device_id %q", got, wantUserID)
 	}
 	if got := seenHeaders.Get("Anthropic-Beta"); got != incoming.Get("Anthropic-Beta") {
 		t.Fatalf("Anthropic-Beta = %q, want preserved %q", got, incoming.Get("Anthropic-Beta"))
