@@ -580,3 +580,19 @@ codex-client-catalog	non-template-supported-in-api-regression	symbol	^func TestC
 反关联-自动隔离	终态未授权不被quarantine吞没-并发回归	symbol	^func TestManager_ConcurrentUnauthorized_BarrierExecutionPreservesTerminalState\(	sdk/cliproxy/auth/conductor_unauthorized_refresh_test.go
 反关联-Claude-serving头	gin-context UA 在 wire-policy 解析前回填(a8:520 gin-at-top 恢复)	pattern	fork\(anticorr\) gin-at-top	internal/runtime/executor/claude_executor_request.go
 反关联-Claude设备画像	每请求无条件单次设备画像观测记录(a8:522 顶部 resolve 恢复)	pattern	fork\(anticorr\) unconditional device-profile observation	internal/runtime/executor/claude_executor_request.go
+
+# === v8生产优先重建:transport瞬态重试+count高水位回归修复存活锚点(本批次) ===
+# 背景:v8 send-boundary refactor(doClaudeUpstreamRequest)丢了 a8ac0c20 的瞬态代理
+#   transport 重试与 502 映射;count_tokens 本地估算路径丢了设备高水位观测+持久化。
+#   均为 a8 过 v8 挂的真回归,已恢复接线。以下 anchor 防上游同步再次静默删除。
+反关联-设备高水位	persistClaudeDeviceHighWater符号	symbol	^func \(e \*ClaudeExecutor\) persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor.go
+反关联-设备高水位	persistClaudeDeviceHighWater@execute	pattern	e\.persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor_execute.go
+反关联-设备高水位	persistClaudeDeviceHighWater@stream	pattern	e\.persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor_stream.go
+反关联-设备高水位	persistClaudeDeviceHighWater@count_tokens	pattern	e\.persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor_tokens.go
+反关联-设备高水位	count本地估算设备观测回钉(本批恢复)	pattern	helps\.ResolveClaudeDeviceProfile\(auth, apiKey, opts\.Headers, e\.cfg\)	internal/runtime/executor/claude_executor_tokens.go
+transport-瞬态代理重试	isRetryableClaudeProxyTransportError分类器	symbol	^func isRetryableClaudeProxyTransportError\(	internal/runtime/executor/claude_transport_retry.go
+transport-瞬态代理重试	发送边界重试接线(本批恢复)	pattern	shouldRetryClaudeTransportError\(ctx, req, err, attempt\)	internal/runtime/executor/claude_executor_request.go
+transport-瞬态代理重试	刷新路径重试接线	pattern	shouldRetryClaudeTransportError\(ctx, req, err, attempt\)	internal/runtime/executor/claude_transport_retry.go
+transport-瞬态代理重试	claudeUpstreamTransportError-502映射符号	symbol	^func claudeUpstreamTransportError\(	internal/runtime/executor/claude_executor.go
+transport-瞬态代理重试	502映射接线@execute(本批恢复)	pattern	claudeUpstreamTransportError\(err\)	internal/runtime/executor/claude_executor_execute.go
+transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claudeUpstreamTransportError\(err\)	internal/runtime/executor/claude_executor_stream.go
