@@ -129,10 +129,23 @@ func (o *CodexAuth) GenerateSIWCReauthURL(clientID, state, nonce, deviceID, redi
 
 func (o *CodexAuth) requestSIWCToken(ctx context.Context, form url.Values, clientID, deviceID string, requireIDToken bool) (result *CodexSIWCTokenData, errResult error) {
 	stage := "request-create"
+	var responseStatus int
 	defer func() {
-		if form.Get("grant_type") == "refresh_token" && errResult != nil && !isNonRetryableRefreshErr(errResult) && !IsRefreshPreSendError(errResult) && !IsRefreshOutcomeUnknown(errResult) {
-			errResult = &RefreshOutcomeUnknownError{Stage: stage, Cause: errResult}
+		if form.Get("grant_type") != "refresh_token" || errResult == nil {
+			return
 		}
+		if isNonRetryableRefreshErr(errResult) || IsRefreshPreSendError(errResult) || IsRefreshOutcomeUnknown(errResult) {
+			return
+		}
+		// A readable non-2xx client rejection (definitive, e.g. 400 invalid_grant) is
+		// not ambiguous: keep its upstream detail (status, request-id, body) so callers
+		// can correlate the failure instead of masking it as an unknown outcome. Only
+		// the ambiguous response stages (read / decode) and ambiguous statuses
+		// (408 / 429 / 5xx) become unknown to block replay of a possibly consumed grant.
+		if stage == "response-status" && !isAmbiguousRefreshStatus(responseStatus) {
+			return
+		}
+		errResult = &RefreshOutcomeUnknownError{Stage: stage, Cause: errResult}
 	}()
 	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, siwcTokenEndpointURL, strings.NewReader(form.Encode()))
 	if errReq != nil {
@@ -167,6 +180,7 @@ func (o *CodexAuth) requestSIWCToken(ctx context.Context, form url.Values, clien
 	}
 	if resp.StatusCode != http.StatusOK {
 		stage = "response-status"
+		responseStatus = resp.StatusCode
 		if requestID := strings.TrimSpace(resp.Header.Get("x-request-id")); requestID != "" {
 			return nil, fmt.Errorf("OpenAI OAuth token request failed (%d, request_id=%q): %s", resp.StatusCode, requestID, strings.TrimSpace(string(body)))
 		}

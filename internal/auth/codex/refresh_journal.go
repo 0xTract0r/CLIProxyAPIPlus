@@ -183,7 +183,7 @@ func journalRefresh[T any](ctx context.Context, journal RefreshJournal, clientID
 	value, errRun := run()
 	completeCtx, cancelComplete := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
 	defer cancelComplete()
-	if errRun != nil && IsRefreshPreSendError(errRun) {
+	if errRun != nil && (IsRefreshPreSendError(errRun) || isReleasableRefreshRejection(errRun)) {
 		if errRelease := journal.RefreshRelease(completeCtx, key); errRelease != nil {
 			return zero, errors.Join(errRun, &RefreshOutcomeUnknownError{Stage: "claim-release", Cause: errRelease})
 		}
@@ -336,6 +336,31 @@ func (r *refreshBodyReadTracker) Close() error {
 	return r.body.Close()
 }
 
+// isReleasableRefreshRejection reports a definitive, non-retryable grant rejection
+// (e.g. refresh_token_reused / "already been used"). The grant was clearly rejected
+// by the server rather than consumed-and-rotated, so there is no ambiguous outcome to
+// guard against: release the claim instead of journaling a replay-blocking receipt.
+// This preserves the original upstream message (pre-journal / a8 behavior) and lets a
+// later attempt with the same already-dead grant re-send harmlessly. Ambiguous
+// outcomes (unknown) and pre-send failures are handled separately; retryable
+// rejections still journal a receipt so an in-loop retry cannot replay the grant.
+func isReleasableRefreshRejection(err error) bool {
+	return err != nil && !IsRefreshOutcomeUnknown(err) && !IsRefreshPreSendError(err) && isNonRetryableRefreshErr(err)
+}
+
+// isAmbiguousRefreshStatus reports whether a non-2xx refresh response status leaves the
+// grant outcome uncertain (the grant may have been consumed server-side) rather than
+// being a definitive client rejection. 3xx redirects are classified earlier in
+// doRefreshRequest; request timeout (408), rate limiting (429) and all 5xx server
+// errors are treated as ambiguous so the credential is preserved as unknown.
+func isAmbiguousRefreshStatus(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	}
+	return status >= 500
+}
+
 func isTypedPreConnectRefreshError(err error) bool {
 	if err == nil {
 		return false
@@ -382,6 +407,18 @@ func (o *CodexAuth) doRefreshRequest(req *http.Request) (*http.Response, error) 
 			return nil, &RefreshPreSendError{Stage: "connect", Cause: errDo}
 		}
 		return nil, &RefreshOutcomeUnknownError{Stage: "transport", Cause: errDo}
+	}
+	// A 3xx redirect response to the POST refresh is an ambiguous outcome, not a
+	// replayable rejection: the grant bytes were already sent and the server neither
+	// rotated tokens nor clearly rejected the grant, so the refresh may already have
+	// been consumed server-side. CheckRedirect above stops net/http from silently
+	// replaying the POST body to the redirect target; classify the surfaced redirect
+	// as unknown so journalRefresh records a stage (not a rejection) and never replays
+	// a possibly consumed grant. The redirect target is not exposed in the message.
+	if resp != nil && resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		locationPresent := strings.TrimSpace(resp.Header.Get("Location")) != ""
+		_ = resp.Body.Close()
+		return nil, &RefreshOutcomeUnknownError{Stage: "redirect", Cause: fmt.Errorf("token refresh redirected: status=%d location_present=%t", resp.StatusCode, locationPresent)}
 	}
 	return resp, nil
 }
