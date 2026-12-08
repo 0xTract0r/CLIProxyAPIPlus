@@ -61,6 +61,21 @@ func TestWebsocketCompressionRoundTrip(t *testing.T) {
 			{name: "disabled", cfg: &config.Config{Codex: config.CodexConfig{WebsocketCompression: &disabled}}},
 		} {
 			t.Run(provider+"/"+tc.name, func(t *testing.T) {
+				// fork(anticorr): the codex executor negotiates permessage-deflate (so
+				// inbound frames MAY be compressed) but deliberately disables WRITE
+				// compression (EnableWriteCompression(false)) to avoid the deflate
+				// flate-tail fingerprint, so every codex OUTBOUND frame is uncompressed
+				// (RSV1=0) regardless of config. a8ac0c20 sent the same uncompressed
+				// bytes. The compression round-trip feature was adopted from upstream,
+				// which expects codex to also write-compress; the fork keeps codex
+				// write-compression off on purpose, so the codex outbound-RSV1
+				// expectation is forced to false here rather than letting codex compress.
+				// (Whether real codex-rs write-compresses on the wire is a deferred
+				// real-machine fidelity question.) The xai executor still honors config.
+				want := tc.want
+				if provider == "codex" {
+					want = false
+				}
 				firstByte := make(chan byte, 1)
 				serverErr := make(chan error, 1)
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -123,8 +138,8 @@ func TestWebsocketCompressionRoundTrip(t *testing.T) {
 				if errServer := <-serverErr; errServer != nil {
 					t.Fatal(errServer)
 				}
-				if got := (<-firstByte)&0x40 != 0; got != tc.want {
-					t.Fatalf("frame RSV1 = %v, want %v", got, tc.want)
+				if got := (<-firstByte)&0x40 != 0; got != want {
+					t.Fatalf("frame RSV1 = %v, want %v", got, want)
 				}
 			})
 		}
