@@ -4993,6 +4993,15 @@ func TestEnforceCacheControlLimit_ToolOnlyPayloadStillRespectsLimit(t *testing.T
 	}
 }
 
+// FLAGGED — Fork-vs-v8 count-local, left red pending lead decision. This asserts
+// the count_tokens UPSTREAM wire (seenBody) carries the cache-control enforcement
+// for a custom base_url (server.URL). count_tokens only reaches upstream when
+// isAnthropicUpstreamBase is true (shouldUseClaudeUpstreamTokenCount); a custom
+// base_url takes the local-estimate path that sends nothing upstream, so seenBody
+// stays empty ("expected count_tokens request body to be captured"). This is the
+// deliberate v8 "keep custom token counts local" decision (3e70208d4); a8ac0c20
+// passed because it had no count-local routing. Not aligned/weakened — the upstream
+// cache-control enforcement it guards has no local-estimate equivalent to re-point at.
 func TestClaudeExecutor_CountTokens_AppliesCacheControlGuards(t *testing.T) {
 	var seenBody []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -13471,6 +13480,15 @@ func TestApplyClaudeToolPrefix_NestedToolReference(t *testing.T) {
 	}
 }
 
+// FLAGGED — Fork-vs-v8 count-local, left red pending lead decision. The shared
+// testClaudeExecutorInvalidCompressedErrorBody fixture drives a custom base_url and
+// asserts the UPSTREAM error-body gzip-decode path ("expected error got nil"). The
+// Execute/ExecuteStream variants pass because they always send upstream; count_tokens
+// only reaches upstream when isAnthropicUpstreamBase is true
+// (shouldUseClaudeUpstreamTokenCount), so a custom base_url uses the local estimate
+// that never hits the upstream decode path and returns a count with no error. This is
+// the deliberate v8 "keep custom token counts local" decision (3e70208d4); a8ac0c20
+// passed before count-local existed. Not fixed to avoid reverting the routing decision.
 func TestClaudeExecutor_CountTokens_InvalidGzipErrorBodyReturnsDecodeMessage(t *testing.T) {
 	testClaudeExecutorInvalidCompressedErrorBody(t, func(executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error {
 		_, err := executor.CountTokens(context.Background(), auth, cliproxyexecutor.Request{
@@ -13481,6 +13499,15 @@ func TestClaudeExecutor_CountTokens_InvalidGzipErrorBodyReturnsDecodeMessage(t *
 	})
 }
 
+// FLAGGED — Fork-vs-v8 count-local, left red pending lead decision. This asserts the
+// count_tokens UPSTREAM wire (seenBody) strips the OpenAI encrypted-thinking block for
+// a custom base_url (server.URL). The Execute/ExecuteStream variants pass (they always
+// send upstream); count_tokens only reaches upstream when isAnthropicUpstreamBase is
+// true (shouldUseClaudeUpstreamTokenCount), so a custom base_url takes the local
+// estimate that sends nothing upstream and seenBody stays empty ("expected request body
+// to be captured"). Deliberate v8 "keep custom token counts local" decision (3e70208d4);
+// a8ac0c20 passed before count-local existed. The strip-before-upstream guard has no
+// local-estimate equivalent, so it is left red rather than aligned/weakened.
 func TestClaudeExecutor_CountTokensStripsOpenAIEncryptedThinkingBeforeUpstream(t *testing.T) {
 	var seenBody []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

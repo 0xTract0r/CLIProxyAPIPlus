@@ -123,6 +123,16 @@ func TestClaudeExecutor_ExecuteStream_RetriesTransientProxyTransportErrorBeforeF
 	}
 }
 
+// FLAGGED — Fork-vs-v8 count-local, left red pending lead decision. Unlike the
+// Execute/ExecuteStream retry tests (fixed by folding the transient-transport
+// retry back into the send boundary), this asserts the count_tokens UPSTREAM
+// retry for a custom base_url ("http://claude.test"). count_tokens only reaches
+// upstream when isAnthropicUpstreamBase is true (shouldUseClaudeUpstreamTokenCount);
+// a custom base_url takes the local-estimate path that never sends an upstream
+// request, so the injected RoundTripper is called 0 times (want 2). This is the
+// deliberate v8 "keep custom token counts local" decision (3e70208d4), not a
+// transport-retry wiring regression — a8ac0c20 passed because it had no count-local
+// routing. Not fixed to avoid reverting a deliberate routing decision.
 func TestClaudeExecutor_CountTokens_RetriesTransientProxyTransportError(t *testing.T) {
 	disableClaudeTransportRetryBackoff(t)
 
