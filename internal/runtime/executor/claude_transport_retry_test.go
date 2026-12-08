@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -123,16 +124,13 @@ func TestClaudeExecutor_ExecuteStream_RetriesTransientProxyTransportErrorBeforeF
 	}
 }
 
-// FLAGGED — Fork-vs-v8 count-local, left red pending lead decision. Unlike the
-// Execute/ExecuteStream retry tests (fixed by folding the transient-transport
-// retry back into the send boundary), this asserts the count_tokens UPSTREAM
-// retry for a custom base_url ("http://claude.test"). count_tokens only reaches
-// upstream when isAnthropicUpstreamBase is true (shouldUseClaudeUpstreamTokenCount);
-// a custom base_url takes the local-estimate path that never sends an upstream
-// request, so the injected RoundTripper is called 0 times (want 2). This is the
-// deliberate v8 "keep custom token counts local" decision (3e70208d4), not a
-// transport-retry wiring regression — a8ac0c20 passed because it had no count-local
-// routing. Not fixed to avoid reverting a deliberate routing decision.
+// The count_tokens UPSTREAM transient-transport retry (the same send-boundary retry the
+// Execute/ExecuteStream variants exercise) only runs on the upstream count path, which
+// count_tokens reaches only for a first-party api.anthropic.com base
+// (shouldUseClaudeUpstreamTokenCount) — a custom base takes the local estimate that
+// never dials. Use the Anthropic base + the test-only serving override so the injected
+// RoundTripper is the upstream transport and the retry is exercised; production never
+// sets the override key, so the uTLS ClientHello/JA3 stays byte-for-byte unchanged.
 func TestClaudeExecutor_CountTokens_RetriesTransientProxyTransportError(t *testing.T) {
 	disableClaudeTransportRetryBackoff(t)
 
@@ -146,8 +144,17 @@ func TestClaudeExecutor_CountTokens_RetriesTransientProxyTransportError(t *testi
 		return claudeRetryResponse(req, http.StatusOK, `{"input_tokens":7}`), nil
 	})
 
+	// base_url empty → defaults to api.anthropic.com so count_tokens takes the upstream path.
+	auth := &cliproxyauth.Auth{ProxyURL: "direct",
+		Provider: "claude-test",
+		Attributes: map[string]string{
+			"api_key": "test-api-key",
+		},
+	}
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt)), http.RoundTripper(rt))
+
 	exec := NewClaudeExecutor(&config.Config{})
-	_, err := exec.CountTokens(claudeRetryContext(rt), claudeRetryAuth(), claudeRetryRequest(), claudeRetryOptions())
+	_, err := exec.CountTokens(ctx, auth, claudeRetryRequest(), claudeRetryOptions())
 	if err != nil {
 		t.Fatalf("CountTokens() error = %v", err)
 	}

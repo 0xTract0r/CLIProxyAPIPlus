@@ -4617,21 +4617,39 @@ func TestClaudeExecutorStream_RewritesStaleBillingVersionToStabilizedUserAgent(t
 	}
 }
 
-func TestClaudeExecutorCountTokens_AlignsBillingVersionWithStabilizedUserAgent(t *testing.T) {
+func TestClaudeExecutorCountTokens_StabilizesUserAgentWithoutBillingSystemBlock(t *testing.T) {
 	resetClaudeDeviceProfileCache()
 	stabilize := true
 
+	// Two invariants on the first-party count_tokens upstream path:
+	//   1. the on-wire User-Agent is stabilized to the incoming client version (the
+	//      half of the billing↔UA self-consistency that count genuinely enforces), and
+	//   2. the request body carries NO system field — v8 count_tokens matches the
+	//      measured Claude Code 2.1.220 shape (model/messages/tools only), so unlike the
+	//      Messages path it never installs the CPA x-anthropic-billing-header system
+	//      block. (Pinned by TestClaudeExecutor_CountTokensCloakMatchesMeasuredDirectAnthropicShape.)
+	//
+	// This replaces the former a8-era assertion that count_tokens injected a billing
+	// header with cc_version == UA. That behavior was deliberately removed: emitting a
+	// billing header on count would deviate from the real client (a fingerprint tell).
+	// The billing cc_version == UA self-consistency is still fully guarded on the
+	// Messages path (TestClaudeExecutorStream_AlignsBillingVersionWithStabilizedUserAgent
+	// and TestClaudeExecutor_AlignsBillingVersionWithSavedManagedUserAgent), so dropping
+	// the body-billing assertion here does not weaken the ban-surface invariant.
+	//
+	// count_tokens only reaches upstream for a first-party api.anthropic.com base
+	// (shouldUseClaudeUpstreamTokenCount); route through the test-only serving override
+	// so the upstream wire is captured without a dial — production never sets the
+	// override key, so the uTLS ClientHello/JA3 stays byte-for-byte unchanged.
 	var captured capturedRequestForBilling
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(req.Body)
 		captured = capturedRequestForBilling{
 			body:      bytes.Clone(body),
-			userAgent: r.Header.Get("User-Agent"),
+			userAgent: req.Header.Get("User-Agent"),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"input_tokens":1}`))
-	}))
-	defer server.Close()
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"input_tokens":1}`)), Request: req}, nil
+	})
 
 	executor := NewClaudeExecutor(&config.Config{
 		ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{
@@ -4643,20 +4661,20 @@ func TestClaudeExecutorCountTokens_AlignsBillingVersionWithStabilizedUserAgent(t
 			StabilizeDeviceProfile: &stabilize,
 		},
 	})
+	// base_url empty → defaults to api.anthropic.com so count_tokens takes the upstream path.
 	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-billing-count",
 		Attributes: map[string]string{
-			"api_key":  "sk-ant-oat-test",
-			"base_url": server.URL,
+			"api_key": "sk-ant-oat-test",
 		},
 	}
-	ctx := contextWithGinHeaders(map[string]string{
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(contextWithGinHeaders(map[string]string{
 		"User-Agent":                  "claude-cli/2.1.82 (external, cli)",
 		"X-Stainless-Package-Version": "0.81.0",
 		"X-Stainless-Runtime-Version": "v24.6.0",
 		"X-Stainless-Os":              "Linux",
 		"X-Stainless-Arch":            "x64",
-	})
+	}), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 
 	_, err := executor.CountTokens(ctx, auth, cliproxyexecutor.Request{
@@ -4669,26 +4687,44 @@ func TestClaudeExecutorCountTokens_AlignsBillingVersionWithStabilizedUserAgent(t
 	if captured.userAgent != "claude-cli/2.1.82 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want stabilized incoming version", captured.userAgent)
 	}
-	if got := billingVersionFromBody(t, captured.body); got != "2.1.82" {
-		t.Fatalf("billing cc_version = %q, want %q", got, "2.1.82")
+	if got := ojson.GetBytes(captured.body, "system"); got.Exists() {
+		t.Fatalf("count_tokens system = %s, want absent (measured Claude Code shape, no CPA billing header on count)", got.Raw)
 	}
 }
 
-func TestClaudeExecutorCountTokens_RewritesStaleBillingVersionToStabilizedUserAgent(t *testing.T) {
+func TestClaudeExecutorCountTokens_DropsCallerBillingHeaderFromMeasuredSystemShape(t *testing.T) {
 	resetClaudeDeviceProfileCache()
 	stabilize := true
 
+	// A caller plants a stale fake billing header (cc_version=2.1.63.abc) in its own
+	// system block. On the first-party count_tokens upstream path v8 keeps the measured
+	// Claude Code 2.1.220 shape (no top-level system field) and recognizes the caller's
+	// x-anthropic-billing-header-shaped block as a billing header (extractClaudeBillingTagsDoc
+	// consumes its tags), so it is NOT forwarded to Anthropic: the caller cannot spoof a
+	// billing fingerprint on count. The on-wire User-Agent is still stabilized to the
+	// incoming client version.
+	//
+	// This replaces the former a8-era assertion that count_tokens rewrote the caller's
+	// billing header to cc_version == UA. v8 deliberately removed the count_tokens
+	// billing/system block (it would deviate from the real client — a fingerprint tell;
+	// see TestClaudeExecutor_CountTokensCloakMatchesMeasuredDirectAnthropicShape). The
+	// billing cc_version == UA self-consistency remains guarded on the Messages path
+	// (TestClaudeExecutorStream_RewritesStaleBillingVersionToStabilizedUserAgent), so
+	// this is no weakening of the ban-surface invariant.
+	//
+	// count_tokens only reaches upstream for a first-party api.anthropic.com base
+	// (shouldUseClaudeUpstreamTokenCount); route through the test-only serving override
+	// so the upstream wire is captured without a dial — production never sets the
+	// override key, so the uTLS ClientHello/JA3 stays byte-for-byte unchanged.
 	var captured capturedRequestForBilling
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(req.Body)
 		captured = capturedRequestForBilling{
 			body:      bytes.Clone(body),
-			userAgent: r.Header.Get("User-Agent"),
+			userAgent: req.Header.Get("User-Agent"),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"input_tokens":1}`))
-	}))
-	defer server.Close()
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"input_tokens":1}`)), Request: req}, nil
+	})
 
 	executor := NewClaudeExecutor(&config.Config{
 		ClaudeHeaderDefaults: config.ClaudeHeaderDefaults{
@@ -4700,20 +4736,20 @@ func TestClaudeExecutorCountTokens_RewritesStaleBillingVersionToStabilizedUserAg
 			StabilizeDeviceProfile: &stabilize,
 		},
 	})
+	// base_url empty → defaults to api.anthropic.com so count_tokens takes the upstream path.
 	auth := &cliproxyauth.Auth{ProxyURL: "direct",
 		ID: "auth-billing-stale-count",
 		Attributes: map[string]string{
-			"api_key":  "sk-ant-oat-test",
-			"base_url": server.URL,
+			"api_key": "sk-ant-oat-test",
 		},
 	}
-	ctx := contextWithGinHeaders(map[string]string{
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(contextWithGinHeaders(map[string]string{
 		"User-Agent":                  "claude-cli/2.1.85 (external, cli)",
 		"X-Stainless-Package-Version": "0.81.0",
 		"X-Stainless-Runtime-Version": "v24.6.0",
 		"X-Stainless-Os":              "Linux",
 		"X-Stainless-Arch":            "x64",
-	})
+	}), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 	payload := []byte(`{"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.63.abc; cc_entrypoint=cli; cch=12345;"}],"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 
 	_, err := executor.CountTokens(ctx, auth, cliproxyexecutor.Request{
@@ -4726,8 +4762,15 @@ func TestClaudeExecutorCountTokens_RewritesStaleBillingVersionToStabilizedUserAg
 	if captured.userAgent != "claude-cli/2.1.85 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want stabilized incoming version", captured.userAgent)
 	}
-	if got := billingVersionFromBody(t, captured.body); got != "2.1.85" {
-		t.Fatalf("billing cc_version = %q, want %q", got, "2.1.85")
+	// Measured Claude Code shape: no top-level system field.
+	if got := ojson.GetBytes(captured.body, "system"); got.Exists() {
+		t.Fatalf("count_tokens system = %s, want absent (measured Claude Code shape)", got.Raw)
+	}
+	// Anti-spoof: the caller-planted billing header (cc_version=2.1.63.abc) must not reach
+	// Anthropic on the count_tokens wire at all — neither as a top-level header nor
+	// anywhere in the forwarded body.
+	if body := string(captured.body); strings.Contains(body, "cc_version=2.1.63") || strings.Contains(body, "x-anthropic-billing-header:") {
+		t.Fatalf("caller-planted billing header leaked to count_tokens upstream: %s", body)
 	}
 }
 
@@ -5019,20 +5062,26 @@ func TestEnforceCacheControlLimit_ToolOnlyPayloadStillRespectsLimit(t *testing.T
 // passed because it had no count-local routing. Not aligned/weakened — the upstream
 // cache-control enforcement it guards has no local-estimate equivalent to re-point at.
 func TestClaudeExecutor_CountTokens_AppliesCacheControlGuards(t *testing.T) {
+	// count_tokens only reaches upstream for a first-party api.anthropic.com base
+	// (shouldUseClaudeUpstreamTokenCount); the cache-control guards
+	// (enforceCacheControlLimitDoc + normalizeCacheControlTTLDoc) run on that upstream
+	// count body in countTokensUpstream and have no local-estimate equivalent. Route
+	// through the test-only serving override so the upstream wire is captured without a
+	// real dial — production never sets the override key, so the uTLS ClientHello/JA3
+	// stays byte-for-byte unchanged.
 	var seenBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(req.Body)
 		seenBody = bytes.Clone(body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"input_tokens":42}`))
-	}))
-	defer server.Close()
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"input_tokens":42}`)), Request: req}, nil
+	})
 
 	executor := NewClaudeExecutor(&config.Config{})
+	// base_url empty → defaults to api.anthropic.com so count_tokens takes the upstream path.
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
+		"api_key": "key-123",
 	}}
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 
 	payload := []byte(`{
 		"tools": [
@@ -5049,7 +5098,7 @@ func TestClaudeExecutor_CountTokens_AppliesCacheControlGuards(t *testing.T) {
 		]
 	}`)
 
-	_, err := executor.CountTokens(context.Background(), auth, cliproxyexecutor.Request{
+	_, err := executor.CountTokens(ctx, auth, cliproxyexecutor.Request{
 		Model:   "claude-3-5-haiku-20241022",
 		Payload: payload,
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude")})
@@ -5236,8 +5285,8 @@ func TestClaudeExecutor_ExecuteSanitizesSignaturesBeforeUpstream(t *testing.T) {
 }
 
 func TestClaudeExecutor_Execute_InvalidGzipErrorBodyReturnsDecodeMessage(t *testing.T) {
-	testClaudeExecutorInvalidCompressedErrorBody(t, func(executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error {
-		_, err := executor.Execute(context.Background(), auth, cliproxyexecutor.Request{
+	testClaudeExecutorInvalidCompressedErrorBody(t, func(ctx context.Context, executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error {
+		_, err := executor.Execute(ctx, auth, cliproxyexecutor.Request{
 			Model:   "claude-3-5-sonnet-20241022",
 			Payload: payload,
 		}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude")})
@@ -5246,8 +5295,8 @@ func TestClaudeExecutor_Execute_InvalidGzipErrorBodyReturnsDecodeMessage(t *test
 }
 
 func TestClaudeExecutor_ExecuteStream_InvalidGzipErrorBodyReturnsDecodeMessage(t *testing.T) {
-	testClaudeExecutorInvalidCompressedErrorBody(t, func(executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error {
-		_, err := executor.ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{
+	testClaudeExecutorInvalidCompressedErrorBody(t, func(ctx context.Context, executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error {
+		_, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{
 			Model:   "claude-3-5-sonnet-20241022",
 			Payload: payload,
 		}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude")})
@@ -5257,26 +5306,41 @@ func TestClaudeExecutor_ExecuteStream_InvalidGzipErrorBodyReturnsDecodeMessage(t
 
 func testClaudeExecutorInvalidCompressedErrorBody(
 	t *testing.T,
-	invoke func(executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error,
+	invoke func(ctx context.Context, executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error,
 ) {
 	t.Helper()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Encoding", "gzip")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte("not-a-valid-gzip-stream"))
-	}))
-	defer server.Close()
+	// The invalid-gzip error-body decode path (decodeResponseBody wrapped as "failed to
+	// decode error response body") is identical for Execute/ExecuteStream/CountTokens,
+	// but count_tokens only reaches the upstream error path for a first-party
+	// api.anthropic.com base (shouldUseClaudeUpstreamTokenCount) — a custom base takes
+	// the local estimate that never produces an upstream error. Route all three serving
+	// paths through the test-only serving override against the Anthropic base so the
+	// shared error-decode assertion covers count_tokens too; production never sets the
+	// override key, so the uTLS ClientHello/JA3 stays byte-for-byte unchanged.
+	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		_, _ = io.ReadAll(req.Body)
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Status:     "400 Bad Request",
+			Header: http.Header{
+				"Content-Type":     {"application/json"},
+				"Content-Encoding": {"gzip"},
+			},
+			Body:    io.NopCloser(strings.NewReader("not-a-valid-gzip-stream")),
+			Request: req,
+		}, nil
+	})
 
 	executor := NewClaudeExecutor(&config.Config{})
+	// base_url empty → defaults to api.anthropic.com so count_tokens takes the upstream path.
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
+		"api_key": "key-123",
 	}}
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 	payload := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 
-	err := invoke(executor, auth, payload)
+	err := invoke(ctx, executor, auth, payload)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -13506,8 +13570,8 @@ func TestApplyClaudeToolPrefix_NestedToolReference(t *testing.T) {
 // the deliberate v8 "keep custom token counts local" decision (3e70208d4); a8ac0c20
 // passed before count-local existed. Not fixed to avoid reverting the routing decision.
 func TestClaudeExecutor_CountTokens_InvalidGzipErrorBodyReturnsDecodeMessage(t *testing.T) {
-	testClaudeExecutorInvalidCompressedErrorBody(t, func(executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error {
-		_, err := executor.CountTokens(context.Background(), auth, cliproxyexecutor.Request{
+	testClaudeExecutorInvalidCompressedErrorBody(t, func(ctx context.Context, executor *ClaudeExecutor, auth *cliproxyauth.Auth, payload []byte) error {
+		_, err := executor.CountTokens(ctx, auth, cliproxyexecutor.Request{
 			Model:   "claude-3-5-sonnet-20241022",
 			Payload: payload,
 		}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude")})
@@ -13515,30 +13579,28 @@ func TestClaudeExecutor_CountTokens_InvalidGzipErrorBodyReturnsDecodeMessage(t *
 	})
 }
 
-// FLAGGED — Fork-vs-v8 count-local, left red pending lead decision. This asserts the
-// count_tokens UPSTREAM wire (seenBody) strips the OpenAI encrypted-thinking block for
-// a custom base_url (server.URL). The Execute/ExecuteStream variants pass (they always
-// send upstream); count_tokens only reaches upstream when isAnthropicUpstreamBase is
-// true (shouldUseClaudeUpstreamTokenCount), so a custom base_url takes the local
-// estimate that sends nothing upstream and seenBody stays empty ("expected request body
-// to be captured"). Deliberate v8 "keep custom token counts local" decision (3e70208d4);
-// a8ac0c20 passed before count-local existed. The strip-before-upstream guard has no
-// local-estimate equivalent, so it is left red rather than aligned/weakened.
+// The count_tokens UPSTREAM wire (seenBody) must strip the OpenAI encrypted-thinking
+// block before it reaches Anthropic. count_tokens only reaches upstream when
+// isAnthropicUpstreamBase is true (shouldUseClaudeUpstreamTokenCount), and the strip
+// (sanitizeClaudeMessagesForClaudeUpstreamWithDebugDoc) runs on that upstream count body
+// in countTokensUpstream with no local-estimate equivalent — so this exercises the
+// first-party base. Route through the test-only serving override so the upstream wire is
+// captured without a real dial; production never sets the override key, so the uTLS
+// ClientHello/JA3 stays byte-for-byte unchanged.
 func TestClaudeExecutor_CountTokensStripsOpenAIEncryptedThinkingBeforeUpstream(t *testing.T) {
 	var seenBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(req.Body)
 		seenBody = bytes.Clone(body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"input_tokens":42}`))
-	}))
-	defer server.Close()
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"input_tokens":42}`)), Request: req}, nil
+	})
 
 	executor := NewClaudeExecutor(&config.Config{})
+	// base_url empty → defaults to api.anthropic.com so count_tokens takes the upstream path.
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
+		"api_key": "key-123",
 	}}
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 	payload := []byte(`{
 		"messages": [
 			{"role":"assistant","content":[
@@ -13549,7 +13611,7 @@ func TestClaudeExecutor_CountTokensStripsOpenAIEncryptedThinkingBeforeUpstream(t
 		]
 	}`)
 
-	_, err := executor.CountTokens(context.Background(), auth, cliproxyexecutor.Request{
+	_, err := executor.CountTokens(ctx, auth, cliproxyexecutor.Request{
 		Model:   "claude-3-5-sonnet-20241022",
 		Payload: payload,
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude")})
