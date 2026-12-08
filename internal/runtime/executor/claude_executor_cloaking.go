@@ -4379,6 +4379,30 @@ func stripPromptCacheOptionsDoc(doc *ojson.Doc) bool {
 	return doc.Delete("prompt_cache_options") == nil
 }
 
+// claudeDirectFirstPartyAnthropicKey reports whether the request is a caller-owned
+// first-party Anthropic platform API key (sk-ant-api*) egressing directly to
+// api.anthropic.com, as opposed to an OAuth / pool credential (AuthIsOAuthToken) or a
+// fingerprint-profile=claude-code-cli opt-in (ProfileClaudeCodeCLI).
+//
+// Such a request is the caller forwarding their OWN Anthropic key; CPA cloaks the
+// identity (UA / CLI system block / device_id, per the foreign-UA anti-correlation
+// gate) but must NOT restructure the caller's prompt-cache layout — materializing a
+// top-level cache_control onto blocks, injecting default breakpoints, or relocating
+// markers. The caller's own key bills and manages that caching, and rewriting it both
+// busts their prompt cache and desyncs breakpoints. OAuth / pool / profile credentials
+// keep CPA-owned placement and still materialize (resolveClaudeWirePolicy keeps them
+// under the full CLI cloak). Mirrors the documented claudeFingerprintPolicy rule that
+// first-party api.anthropic.com API keys stay caller-owned by default.
+func claudeDirectFirstPartyAnthropicKey(fp claudeFingerprintPolicy, apiKey, baseURL string) bool {
+	if fp.AuthIsOAuthToken || fp.ProfileClaudeCodeCLI {
+		return false
+	}
+	if !isAnthropicUpstreamBase(baseURL) {
+		return false
+	}
+	return strings.Contains(apiKey, "sk-ant-api")
+}
+
 func shouldEnsureCacheControl(payload []byte, cloaked, confirmedClaudeCode bool, candidates ...[]byte) bool {
 	if isExplicitPromptCacheMode(append([][]byte{payload}, candidates...)...) {
 		return false

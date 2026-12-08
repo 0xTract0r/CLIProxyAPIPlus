@@ -177,6 +177,13 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	// cloaked and confirmedClaudeCode are mutually exclusive: resolveClaudeWirePolicy
 	// forces Cloak off for a confirmed native client.
 	cpaOwnsCacheControl := shouldEnsureCacheControlDoc(doc, cloaked, confirmedClaudeCode, originalPayload, req.Payload)
+	if cpaOwnsCacheControl && claudeDirectFirstPartyAnthropicKey(fp, apiKey, baseURL) && countCacheControlsDoc(doc) > 0 {
+		// A cloaked direct first-party Anthropic platform key keeps its caller-owned
+		// cache_control: cloaking still hides identity above, but CPA must not
+		// materialize/relocate the caller's own prompt-cache breakpoints. When the
+		// caller sent no breakpoints (count==0) CPA still injects defaults below.
+		cpaOwnsCacheControl = false
+	}
 	if cpaOwnsCacheControl {
 		ensureCacheControlDoc(doc)
 	}
