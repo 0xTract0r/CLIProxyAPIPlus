@@ -2868,7 +2868,13 @@ func resolveClaudeWirePolicy(cfg *config.Config, auth *cliproxyauth.Auth, apiKey
 	// fp.ProfileClaudeCodeCLI above, stays cloaked despite the global disable. Re-assert
 	// the kill switch here as the final word so it wins over both the per-credential
 	// default and the OAuth/profile force-on.
-	if cfg != nil && cfg.DisableClaudeCloakMode {
+	//
+	// An EXPLICIT per-credential cloak mode="always" is a deliberate opt-in that outranks
+	// the global disable (the documented semantics of a per-credential "always"): a
+	// credential that explicitly requests cloaking is not silenced by the global default.
+	// A defaulted/"auto" credential (explicitMode != "always") is still killed, so the
+	// global switch keeps winning for every non-explicit credential.
+	if cfg != nil && cfg.DisableClaudeCloakMode && explicitMode != "always" {
 		policy.Cloak = false
 	}
 	return policy, settings
