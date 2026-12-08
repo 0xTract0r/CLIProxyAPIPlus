@@ -329,8 +329,17 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 	}
 
 	// MERGE-DECISION: keep fork json.Unmarshal decode (+ summarizeTokenHTTPResponse on error).
+	// A 2xx response whose body cannot be decoded is an UNCERTAIN outcome, not a
+	// rejection: the grant was sent and the server accepted it (status 200) but the
+	// rotated tokens are unreadable, so the refresh may already have rotated the grant
+	// server-side. Classify it as unknown so journalRefresh records a `stage` (not a
+	// `rejected` code) and the credential is preserved without replaying a possibly
+	// consumed grant — the uncertain-outcome replay guard that v8 merged the journal
+	// for but left unwired in this constructor. The full diagnostic (incl.
+	// summarizeTokenHTTPResponse) stays on the wrapped cause for logs;
+	// RefreshOutcomeUnknownError.Error() exposes only the stage, never the body.
 	if err = json.Unmarshal(body, &tokenResp); err != nil {
-		return nil, fmt.Errorf("failed to parse refresh response: %w; %s", err, summarizeTokenHTTPResponse(resp, body))
+		return nil, &RefreshOutcomeUnknownError{Stage: "response-decode", Cause: fmt.Errorf("failed to parse refresh response: %w; %s", err, summarizeTokenHTTPResponse(resp, body))}
 	}
 
 	// Extract account ID from ID token
