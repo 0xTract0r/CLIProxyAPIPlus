@@ -1002,13 +1002,23 @@ func TestOpenAICompatMissingDoneDoesNotCooldownPool(t *testing.T) {
 			forbidAuthUnavail: true,
 		},
 		{
+			// Control case: a real 502 DOES cool the pool (wantCooled=3), unlike the
+			// missing-[DONE] cases above. Once every candidate is cooled, the fork
+			// surfaces the REAL upstream error to the caller: the all-cooled selection
+			// returns newModelCooldownErrorForCandidates(..., lastCandidateErr), which
+			// keeps the upstream 502 body text (a8ac0c20's newModelCooldownError carried
+			// no cause and emitted a synthetic cooldown message instead; the fork
+			// deliberately attaches the upstream cause so clients see why routing
+			// stalled). The pool-cooldown path is a *modelCooldownError, not
+			// "auth_unavailable" — that terminal is reserved for genuinely unavailable
+			// (non-cooling) pools (TestBuiltInSelectorCooldownErrorPreservesRouteModel).
 			name:              "real_http_502_control",
 			status:            http.StatusBadGateway,
 			body:              `{"error":{"message":"mock upstream gateway failure","type":"server_error"}}`,
 			requests:          2,
 			wantCalls:         3,
 			wantCooled:        3,
-			wantLastErrorText: "auth_unavailable: no auth available",
+			wantLastErrorText: "mock upstream gateway failure",
 		},
 	}
 
