@@ -685,7 +685,14 @@ func claudeCCHFallbackBillingHeader(ctx context.Context, cfg *config.Config, pay
 	)
 }
 
-func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, doc *ojson.Doc, entrypoint string) string {
+// claudeCCHFallbackBillingHeaderDoc synthesizes the system[0] billing header for a
+// real-path request whose client omitted one (or whose helper body needs the
+// fallback). billingVersion is the account egress device-profile version resolved by
+// the caller (resolveClaudeRealPathBillingVersion), so the synthesized body
+// cc_version matches the outbound User-Agent version instead of the static floor
+// (the billing↔UA one-account-two-versions tell). It falls back to the hardcoded
+// floor only when the caller could not resolve a version.
+func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, doc *ojson.Doc, entrypoint, billingVersion string) string {
 	isProbeOrHelper := isClaudeProbeOrHelperRequestDoc(doc)
 	prevReq, promptID := extractClaudeBillingTagsDoc(doc)
 	if !isProbeOrHelper {
@@ -697,11 +704,15 @@ func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, 
 			promptID = continuityCtx.PromptID
 		}
 	}
+	version := strings.TrimSpace(billingVersion)
+	if version == "" {
+		version = helps.DefaultClaudeVersion(cfg)
+	}
 	incomingHeaders := resolveIncomingClaudeHeaders(ctx, helps.IncomingHeadersFromContext(ctx))
 	isSubagent := isClaudeSubagentRequestDoc(incomingHeaders, doc)
 	return generateBillingHeader(
 		true,
-		helps.DefaultClaudeVersion(cfg),
+		version,
 		claudeBillingFingerprintMessageTextDoc(doc),
 		entrypoint,
 		getWorkloadFromContext(ctx),

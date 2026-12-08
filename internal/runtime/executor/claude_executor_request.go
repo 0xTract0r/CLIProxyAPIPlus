@@ -1395,6 +1395,34 @@ func resolveClaudeBillingVersion(ctx context.Context, cfg *config.Config, auth *
 	return helps.DefaultClaudeVersion(cfg)
 }
 
+// resolveClaudeRealPathBillingVersion returns the real (ShouldCloak=false) serving
+// path body billing cc_version. It must equal the account's egress device-profile
+// version — the SAME version the outbound User-Agent carries — so a genuine
+// claude-cli client never emits "UA=V, body cc_version=W" (the
+// one-account-two-versions billing↔UA tell).
+//
+// The per-account device-profile high-water is seeded lazily: a request's FIRST
+// device-profile resolve RECORDS the inbound client version as this account's
+// observation but still returns the static floor, because the account's own
+// high-water only exists once that observation does (claudeFallbackBaseline reads
+// prior observations before the current candidate is floored up). A SECOND resolve
+// then reads the now-established account high-water. The outbound UA path
+// (applyClaudeHeadersWithNativeProfile) performs this same seed-then-read, so it can
+// egress a below-static-floor client at the client's own version (e.g. a real 2.1.262
+// client while the hardcoded floor is 2.1.321 — adopting the account's own observed
+// version is correct here, flooring it UP to a version it never sent would itself be
+// a tell). The real-path billing header is synthesized BEFORE headers are applied,
+// so without this seed-then-read the body cc_version would floor to the static
+// default while the UA shipped the client's own lower version. Under a gin request
+// context the resolution is memoized, so both reads return the same value and this is
+// the single existing seed; resolveClaudeBillingVersion's saved-managed-header branch
+// short-circuits before any device resolve, so a structured-credential account records
+// no extra observation.
+func resolveClaudeRealPathBillingVersion(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, apiKey string) string {
+	_ = resolveClaudeBillingVersion(ctx, cfg, auth, apiKey) // seed the per-account observation
+	return resolveClaudeBillingVersion(ctx, cfg, auth, apiKey)
+}
+
 // applyClaudeManagedProtocolHeaders sets the managed Anthropic/stainless-SDK
 // protocol headers real claude-cli always sends: Anthropic-Version, X-App, the
 // stainless client fingerprint (lang/runtime/retry-count/timeout), a fresh
