@@ -841,6 +841,64 @@ func claudeDeviceProfileObservationCacheKeys(auth *cliproxyauth.Auth, apiKey str
 	return out
 }
 
+// claudeDiagnosticSubclientScopes returns the non-base subclient scope labels an
+// observation can be recorded under (claudeDeviceProfileSubclientScope): every native
+// claude entrypoint EXCEPT "cli" (which resolves to the base scope, empty suffix), plus
+// "other" for non-native first-party-looking entrypoints. Derived from
+// nativeClaudeEntrypoints so it stays in lockstep with the recording side. Operator
+// header-defaults.native-entrypoints additions are not enumerated here (no cfg at the
+// diagnostic retrieval boundary); their diagnostic history surfaces once observed under
+// a known scope, which is an accepted residual for the management view only.
+func claudeDiagnosticSubclientScopes() []string {
+	scopes := make([]string, 0, len(nativeClaudeEntrypoints)+1)
+	scopes = append(scopes, "other")
+	for entrypoint, ok := range nativeClaudeEntrypoints {
+		if ok && entrypoint != "cli" {
+			scopes = append(scopes, entrypoint)
+		}
+	}
+	return scopes
+}
+
+// claudeDeviceProfileObservationCacheKeysForDiagnostics returns the base-scope
+// observation cache keys PLUS the subclient-scoped variants of the primary scope key.
+// The diagnostic/management retrieval (ClaudeDeviceProfileObservations) must surface
+// observations recorded under a non-base subclient scope — e.g. a request whose
+// User-Agent entrypoint is "sdk-cli" is recorded under
+// sha256("<primary-scope>|subclient:sdk-cli") (claudeDeviceProfileCacheKey via
+// claudeDeviceProfileScopedKey), which the base-scope-only key set never queries, so
+// the direct-client version observation would be invisible in the account's diagnostic
+// history (TestClaudeExecutorPrepareRequest_RecordsDirectClientVersionObservation).
+//
+// This is RETRIEVAL-ONLY. own-high-water (claudeFallbackBaseline / the
+// ClaudeObservedHighWaterForAuth seed) deliberately keeps using the base-scope-only
+// claudeDeviceProfileObservationCacheKeys, so a sdk-cli subclient observation never
+// floors the base/cli scope's own version — the subclient-scope separation that
+// TestApplyClaudeHeaders_AlignsUserAgentSuffixWithInboundEntrypoint pins. Wiring this
+// wider enumeration into own-high-water would feed cross-subclient versions into the
+// base scope and reintroduce that tell.
+func claudeDeviceProfileObservationCacheKeysForDiagnostics(auth *cliproxyauth.Auth, apiKey string) []string {
+	keys := claudeDeviceProfileObservationCacheKeys(auth, apiKey)
+	primary := strings.TrimSpace(claudeDeviceProfileScopeKey(auth, apiKey))
+	if primary == "" {
+		return keys
+	}
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		seen[key] = true
+	}
+	for _, subclient := range claudeDiagnosticSubclientScopes() {
+		sum := sha256.Sum256([]byte(primary + "|subclient:" + subclient))
+		hashed := hex.EncodeToString(sum[:])
+		if seen[hashed] {
+			continue
+		}
+		seen[hashed] = true
+		keys = append(keys, hashed)
+	}
+	return keys
+}
+
 func claudeDeviceProfileKVKey(auth *cliproxyauth.Auth, apiKey string, profile ClaudeDeviceProfile, configs ...*config.Config) string {
 	return "cpa:claude:device-profile:" + homekv.HashKeyPart(claudeDeviceProfileScopedKey(auth, apiKey, profile, configs...))
 }
@@ -907,7 +965,7 @@ func sortClaudeDeviceProfileObservationEntries(entries []claudeDeviceProfileObse
 }
 
 func ClaudeDeviceProfileObservations(auth *cliproxyauth.Auth, apiKey string) []ClaudeDeviceProfileObservation {
-	cacheKeys := claudeDeviceProfileObservationCacheKeys(auth, apiKey)
+	cacheKeys := claudeDeviceProfileObservationCacheKeysForDiagnostics(auth, apiKey)
 	claudeDeviceProfileCacheMu.RLock()
 	var entries []claudeDeviceProfileObservationEntry
 	for _, cacheKey := range cacheKeys {
