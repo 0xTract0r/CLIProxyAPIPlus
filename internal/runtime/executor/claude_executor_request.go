@@ -3605,7 +3605,7 @@ func applyClaudeToolPrefixDoc(doc *ojson.Doc, prefix string) bool {
 				return true
 			}
 			name := tool.Get("name").String()
-			if name == "" || strings.HasPrefix(name, prefix) || helps.IsClaudeMCPToolName(name) {
+			if name == "" || strings.HasPrefix(name, prefix) {
 				return true
 			}
 			path := fmt.Sprintf("tools.%d.name", index.Int())
@@ -3618,7 +3618,7 @@ func applyClaudeToolPrefixDoc(doc *ojson.Doc, prefix string) bool {
 
 	if doc.Get("tool_choice.type").String() == "tool" {
 		name := doc.Get("tool_choice.name").String()
-		if name != "" && !strings.HasPrefix(name, prefix) && !builtinTools[name] && !helps.IsClaudeMCPToolName(name) {
+		if name != "" && !strings.HasPrefix(name, prefix) && !builtinTools[name] {
 			if doc.Set("tool_choice.name", prefix+name) == nil {
 				changed = true
 			}
@@ -3636,7 +3636,7 @@ func applyClaudeToolPrefixDoc(doc *ojson.Doc, prefix string) bool {
 				switch partType {
 				case "tool_use":
 					name := part.Get("name").String()
-					if name == "" || strings.HasPrefix(name, prefix) || builtinTools[name] || helps.IsClaudeMCPToolName(name) {
+					if name == "" || strings.HasPrefix(name, prefix) || builtinTools[name] {
 						return true
 					}
 					path := fmt.Sprintf("messages.%d.content.%d.name", msgIndex.Int(), contentIndex.Int())
@@ -3645,7 +3645,7 @@ func applyClaudeToolPrefixDoc(doc *ojson.Doc, prefix string) bool {
 					}
 				case "tool_reference":
 					toolName := part.Get("tool_name").String()
-					if toolName == "" || strings.HasPrefix(toolName, prefix) || builtinTools[toolName] || helps.IsClaudeMCPToolName(toolName) {
+					if toolName == "" || strings.HasPrefix(toolName, prefix) || builtinTools[toolName] {
 						return true
 					}
 					path := fmt.Sprintf("messages.%d.content.%d.tool_name", msgIndex.Int(), contentIndex.Int())
@@ -3659,7 +3659,7 @@ func applyClaudeToolPrefixDoc(doc *ojson.Doc, prefix string) bool {
 						nestedContent.ForEach(func(nestedIndex, nestedPart ojson.Result) bool {
 							if nestedPart.Get("type").String() == "tool_reference" {
 								nestedToolName := nestedPart.Get("tool_name").String()
-								if nestedToolName != "" && !strings.HasPrefix(nestedToolName, prefix) && !builtinTools[nestedToolName] && !helps.IsClaudeMCPToolName(nestedToolName) {
+								if nestedToolName != "" && !strings.HasPrefix(nestedToolName, prefix) && !builtinTools[nestedToolName] {
 									nestedPath := fmt.Sprintf("messages.%d.content.%d.content.%d.tool_name", msgIndex.Int(), contentIndex.Int(), nestedIndex.Int())
 									if doc.Set(nestedPath, prefix+nestedToolName) == nil {
 										changed = true
