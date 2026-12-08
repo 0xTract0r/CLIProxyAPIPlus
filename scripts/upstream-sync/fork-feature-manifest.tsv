@@ -445,6 +445,12 @@ fork文件-反关联支撑	farm_liveness_probe.go	file	-	internal/api/handlers/m
 #   入跨账号全局高水位池。上游同步若删掉 farmBound 的 floor-up 绕过分支,下面 pattern 不再命中即红。
 反关联-farm版本对齐	农场号跳过floor-up直出容器candidate版本	pattern	!farmBound && !shouldUpgradeClaudeDeviceProfile\(candidate,	internal/runtime/executor/helps/claude_device_profile.go
 
+# === agent-sdk 高水位 seeding(claude device profile): equal-claude-cli 版本时把 agent-sdk
+#   纳入高水位 tiebreaker,confirmed claude-vscode/Agent SDK 号的 agent-sdk/<ver> 身份不被
+#   unify-to-high-water 丢回 baseline(否则 narrow-Align 出站 "(external, ENTRYPOINT)" 丢 agent-sdk)。
+#   上游同步若把 shouldUpgradeClaudeDeviceProfile 回退成只比 claude-cli 版本,下面 pattern 不再命中即红。
+反关联-agent-sdk高水位	设备画像agent-sdk版本纳入equal-claude-cli版本高水位tiebreaker	pattern	return compareClaudeAgentSDKHighWater\(candidate, current\) > 0	internal/runtime/executor/helps/claude_device_profile.go
+
 # === 二期加固: 账号调度限流器加固(harden-account-scheduling-limiter)fork 新增守护(18) ===
 # 补硬:限流器加固在自适应调度基础上新增四类纯 core 后端硬门/观测/token 维度接线(无 serving/
 #   出站指纹改动),均属【调度策略/账号新鲜度/账号卫生】,非指纹反关联,category 标"调度层"。

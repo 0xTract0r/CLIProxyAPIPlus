@@ -603,7 +603,56 @@ func shouldUpgradeClaudeDeviceProfile(candidate, current ClaudeDeviceProfile) bo
 	if current.UserAgent == "" || !current.hasVersion {
 		return true
 	}
-	return candidate.version.Compare(current.version) > 0
+	if cmp := candidate.version.Compare(current.version); cmp != 0 {
+		return cmp > 0
+	}
+	// fork(anticorr) agent-sdk high-water: at an EQUAL claude-cli version, ratchet the
+	// agent-sdk dimension too, so an equal-version candidate that CARRIES agent-sdk
+	// (e.g. a confirmed claude-vscode / Agent SDK caller) is not discarded back to a
+	// baseline/cache that lacks it. Without this, ResolveClaudeDeviceProfile's
+	// unify-to-high-water gate drops the equal-version candidate, the resolved profile
+	// never carries agent-sdk, ApplyClaudeDeviceProfileHeaders has no agent-sdk stable
+	// field to merge, and the (narrow) AlignClaudeDeviceProfileUserAgentSuffix egresses
+	// "(external, ENTRYPOINT)" without the account's controlled agent-sdk value. The
+	// agent-sdk high-water is only-up exactly like claude-cli: a present agent-sdk
+	// outranks absent, higher semver wins. claude-cli version remains the PRIMARY,
+	// monotonic key — a lower claude-cli version never upgrades regardless of agent-sdk.
+	return compareClaudeAgentSDKHighWater(candidate, current) > 0
+}
+
+// claudeAgentSDKVersionFromProfile extracts and parses the agent-sdk/<version> value
+// carried in a device profile's stabilized User-Agent (a device-identity "stable"
+// field preserved by parseClaudeCodeUserAgent in profileUserAgent). Returns false
+// when the UA is unparseable or carries no agent-sdk field.
+func claudeAgentSDKVersionFromProfile(profile ClaudeDeviceProfile) (claudeCLIVersion, bool) {
+	if profile.UserAgent == "" {
+		return claudeCLIVersion{}, false
+	}
+	parsed, ok := parseClaudeCodeUserAgent(profile.UserAgent)
+	if !ok || parsed.agentSDKVersion == "" {
+		return claudeCLIVersion{}, false
+	}
+	return parseClaudeSemver(parsed.agentSDKVersion)
+}
+
+// compareClaudeAgentSDKHighWater orders the agent-sdk high-water dimension of two
+// profiles: a present agent-sdk version outranks an absent one, two present versions
+// compare by semver, two absent are equal. It is the equal-claude-cli-version
+// tiebreaker in shouldUpgradeClaudeDeviceProfile; it never overrides the primary
+// claude-cli version ordering.
+func compareClaudeAgentSDKHighWater(candidate, current ClaudeDeviceProfile) int {
+	candVer, candHas := claudeAgentSDKVersionFromProfile(candidate)
+	curVer, curHas := claudeAgentSDKVersionFromProfile(current)
+	switch {
+	case candHas && curHas:
+		return candVer.Compare(curVer)
+	case candHas:
+		return 1
+	case curHas:
+		return -1
+	default:
+		return 0
+	}
 }
 
 // plausibleClaudeCLIVersion treats the baseline as a floor for patch releases.
@@ -1462,10 +1511,12 @@ func claudeClientUserAgentSuffix(clientUA string) string {
 	return defaultClaudeFingerprintUserAgentSuffix
 }
 
-// AlignClaudeDeviceProfileUserAgentSuffix rewrites the parenthetical suffix of the
-// stabilized outbound User-Agent so it mirrors the inbound claude-code client's
-// "(USER_TYPE, ENTRYPOINT)" block, while preserving the high-water
-// "claude-cli/<version>" prefix and all other stabilized fingerprint fields.
+// AlignClaudeDeviceProfileUserAgentSuffix rewrites ONLY the ENTRYPOINT token
+// (second field) inside the parenthetical suffix of the stabilized outbound
+// User-Agent so it mirrors the inbound claude-code client's entrypoint, while
+// preserving the high-water "claude-cli/<version>" prefix, the USER_TYPE field,
+// and every other parenthetical field (agent-sdk/<version>, request-extension
+// fields) in place and in order.
 //
 // Anti-correlation invariant: the outbound UA suffix must reference the same
 // inbound entrypoint as the billing cc_entrypoint. Without this alignment the
@@ -1479,10 +1530,19 @@ func claudeClientUserAgentSuffix(clientUA string) string {
 // normalizeClaudeBillingEntrypoint (the verbatim /v1/messages path), so the pair
 // stays aligned across every serving path.
 //
-// Only the parenthetical suffix is rewritten; the version, package version,
-// runtime version, OS and arch fields stay at their stabilized high-water values.
+// fork(anticorr) narrow-align: only the ENTRYPOINT token is rewritten — NOT the
+// whole parenthetical. A whole-block replacement with the inbound client's own
+// suffix would (1) LEAK the inbound client's self-reported agent-sdk/<version>
+// verbatim onto the wire instead of presenting the account's controlled
+// device-profile high-water agent-sdk value, and (2) REORDER the request-extension
+// fields into the inbound client's arbitrary order, overwriting the canonical
+// "(external, ENTRYPOINT, agent-sdk/<ver>, <request fields...>)" layout that
+// ApplyClaudeDeviceProfileHeaders built from the stabilized profile plus the
+// ordered inbound request fields. Both are de-anonymizing tells. Rewriting only
+// the entrypoint token keeps the version, package/runtime version, OS, arch, the
+// stabilized agent-sdk high-water, and the request-field order untouched.
 //
-// The mirrored suffix is then passed through
+// The desired entrypoint is derived from
 // normalizeClaudeUserAgentSuffixEntrypoint, which folds a "sdk-cli" entrypoint
 // into "cli" when config.NormalizeSdkCliEntrypointEnabled(cfg) is true (the
 // default). This keeps the outbound UA suffix paired with the cc_entrypoint
@@ -1497,16 +1557,59 @@ func AlignClaudeDeviceProfileUserAgentSuffix(cfg *config.Config, r *http.Request
 	if outboundUA == "" || !isClaudeCodeClient(outboundUA) {
 		return
 	}
-	desiredSuffix := normalizeClaudeUserAgentSuffixEntrypoint(cfg, claudeClientUserAgentSuffix(clientUA))
-	if claudeUserAgentSuffixPattern.MatchString(outboundUA) {
-		aligned := claudeUserAgentSuffixPattern.ReplaceAllString(outboundUA, desiredSuffix)
-		r.Header.Set("User-Agent", aligned)
+	// Derive the entrypoint the outbound suffix must present: the inbound client's
+	// entrypoint, folded per config (sdk-cli→cli). A non-claude / empty inbound
+	// falls back to the default "cli" token, matching the default cc_entrypoint
+	// derived for such clients.
+	desiredEntrypoint := claudeUserAgentSuffixEntrypointToken(
+		normalizeClaudeUserAgentSuffixEntrypoint(cfg, claudeClientUserAgentSuffix(clientUA)),
+	)
+	loc := claudeUserAgentSuffixPattern.FindStringIndex(outboundUA)
+	if loc == nil {
+		// Outbound UA has no parenthetical block (unexpected for stabilized profiles,
+		// but be defensive): append a minimal "(external, ENTRYPOINT)" so it stays
+		// paired with cc_entrypoint without fabricating inbound extension fields.
+		r.Header.Set("User-Agent", outboundUA+" (external, "+desiredEntrypoint+")")
 		return
 	}
-	// Outbound UA has no parenthetical block (unexpected for stabilized profiles,
-	// but be defensive): append the desired suffix so it stays paired with
-	// cc_entrypoint.
-	r.Header.Set("User-Agent", outboundUA+" "+desiredSuffix)
+	block := outboundUA[loc[0]:loc[1]]
+	aligned := rewriteClaudeUserAgentSuffixEntrypoint(block, desiredEntrypoint)
+	r.Header.Set("User-Agent", outboundUA[:loc[0]]+aligned+outboundUA[loc[1]:])
+}
+
+// claudeUserAgentSuffixEntrypointToken returns the ENTRYPOINT field (second field)
+// of a "(USER_TYPE, ENTRYPOINT[, extra...])" suffix, or the default "cli" token
+// when the suffix has no usable second field.
+func claudeUserAgentSuffixEntrypointToken(suffix string) string {
+	if !strings.HasPrefix(suffix, "(") || !strings.HasSuffix(suffix, ")") {
+		return claudeNormalizedCliEntrypointToken
+	}
+	parts := strings.Split(suffix[1:len(suffix)-1], ",")
+	if len(parts) < 2 {
+		return claudeNormalizedCliEntrypointToken
+	}
+	if ep := strings.TrimSpace(parts[1]); ep != "" {
+		return ep
+	}
+	return claudeNormalizedCliEntrypointToken
+}
+
+// rewriteClaudeUserAgentSuffixEntrypoint rewrites ONLY the ENTRYPOINT field (second
+// field) of a "(USER_TYPE, ENTRYPOINT[, extra...])" block to desiredEntrypoint,
+// preserving USER_TYPE, every agent-sdk / request-extension field, and their order.
+// It keeps the single leading space real claude-cli emits between comma-separated
+// suffix fields (" cli"). A malformed block (no parenthesis, fewer than two fields)
+// is returned unchanged.
+func rewriteClaudeUserAgentSuffixEntrypoint(block, desiredEntrypoint string) string {
+	if !strings.HasPrefix(block, "(") || !strings.HasSuffix(block, ")") {
+		return block
+	}
+	parts := strings.Split(block[1:len(block)-1], ",")
+	if len(parts) < 2 {
+		return block
+	}
+	parts[1] = " " + desiredEntrypoint
+	return "(" + strings.Join(parts, ",") + ")"
 }
 
 // NormalizeClaudeUserAgentEntrypoint folds the "sdk-cli" ENTRYPOINT field inside
