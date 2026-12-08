@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -2164,6 +2165,17 @@ func applyClaudeHeadersWithNativeProfile(
 // dropped it, so it is restored here. The ClaimClaudeAttemptResponse /
 // ObserveDecoded / Abandon lifecycle in the execute/stream/tokens callers is
 // already wired and only becomes live once WrapResponse installs the tracked body.
+//
+// Transient proxy transport retry is folded into this boundary: a8ac0c20's
+// execute/stream/tokens paths each called doClaudeHTTPWithTransportRetry directly,
+// so a socks/proxyconnect/connection-reset failure before the first byte was
+// retried. The v8 send-boundary refactor routed these paths here but did a bare
+// client.Do, dropping that retry. The loop below restores it, reusing the shared
+// classifier/clone/backoff helpers in claude_transport_retry.go; wire casing is
+// applied once, and every attempt re-begins the pacing gate exactly as a8 did per
+// attempt. The gate call stays physically here (not delegated) so the per-attempt
+// retry never escapes the warmup pacer and the native-send pacing survival anchor
+// keeps guarding this boundary.
 func doClaudeUpstreamRequest(client *http.Client, req *http.Request) (*http.Response, error) {
 	applyClaudeWireHeaderCasing(req)
 	ctx := req.Context()
@@ -2171,34 +2183,67 @@ func doClaudeUpstreamRequest(client *http.Client, req *http.Request) (*http.Resp
 		client = http.DefaultClient
 	}
 	// When gated, the permit tracks the response body to EOF/close. Following a
-	// redirect would let the client consume/replace that body underneath the
-	// gate, so disable redirect following on a client copy (a8ac0c20 behavior).
-	// Non-gated passthrough (e.g. third-party gateways) keeps the default policy.
-	if cliproxyexecutor.HTTPAttemptGateFromContext(ctx) != nil {
+	// redirect would let the client consume/replace that body underneath the gate,
+	// so disable redirect following on a client copy (a8ac0c20 behavior). Non-gated
+	// passthrough (e.g. third-party gateways) keeps the default policy.
+	gated := cliproxyexecutor.HTTPAttemptGateFromContext(ctx) != nil
+	if gated {
 		copyClient := *client
 		copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &copyClient
 	}
-	permit, gateErr := helps.BeginClaudeHTTPAttempt(ctx, req)
-	if gateErr != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
+
+	var lastErr error
+	for attempt := 0; ; attempt++ {
+		attemptReq := req
+		if gated {
+			attemptReq = req.WithContext(ctx)
 		}
-		return nil, gateErr
-	}
-	// Mark the transport boundary only after the gate admits: a local pacing
-	// rejection must not be tagged as an upstream attempt (it would change
-	// failover accounting). MarkSent already ran inside BeginClaudeHTTPAttempt.
-	cliproxyexecutor.MarkUpstreamAttempt(ctx)
-	resp, err := client.Do(req)
-	if permit != nil {
-		if err != nil {
-			_ = permit.TransportFailed(err)
-		} else {
-			permit.WrapResponse(resp)
+		if attempt > 0 {
+			cloned, errClone := cloneClaudeRequestForRetry(ctx, req)
+			if errClone != nil {
+				return nil, lastErr
+			}
+			attemptReq = cloned
+		}
+
+		permit, gateErr := helps.BeginClaudeHTTPAttempt(ctx, attemptReq)
+		if gateErr != nil {
+			var detail *cliproxyexecutor.HTTPAttemptGateError
+			if errors.As(gateErr, &detail) {
+				detail.Previous = lastErr
+			}
+			if attemptReq.Body != nil {
+				_ = attemptReq.Body.Close()
+			}
+			return nil, gateErr
+		}
+		// Mark the transport boundary only after the gate admits: a local pacing
+		// rejection must not be tagged as an upstream attempt (it would change
+		// failover accounting). MarkSent already ran inside BeginClaudeHTTPAttempt.
+		// Idempotent across retry attempts.
+		cliproxyexecutor.MarkUpstreamAttempt(ctx)
+		resp, err := client.Do(attemptReq)
+		if permit != nil {
+			if err != nil {
+				_ = permit.TransportFailed(err)
+			} else {
+				permit.WrapResponse(resp)
+			}
+		}
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		if !shouldRetryClaudeTransportError(ctx, req, err, attempt) {
+			return nil, err
+		}
+		wait := claudeProxyTransportRetryBackoffs[attempt]
+		logWithRequestID(ctx).Debugf("claude executor: retrying transient proxy transport error after %s: %v", wait, err)
+		if errWait := waitBeforeClaudeTransportRetry(ctx, wait); errWait != nil {
+			return nil, errWait
 		}
 	}
-	return resp, err
 }
 
 // claudeWireHeaderCasing maps Go's canonical header name to the exact casing

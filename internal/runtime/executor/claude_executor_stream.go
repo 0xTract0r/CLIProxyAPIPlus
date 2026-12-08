@@ -335,7 +335,15 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
-		return nil, wrapClaudeFastRequestError(fastRequest, 0, err)
+		// A fast request stays request-scoped and must surface the raw transport
+		// error (errors.Is + IsRequestScoped), and a local pacing-gate rejection is
+		// passed through unmapped so failover accounting is unchanged. Only a
+		// non-fast transport failure is remapped to a8ac0c20's 502 Bad Gateway (the
+		// v8 send-boundary refactor returned the raw *url.Error, no StatusCode()).
+		if fastRequest || cliproxyexecutor.IsHTTPAttemptGateError(err) {
+			return nil, wrapClaudeFastRequestError(fastRequest, 0, err)
+		}
+		return nil, claudeUpstreamTransportError(err)
 	}
 	attempt := helps.ClaimClaudeAttemptResponse(httpResp)
 	transferred := false
