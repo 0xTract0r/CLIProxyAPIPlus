@@ -31,6 +31,20 @@ func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Aut
 		return e.countTokensUpstream(ctx, auth, req, opts)
 	}
 
+	// fork(anticorr): the local-estimate count_tokens path (custom/third-party base
+	// URL) still serves a real inbound request whose client User-Agent carries the
+	// version. Record + persist the device-profile high-water exactly like the
+	// Execute/ExecuteStream serving paths and the upstream count path (which calls
+	// persistClaudeDeviceHighWater). Dropping it here would let a custom-base account
+	// lose observed versions and drift below its real high-water on restart — a
+	// version-consistency (ban-surface) regression that is independent of whether the
+	// token count runs locally. ResolveClaudeDeviceProfile only records the
+	// observation (no request mutation); persist is a no-op without a manager or a
+	// valid observation, so NewClaudeExecutor callers and empty-header callers are
+	// unaffected.
+	helps.ResolveClaudeDeviceProfile(auth, apiKey, opts.Headers, e.cfg)
+	e.persistClaudeDeviceHighWater(auth, apiKey)
+
 	baseModel := thinking.ParseSuffix(req.Model).ModelName
 	upstreamModel := e.upstreamModel(baseModel)
 	from := opts.SourceFormat

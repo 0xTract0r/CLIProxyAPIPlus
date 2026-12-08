@@ -45,6 +45,14 @@ func (s *servingHighWaterStore) Delete(context.Context, string) error { return n
 func newServingHighWaterFixture(t *testing.T, serverURL string) (*ClaudeExecutor, *cliproxyauth.Auth, *servingHighWaterStore, *cliproxyauth.Manager) {
 	t.Helper()
 	resetClaudeDeviceProfileCache()
+	// These serving tests deliberately record a versioned observation into the
+	// process-global device-profile / observed-high-water pool. Reset again at
+	// teardown so the leaked version cannot bleed into later tests that assert the
+	// clean baseline floor (e.g. the continuity test's cc_version=2.1.321). The
+	// fixture already reset at setup; the CountTokens local-estimate serving path now
+	// records too (fork high-water parity), so the last high-water test no longer
+	// happens to leave the pool clean on its own.
+	t.Cleanup(resetClaudeDeviceProfileCache)
 
 	store := &servingHighWaterStore{}
 	mgr := cliproxyauth.NewManager(store, nil, nil)
