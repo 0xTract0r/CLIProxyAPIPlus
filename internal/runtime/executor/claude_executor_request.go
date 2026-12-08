@@ -2137,7 +2137,29 @@ func applyClaudeHeadersWithNativeProfile(
 			helps.AlignClaudeDeviceProfileUserAgentSuffix(cfg, r, helps.HeaderValueCaseInsensitive(incomingHeaders, "User-Agent"))
 		}
 	} else {
-		helps.ApplyClaudeLegacyDeviceHeaders(r, incomingHeaders, cfg, confirmedClaudeCode)
+		// fork(anticorr) legacy-path native-vs-config passthrough: a CONFIRMED native
+		// claude-cli client with no operator header:User-Agent override is the account's
+		// own authoritative software profile, so its package/runtime version passes
+		// through verbatim even when it is newer than the configured floor — matching
+		// baseline a8ac0c20's validator-free legacy path (its own 0.74.0 must not be
+		// clamped to a configured 0.70.0). The v8 restructure added a validator that,
+		// with keepNewerVersions=false and a configured package/runtime floor, clamped
+		// EVERY confirmed native client down to the floor, so a genuine client's version
+		// never reached upstream (TestApplyClaudeHeaders_DisableDeviceProfileStabilization).
+		//
+		// When the operator pins a header:User-Agent override the whole identity is
+		// operator-owned instead: the configured package/runtime floor stays
+		// authoritative and native values are clamped
+		// (TestApplyClaudeHeaders_LegacyModePreservesConfiguredUserAgentOverrideForClaudeClients
+		// expects the configured 0.70.0 / v22.0.0, not the native 0.74.0 / v24.3.0). The
+		// distinction is purely the auth attribute, so only this native-no-override case
+		// gets keepNewerVersions=true; unconfirmed callers never reach this branch's
+		// native-passthrough path.
+		keepNativeNewerVersions := confirmedClaudeCode
+		if auth != nil && claudeManagedHeaderValueFromAttrs(auth.Attributes, "User-Agent") != "" {
+			keepNativeNewerVersions = false
+		}
+		helps.ApplyClaudeLegacyDeviceHeaders(r, incomingHeaders, cfg, confirmedClaudeCode, keepNativeNewerVersions)
 	}
 	var attrs map[string]string
 	if auth != nil {

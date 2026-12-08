@@ -1548,13 +1548,32 @@ func ApplyClaudeLegacyDeviceHeaders(r *http.Request, ginHeaders http.Header, cfg
 			r.Header.Set("User-Agent", clientUA)
 			return
 		}
+		// A confirmed native client without a plausible claude-code User-Agent is
+		// contradictory, so unify the whole identity to the configured profile rather
+		// than trusting a copied/third-party software profile (unchanged v8 behavior).
+		r.Header.Set("X-Stainless-Runtime-Version", profile.RuntimeVersion)
+		r.Header.Set("X-Stainless-Package-Version", profile.PackageVersion)
+		r.Header.Set("X-Stainless-Os", profile.OS)
+		r.Header.Set("X-Stainless-Arch", profile.Arch)
+		r.Header.Set("User-Agent", profile.UserAgent)
+		return
 	}
 
-	// Unconfirmed clients must not leak a copied or third-party software profile
-	// into the upstream Claude Code SDK fingerprint.
-	r.Header.Set("X-Stainless-Runtime-Version", profile.RuntimeVersion)
-	r.Header.Set("X-Stainless-Package-Version", profile.PackageVersion)
-	r.Header.Set("X-Stainless-Os", profile.OS)
-	r.Header.Set("X-Stainless-Arch", profile.Arch)
+	// Unconfirmed clients on the EXPLICIT legacy (stabilize=off) path: fork(anticorr)
+	// restore baseline a8ac0c20's miscEnsure passthrough for the caller-supplied
+	// software profile. The operator opted OUT of device-profile stabilization, so a
+	// present X-Stainless-* field passes through verbatim and only an ABSENT field falls
+	// back to the configured floor; the User-Agent is still unified to the configured
+	// CLI identity. The v8 restructure force-set every field to config here, dropping a
+	// genuine caller's X-Stainless-* software profile on the legacy path
+	// (TestApplyClaudeHeaders_DisableDeviceProfileStabilization's third-party
+	// sub-request, which expects the inbound 0.10.0 / v18.0.0 / Windows / x64). OS/Arch
+	// fall back to the CONFIGURED profile (not the host mapStainless*), so a
+	// no-inbound-platform account still egresses its configured platform
+	// (TestApplyClaudeHeaders_LegacyThirdPartyUsesStableConfiguredOSArch).
+	miscEnsure("X-Stainless-Runtime-Version", profile.RuntimeVersion, nil)
+	miscEnsure("X-Stainless-Package-Version", profile.PackageVersion, nil)
+	miscEnsure("X-Stainless-Os", profile.OS, nil)
+	miscEnsure("X-Stainless-Arch", profile.Arch, nil)
 	r.Header.Set("User-Agent", profile.UserAgent)
 }
