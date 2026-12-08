@@ -704,6 +704,14 @@ func applyCodexHeadersUseSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC 
 		profile = helps.ResolveCodexClientProfile(auth, ginHeaders, cfg)
 	}
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Turn-Metadata", "")
+	// fork(anticorr e696ea47c): forward the client identity turn-state header. Real codex
+	// clients send X-Codex-Turn-State alongside X-Codex-Turn-Metadata; the SIWC
+	// (applyCodexHeadersWithSIWC) and WebSocket (applyCodexWebsocketHeaders) paths already
+	// pass it through, but this plain HTTP entry point lost the line during reintegration,
+	// so a managed codex request omitted a header a genuine client includes (a divergence
+	// from the real on-wire shape). Restore the passthrough here to keep all three codex
+	// header paths consistent.
+	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Turn-State", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Client-Request-Id", "")
 	// Forward the downstream Responses-Lite routing hint to the upstream request so
 	// the HTTP serving path matches the SIWC (applyCodexHeadersWithSIWC) and
@@ -718,7 +726,16 @@ func applyCodexHeadersUseSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC 
 	// 旧实现会从客户端或 device-profile 注入 Version，是 CPA 独有指纹，删除（含
 	// 客户端透传值），不再回写。
 	deleteHeaderCaseInsensitive(r.Header, "Version")
-	if auth != nil && strings.TrimSpace(profile.UserAgent) != "" {
+	// fork(security 92d96e0b7): an api-key record must never egress the operator
+	// CodexHeaderDefaults.UserAgent (a managed/OAuth fingerprint). ResolveCodexClientProfile
+	// short-circuits an operator UA override into profile.UserAgent without distinguishing
+	// api-key auth (Wave10-D a85168e6d re-added the override short-circuit), so an empty
+	// api_key record would otherwise leak the OAuth-default UA — a cross-account tell. Route
+	// api-key auth through the else branch instead: codexHeaderDefaults() already guards
+	// api-key (returns an empty config UA), so the fallback is DefaultCodexManagedUserAgent()
+	// (the hardcoded real codex UA), not the operator config UA. managed-OAuth accounts
+	// (codexAuthUsesAPIKey==false) keep their profile.UserAgent high-water unchanged.
+	if auth != nil && !codexAuthUsesAPIKey(auth) && strings.TrimSpace(profile.UserAgent) != "" {
 		userAgent := strings.TrimSpace(profile.UserAgent)
 		r.Header.Set("User-Agent", userAgent)
 	} else {
