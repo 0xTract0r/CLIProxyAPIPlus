@@ -41,7 +41,11 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	cchSigning := claudeCCHSigningEnabled(apiKey, claudeCCHUpstreamAnthropic, fp.ProfileClaudeCodeCLI, url)
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
-	defer reporter.TrackFailure(ctx, &err)
+	// fork: gate-aware failure reporting. A locally refused attempt (never sent
+	// upstream) must not publish an upstream usage failure, and a refused retry
+	// must report the real earlier transport failure rather than the local gate
+	// refusal text. See helps.TrackClaudeAttemptFailure.
+	defer helps.TrackClaudeAttemptFailure(ctx, reporter, &err)
 	if upstreamModel != baseModel {
 		reporter.SetUpstreamModel(upstreamModel)
 	}

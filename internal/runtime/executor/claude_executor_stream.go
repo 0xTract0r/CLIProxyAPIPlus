@@ -50,7 +50,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
 	reporter.UseDecodedContentTelemetry()
-	defer reporter.TrackFailure(ctx, &err)
+	// fork: gate-aware failure reporting (see Execute). Keeps local admission
+	// refusals out of upstream usage and reports the real earlier failure for a
+	// refused retry instead of the local gate refusal text.
+	defer helps.TrackClaudeAttemptFailure(ctx, reporter, &err)
 	if upstreamModel != baseModel {
 		reporter.SetUpstreamModel(upstreamModel)
 	}
