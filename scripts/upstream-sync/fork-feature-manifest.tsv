@@ -598,3 +598,14 @@ transport-瞬态代理重试	刷新路径重试接线	pattern	shouldRetryClaudeT
 transport-瞬态代理重试	claudeUpstreamTransportError-502映射符号	symbol	^func claudeUpstreamTransportError\(	internal/runtime/executor/claude_executor.go
 transport-瞬态代理重试	502映射接线@execute(本批恢复)	pattern	claudeUpstreamTransportError\(err\)	internal/runtime/executor/claude_executor_execute.go
 transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claudeUpstreamTransportError\(err\)	internal/runtime/executor/claude_executor_stream.go
+#
+# ── SSE 直通 invoke 修复(2026-12 v8 生产优先重建批次恢复)─────────────
+# a8 的 Claude→Claude 直通流式用 invokeRepairer 逐行发 chunk(per-line invoke-repair
+#   + cwd-restore 反关联);v8 重建改成按事件块合并再整块发,丢了逐行发送与 invoke 修复
+#   接线(claude-cli 把 tool_use 误写成 <invoke> 文本时不再结构化还原)。符号仍在
+#   claude_invoke_repair.go 但不再被 stream 调用——典型"验符号过、验接线挂"。以下
+#   anchor 同时钉符号与 @stream 直通接线,防上游同步再次静默删除。
+反关联-SSE直通invoke修复	newClaudeInvokeRepairer符号	symbol	^func newClaudeInvokeRepairer\(	internal/runtime/executor/claude_invoke_repair.go
+反关联-SSE直通invoke修复	ProcessLine符号	symbol	^func \(r \*claudeInvokeRepairer\) ProcessLine\(	internal/runtime/executor/claude_invoke_repair.go
+反关联-SSE直通invoke修复	逐行invoke修复接线@stream直通(本批恢复)	pattern	invokeRepairer\.ProcessLine\(line\)	internal/runtime/executor/claude_executor_stream.go
+反关联-SSE直通invoke修复	Flush接线@stream直通(本批恢复)	pattern	invokeRepairer\.Flush\(\)	internal/runtime/executor/claude_executor_stream.go

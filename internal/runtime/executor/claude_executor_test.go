@@ -2862,9 +2862,18 @@ func TestClaudeExecutor_ExecuteStreamDecodesCompressedSSE(t *testing.T) {
 		payloads = append(payloads, string(chunk.Payload))
 	}
 
+	// The fork's Claude→Claude direct passthrough forwards each decoded SSE line as
+	// its own chunk (per-line invoke-repair + cwd-restore anti-correlation); it does
+	// not coalesce lines into whole event blocks. This test asserts the gzip body is
+	// decoded first, then verifies the per-line chunk sequence and that concatenating
+	// the chunks reproduces the decoded upstream stream byte-for-byte.
 	want := []string{
-		"event: content_block_delta\n" + "data: " + firstData + "\n\n",
-		"event: message_stop\n" + "data: " + secondData + "\n\n",
+		"event: content_block_delta\n",
+		"data: " + firstData + "\n",
+		"\n",
+		"event: message_stop\n",
+		"data: " + secondData + "\n",
+		"\n",
 	}
 	if len(payloads) != len(want) {
 		t.Fatalf("payload count = %d, want %d: %#v", len(payloads), len(want), payloads)
@@ -2873,6 +2882,9 @@ func TestClaudeExecutor_ExecuteStreamDecodesCompressedSSE(t *testing.T) {
 		if payloads[i] != want[i] {
 			t.Fatalf("payload[%d] = %q, want %q", i, payloads[i], want[i])
 		}
+	}
+	if strings.Join(payloads, "") != upstreamStream {
+		t.Fatalf("concatenated passthrough = %q, want exact decoded upstream stream %q", strings.Join(payloads, ""), upstreamStream)
 	}
 }
 

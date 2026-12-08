@@ -446,28 +446,43 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			commitClaudeContinuity(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, messageID)
 		})
-		// If the response target is Claude, directly forward complete SSE events without translation.
+		// If the response target is Claude, forward each upstream SSE line as its own
+		// chunk through the per-line invoke-repair + cwd-restore anti-correlation path
+		// (fork). Upstream event blocks are intentionally not coalesced into a single
+		// chunk; per-event observation still runs on the accumulated event for
+		// termination and usage detection.
 		if responseFormat == to {
+			invokeRepairer := newClaudeInvokeRepairer(ginHeadersFromContext(ctx), bodyForTranslation)
+			emitRepaired := func(chunks [][]byte) bool {
+				for _, chunk := range chunks {
+					select {
+					case out <- cliproxyexecutor.StreamChunk{Payload: chunk}:
+					case <-ctx.Done():
+						return false
+					}
+				}
+				return true
+			}
 			scanner := bufio.NewScanner(streamBody)
 			scanner.Buffer(nil, 52_428_800) // 50MB
 			var event bytes.Buffer
 			var upstreamMessageID string
 			var upstreamStreamErr error
 			upstreamCompleted := false
-			flushEvent := func() bool {
+			// downstreamClosed tracks a client disconnect before the terminal event.
+			// Once set, the loop stops emitting but keeps draining the already-received
+			// upstream so the last packet's usage is still recorded on the 499 cancel.
+			downstreamClosed := false
+			// observeEvent runs the fork's per-event termination/usage observation on
+			// the accumulated event. Emission is handled per line below, so this no
+			// longer sends a chunk of its own.
+			observeEvent := func() {
 				if event.Len() == 0 {
-					return true
+					return
 				}
 				observeClaudeSSEEvent(event.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
 				streamUsage.ObserveClaudeSSEEvent(event.Bytes())
-				cloned := bytes.Clone(event.Bytes())
 				event.Reset()
-				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: cloned}:
-					return true
-				case <-ctx.Done():
-					return false
-				}
 			}
 			for scanner.Scan() {
 				line := scanner.Bytes()
@@ -490,18 +505,44 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				advisorState.ObserveSSELine(line)
 				event.Write(line)
 				event.WriteByte('\n')
-				if len(bytes.TrimSpace(line)) == 0 {
-					if !flushEvent() {
-						emitCancellation(ctx.Err())
-						return
+				// fork: emit each restored upstream line as its own chunk via the
+				// invoke-repairer (per-line invoke-repair + cwd-restore). When the
+				// claude-cli invoke-repair gate is inactive this forwards the line
+				// verbatim; when active it rewrites a text-encoded tool call into a
+				// real tool_use block before forwarding.
+				if !downstreamClosed {
+					if !emitRepaired(invokeRepairer.ProcessLine(line)) {
+						// Client disconnected mid-emit. Observe the in-progress event:
+						// if the terminal was already delivered this is a clean stop.
+						// Otherwise keep draining the already-received upstream (without
+						// emitting) so the last packet's usage is still recorded on the
+						// 499 cancel, matching the whole-event path's read-ahead.
+						observeEvent()
+						if upstreamCompleted {
+							return
+						}
+						downstreamClosed = true
+						continue
 					}
+				}
+				if len(bytes.TrimSpace(line)) == 0 {
+					observeEvent()
 					if upstreamCompleted || (upstreamStreamErr != nil && !clienterror.IsClaudePolicyRefusalError(upstreamStreamErr)) {
 						break
 					}
 				}
 			}
-			if !flushEvent() {
+			observeEvent()
+			if downstreamClosed {
+				// Downstream was gone before the terminal event reached the client;
+				// record the client cancellation with the usage observed while draining.
 				emitCancellation(ctx.Err())
+				return
+			}
+			if !emitRepaired(invokeRepairer.Flush()) {
+				if !upstreamCompleted {
+					emitCancellation(ctx.Err())
+				}
 				return
 			}
 			if !upstreamCompleted || upstreamStreamErr != nil {
