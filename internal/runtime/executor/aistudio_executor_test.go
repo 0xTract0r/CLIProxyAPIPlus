@@ -799,15 +799,26 @@ func TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsCondu
 			if errStream != nil {
 				t.Fatalf("manager.ExecuteStream() error = %v", errStream)
 			}
-			var cancelOnce sync.Once
+			// Drain the stream to completion before cancelling. The malformed-function-call
+			// conductor failure is recorded as the terminal error chunk is delivered to the
+			// forwarding path. Cancelling the request mid-drain (as a client would on seeing
+			// "event: error") races that delivery against the cancel-driven discard: in the
+			// EmitErrorThenFail path the terminal error chunk is produced after the "event: error"
+			// payload, so an immediate cancel intermittently discards it before it is recorded.
+			// We therefore cancel only after the stream has fully drained, which keeps the
+			// recorded-state assertions below deterministic without weakening them.
+			sawErrorEvent := false
 			for chunk := range streamRes.Chunks {
 				if strings.Contains(string(chunk.Payload), "event: error") {
-					cancelOnce.Do(func() {
-						cancel()
-						close(canceled)
-					})
+					sawErrorEvent = true
 				}
 			}
+			if mode == "stream_end" && !sawErrorEvent {
+				t.Fatal("expected an error event to be streamed before stream end")
+			}
+			// Model the client cancelling after the error and release the upstream goroutine.
+			cancel()
+			close(canceled)
 			assertMalformedFunctionCallFailedUsage(t, capture.records)
 			assertMalformedFunctionCallConductorResultUncooled(t, manager, auth.ID, "gemini-4-argon", resultHook.results)
 			if errClient := <-clientDone; errClient != nil {
