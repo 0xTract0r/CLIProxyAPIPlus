@@ -4470,6 +4470,13 @@ func TestClaudeExecutorStream_AlignsBillingVersionWithStabilizedUserAgent(t *tes
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"model\":\"claude-sonnet-4-6\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"))
+		// Emit a complete terminal so the v8 upstream stream-truncation guard
+		// (claude_executor_stream.go "upstream stream closed before message_stop",
+		// absent on a8ac0c20) does not reject this fixture before the stabilized
+		// billing-version assertion runs. This test exercises the stream serving
+		// path's version alignment, not stream-truncation handling.
+		_, _ = w.Write([]byte("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"))
+		_, _ = w.Write([]byte("data: {\"type\":\"message_stop\"}\n\n"))
 	}))
 	defer server.Close()
 
@@ -4535,6 +4542,13 @@ func TestClaudeExecutorStream_RewritesStaleBillingVersionToStabilizedUserAgent(t
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"model\":\"claude-sonnet-4-6\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"))
+		// Emit a complete terminal so the v8 upstream stream-truncation guard
+		// (claude_executor_stream.go "upstream stream closed before message_stop",
+		// absent on a8ac0c20) does not reject this fixture before the stabilized
+		// billing-version assertion runs. This test exercises the stream serving
+		// path's version alignment, not stream-truncation handling.
+		_, _ = w.Write([]byte("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"))
+		_, _ = w.Write([]byte("data: {\"type\":\"message_stop\"}\n\n"))
 	}))
 	defer server.Close()
 
@@ -4785,8 +4799,11 @@ func TestApplyClaudeHeaders_PrefersSavedManagedHeadersOverGinHeaders(t *testing.
 	if got := req.Header.Get("X-Stainless-Timeout"); got != "600" {
 		t.Fatalf("X-Stainless-Timeout = %q, want %q", got, "600")
 	}
-	if got := req.Header.Get("Accept-Encoding"); got != "identity" {
-		t.Fatalf("Accept-Encoding = %q, want %q", got, "identity")
+	// First-party api.anthropic.com streaming negotiates the real claude-cli
+	// compressed Accept-Encoding; identity is reserved for non-Anthropic gateways
+	// (see TestApplyClaudeHeaders_StreamTransportNegotiation).
+	if got := req.Header.Get("Accept-Encoding"); got != "gzip, deflate, br, zstd" {
+		t.Fatalf("Accept-Encoding = %q, want %q", got, "gzip, deflate, br, zstd")
 	}
 }
 
@@ -4804,17 +4821,24 @@ func TestApplyClaudeHeaders_PreservesClaudeCloakingDefaultsWithoutSavedHeaders(t
 
 	applyClaudeHeaders(req, auth, "sk-ant-oat-test", true, nil, nil, nil, nil, false)
 
-	if got := req.Header.Get("User-Agent"); got != "claude-cli/2.1.211 (external, cli)" {
-		t.Fatalf("User-Agent = %q, want %q", got, "claude-cli/2.1.211 (external, cli)")
+	// Zero-observation cloaking defaults egress at the hardcoded device-profile
+	// floor, deliberately bumped to the current claude-cli triple
+	// (2.1.321 / 0.128.0 / v26.12.1) by the MERGE-DECISION in
+	// helps/claude_device_profile.go; the pre-bump 2.1.211 / v26.3.0 values are stale.
+	if got := req.Header.Get("User-Agent"); got != "claude-cli/2.1.321 (external, cli)" {
+		t.Fatalf("User-Agent = %q, want %q", got, "claude-cli/2.1.321 (external, cli)")
 	}
 	if got := req.Header.Get("X-App"); got != "cli" {
 		t.Fatalf("X-App = %q, want %q", got, "cli")
 	}
-	if got := req.Header.Get("X-Stainless-Runtime-Version"); got != "v26.3.0" {
-		t.Fatalf("X-Stainless-Runtime-Version = %q, want %q", got, "v26.3.0")
+	if got := req.Header.Get("X-Stainless-Runtime-Version"); got != "v26.12.1" {
+		t.Fatalf("X-Stainless-Runtime-Version = %q, want %q", got, "v26.12.1")
 	}
-	if got := req.Header.Get("Accept-Encoding"); got != "identity" {
-		t.Fatalf("Accept-Encoding = %q, want %q", got, "identity")
+	// First-party api.anthropic.com streaming uses the real claude-cli compressed
+	// Accept-Encoding; identity is reserved for non-Anthropic gateways
+	// (see TestApplyClaudeHeaders_StreamTransportNegotiation).
+	if got := req.Header.Get("Accept-Encoding"); got != "gzip, deflate, br, zstd" {
+		t.Fatalf("Accept-Encoding = %q, want %q", got, "gzip, deflate, br, zstd")
 	}
 }
 
