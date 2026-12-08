@@ -42,6 +42,8 @@
 反关联-真实路径计费对齐	fingerprintSalt	pattern	^const fingerprintSalt = "59cf53e54c78"	internal/runtime/executor/claude_executor_cloaking.go
 反关联-代理留白拦截	blockingRoundTripper	symbol	^type blockingRoundTripper struct	internal/runtime/executor/helps/proxy_helpers.go
 反关联-OAuth刷新传输	NewOAuthRefreshUtlsHTTPClient	symbol	^func NewOAuthRefreshUtlsHTTPClient\(	internal/runtime/executor/helps/utlsclient/utls_client.go
+反关联-serving传输test-only拦截	newProxyAwareHTTPClient的production-nil测试override分流(production永不设置,uTLS字节不变;丢失=serving回归测试被uTLS绕过)	pattern	servingTransportTestOverride\(ctx\)	internal/runtime/executor/helps/proxy_helpers.go
+反关联-OAuth刷新test-only拦截	NewOAuthRefreshUtlsHTTPClient的production-nil测试override分流(production永不设置,uTLS字节不变;丢失=refresh回归测试被uTLS绕过)	pattern	testOnlyRefreshTransport != nil	internal/runtime/executor/helps/utlsclient/utls_client.go
 反关联-管理API出站	apiCallUtlsRoundTripper	symbol	^func \(h \*Handler\) apiCallUtlsRoundTripper\(	internal/api/handlers/management/api_tools.go
 反关联-TLS探针	RunProviderTLSProbe	symbol	^func RunProviderTLSProbe\(	internal/runtime/executor/helps/provider_tls_probe.go
 反关联-TLS探针	CaptureSyntheticProviderSNIEvidence	symbol	^func CaptureSyntheticProviderSNIEvidence\(	internal/runtime/executor/helps/tls_evidence_capture.go

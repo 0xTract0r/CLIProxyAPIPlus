@@ -992,6 +992,18 @@ func (r *oauthRefreshRoundTripper) RoundTrip(req *http.Request) (*http.Response,
 // default, matching NewUtlsHTTPClientForProfile. timeout, when > 0, bounds the
 // whole request.
 func NewOAuthRefreshUtlsHTTPClient(proxyURL string, profileID string, timeout time.Duration) *http.Client {
+	// Test-only transport override (see oauth_refresh_test_seam.go). nil on every
+	// production build, so the strict uTLS refresh client below is byte-for-byte
+	// unchanged (the on-wire ClientHello/JA3 is unaffected). Set ONLY by a refresh
+	// test that must intercept auth.openai.com token traffic without a real dial.
+	if testOnlyRefreshTransport != nil {
+		client := &http.Client{Transport: testOnlyRefreshTransport}
+		if timeout > 0 {
+			client.Timeout = timeout
+		}
+		return client
+	}
+
 	proxyURL = strings.TrimSpace(proxyURL)
 
 	// Fail-closed on a present-but-invalid proxy_url. This shared constructor

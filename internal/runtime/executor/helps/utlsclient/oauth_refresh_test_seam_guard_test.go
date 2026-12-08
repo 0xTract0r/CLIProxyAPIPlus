@@ -2,12 +2,100 @@ package utlsclient
 
 import (
 	"crypto/x509"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// seamGuardRoundTripper is an inert RoundTripper used to assert the transport seam
+// replaces the client transport without any real network dial.
+type seamGuardRoundTripper struct{}
+
+func (seamGuardRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusTeapot, Header: make(http.Header), Body: http.NoBody}, nil
+}
+
+// TestOAuthRefreshTransportSeamDefaultsNil asserts the anti-correlation invariant
+// that the full-transport seam is unset by default, so production refresh clients
+// keep the strict uTLS round tripper.
+func TestOAuthRefreshTransportSeamDefaultsNil(t *testing.T) {
+	if testOnlyRefreshTransport != nil {
+		t.Fatalf("testOnlyRefreshTransport must default to nil (strict uTLS); got %T", testOnlyRefreshTransport)
+	}
+	client := NewOAuthRefreshUtlsHTTPClient("", CodexRustlsClientHelloProfileID, time.Second)
+	if _, ok := client.Transport.(*oauthRefreshRoundTripper); !ok {
+		t.Fatalf("production refresh client transport = %T, want *oauthRefreshRoundTripper", client.Transport)
+	}
+}
+
+// TestOAuthRefreshTransportSeamIsTestOnlyAndRestorable asserts the seam only takes
+// effect for clients built after SetOAuthRefreshTransportForTest and that the
+// restore func fully reverts it to the strict uTLS default.
+func TestOAuthRefreshTransportSeamIsTestOnlyAndRestorable(t *testing.T) {
+	rt := seamGuardRoundTripper{}
+	restore := SetOAuthRefreshTransportForTest(rt)
+
+	client := NewOAuthRefreshUtlsHTTPClient("", CodexRustlsClientHelloProfileID, time.Second)
+	if client.Transport != http.RoundTripper(rt) {
+		t.Fatalf("seam not applied: transport = %T, want seamGuardRoundTripper", client.Transport)
+	}
+
+	restore()
+	if testOnlyRefreshTransport != nil {
+		t.Fatalf("restore did not revert seam: testOnlyRefreshTransport = %T, want nil", testOnlyRefreshTransport)
+	}
+	after := NewOAuthRefreshUtlsHTTPClient("", CodexRustlsClientHelloProfileID, time.Second)
+	if _, ok := after.Transport.(*oauthRefreshRoundTripper); !ok {
+		t.Fatalf("post-restore refresh client transport = %T, want *oauthRefreshRoundTripper", after.Transport)
+	}
+}
+
+// TestOAuthRefreshTransportSeamHasNoProductionSetter walks the module and asserts no
+// non-test Go file assigns the seam var or calls its test-only setter, so production
+// refresh always keeps the strict uTLS round tripper.
+func TestOAuthRefreshTransportSeamHasNoProductionSetter(t *testing.T) {
+	moduleRoot := findModuleRoot(t)
+
+	const seamDefFile = "oauth_refresh_test_seam.go"
+
+	err := filepath.Walk(moduleRoot, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if info.IsDir() {
+			base := info.Name()
+			if base == ".git" || base == "vendor" || base == "node_modules" || base == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		if filepath.Base(path) == seamDefFile {
+			return nil
+		}
+		data, errRead := os.ReadFile(path)
+		if errRead != nil {
+			return errRead
+		}
+		content := string(data)
+		if strings.Contains(content, "SetOAuthRefreshTransportForTest(") {
+			t.Errorf("production file %s calls SetOAuthRefreshTransportForTest; the transport seam must stay test-only", path)
+		}
+		if strings.Contains(content, "testOnlyRefreshTransport =") &&
+			!strings.Contains(content, "= testOnlyRefreshTransport") {
+			t.Errorf("production file %s assigns testOnlyRefreshTransport; production must leave it nil", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk module tree: %v", err)
+	}
+}
 
 // TestOAuthRefreshRootCAsSeamDefaultsNil asserts the anti-correlation invariant
 // that the cert-trust seam is unset by default, so production refresh clients

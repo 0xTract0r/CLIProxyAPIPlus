@@ -120,6 +120,19 @@ var (
 // Returns:
 //   - *http.Client: An HTTP client with configured proxy or transport
 func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) *http.Client {
+	// Test-only serving transport override (see serving_transport_test_seam.go).
+	// Absent on every production request, so the core-managed uTLS / proxy path
+	// below is byte-for-byte unchanged (the on-wire ClientHello/JA3 is unaffected).
+	// It is set ONLY by an executor test that must intercept serving traffic the
+	// core-managed uTLS transport would otherwise dial to the real upstream host.
+	if rt, ok := servingTransportTestOverride(ctx); ok {
+		httpClient := &http.Client{Transport: rt}
+		if timeout > 0 {
+			httpClient.Timeout = timeout
+		}
+		return httpClient
+	}
+
 	var proxyURL string
 	if auth != nil {
 		proxyURL = strings.TrimSpace(auth.ProxyURL)

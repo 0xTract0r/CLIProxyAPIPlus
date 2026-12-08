@@ -16,6 +16,7 @@ import (
 
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps/utlsclient"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -30,12 +31,18 @@ func TestCodexUnknownRefreshSurvivesForcedRefreshAndFileAlias(t *testing.T) {
 		t.Skipf("symlink unavailable: %v", errSymlink)
 	}
 	calls := 0
-	original := http.DefaultTransport
-	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	mockRT := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"access_token":`)), Request: req}, nil
 	})
+	original := http.DefaultTransport
+	http.DefaultTransport = mockRT
 	t.Cleanup(func() { http.DefaultTransport = original })
+	// The fork's codex OAuth refresh uses a strict uTLS client that dials
+	// auth.openai.com directly, bypassing http.DefaultTransport. Route refresh
+	// through the mock via the test-only seam; production leaves it nil so the uTLS
+	// refresh ClientHello/JA3 is byte-for-byte unchanged.
+	t.Cleanup(utlsclient.SetOAuthRefreshTransportForTest(mockRT))
 	for _, filename := range []string{path, alias} {
 		manager := cliproxyauth.NewManager(nil, nil, nil)
 		manager.RegisterExecutor(NewCodexExecutor(&config.Config{}))
@@ -104,6 +111,11 @@ func TestCodexExecutorPreSendRefreshFailureRecoversOnLaterAttempt(t *testing.T) 
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = baseTransport
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	// The fork's codex OAuth refresh uses a strict uTLS client that dials
+	// auth.openai.com directly; route it through baseTransport (which redirects to
+	// the local TLS server) via the test-only seam. production leaves it nil so the
+	// uTLS refresh fingerprint is unchanged.
+	t.Cleanup(utlsclient.SetOAuthRefreshTransportForTest(baseTransport))
 
 	cfg := &config.Config{AuthDir: dir}
 	manager := cliproxyauth.NewManager(nil, nil, nil)

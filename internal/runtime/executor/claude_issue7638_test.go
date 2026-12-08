@@ -15,6 +15,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -417,18 +418,19 @@ func TestClaudeIssue7638_CountTokensAndKVPersistenceAcrossRestart(t *testing.T) 
 		}
 	})
 
-	// FLAGGED — Fork-vs-Upstream, left red pending lead decision. Unlike the other
-	// issue7638 tests (converted to a loopback base_url server), this one asserts on
-	// the upstream count_tokens WIRE body. count_tokens only reaches upstream when
-	// isAnthropicUpstreamBase(base) is true (shouldUseClaudeUpstreamTokenCount); a
-	// local base_url makes count_tokens use a local estimate that never calls the
-	// advisor stripper (stripForeignClaudeAdvisorBlocksDoc is upstream-only in
-	// countTokensUpstream). An api.anthropic.com base, however, forces the fork's
-	// core-managed uTLS fingerprint transport, which takes priority over an injected
-	// context RoundTripper (long-standing fork behavior, identical in a8ac0c20) and
-	// performs a real dial. So the count_tokens upstream wire cannot be captured for a
-	// Claude credential in the fork. Aligning without weakening would require changing
-	// the anti-correlation transport priority (封号面, out of scope for this batch).
+	// Unlike the other issue7638 tests (converted to a loopback base_url server),
+	// this one asserts on the upstream count_tokens WIRE body. count_tokens only
+	// reaches upstream when isAnthropicUpstreamBase(base) is true
+	// (shouldUseClaudeUpstreamTokenCount); a local base_url makes count_tokens use a
+	// local estimate that never calls the advisor stripper
+	// (stripForeignClaudeAdvisorBlocksDoc is upstream-only in countTokensUpstream). An
+	// api.anthropic.com base, however, forces the fork's core-managed uTLS fingerprint
+	// transport, which takes priority over "cliproxy.roundtripper" (long-standing fork
+	// behavior, identical in a8ac0c20) and would perform a real dial. The test-only
+	// serving override (helps.WithServingTransportOverrideForTest) intercepts that
+	// transport so the upstream count_tokens wire is captured WITHOUT weakening the
+	// anti-correlation path: production never sets the override key, so the uTLS
+	// ClientHello/JA3 is byte-for-byte unchanged in production.
 	var captured [][]byte
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(req.Body)
@@ -440,7 +442,7 @@ func TestClaudeIssue7638_CountTokensAndKVPersistenceAcrossRestart(t *testing.T) 
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(respBody)), Request: req}, nil
 	})
 	// baseURL="" → defaults to api.anthropic.com so count_tokens takes the upstream path.
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 	authA := claudeIssue7638OAuthAuth("cred-persist-a", "sk-ant-oat-pa", "11111111-1111-4111-8111-111111111113", "")
 	authB := claudeIssue7638OAuthAuth("cred-persist-b", "sk-ant-oat-pb", "22222222-2222-4222-8222-222222222224", "")
 	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}

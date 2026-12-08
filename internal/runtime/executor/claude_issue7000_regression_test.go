@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -57,7 +58,12 @@ func captureClaudeIssue7000(t *testing.T, executor claudeIssue7000Executor, auth
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(strings.NewReader(response)), Request: req}, nil
 	})
-	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	// A claude Provider auth resolves to the core-managed uTLS serving transport,
+	// which takes priority over "cliproxy.roundtripper" and would dial the real
+	// host. Install the test-only serving override so Execute/ExecuteStream/
+	// CountTokens route through the mock; production never sets this key, so the
+	// uTLS fingerprint path stays byte-for-byte unchanged.
+	ctx := helps.WithServingTransportOverrideForTest(context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 	switch method {
 	case "Execute":
 		if _, errExecute := executor.Execute(ctx, auth, request, options); errExecute != nil {
@@ -371,7 +377,11 @@ func TestClaudeExecutor_Issue7000ManagerRetryKeepsAuto(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(strings.NewReader(response)), Request: req}, nil
 			})
-			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+			// claude Provider auth → core-managed uTLS serving transport, which takes
+			// priority over "cliproxy.roundtripper". Install the test-only serving
+			// override so the manager retry path routes through the mock (production
+			// never sets this key; the uTLS fingerprint path is unchanged).
+			ctx := helps.WithServingTransportOverrideForTest(context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport)), http.RoundTripper(transport))
 			payload := claudeIssue7000Payload(model, `{"type":"tool","name":"lookup_weather","disable_parallel_tool_use":true}`)
 			request := cliproxyexecutor.Request{Model: model, Payload: payload}
 			options := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}
