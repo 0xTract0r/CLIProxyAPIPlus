@@ -59,7 +59,13 @@ func TestRequestGitLabPATToken_SavesAuthRecord(t *testing.T) {
 	defer upstream.Close()
 
 	store := &memoryAuthStore{}
-	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, coreauth.NewManager(nil, nil, nil))
+	// This test inspects the saved auth record directly via the in-memory store,
+	// so it drives the save path without a manager. saveTokenRecord's optional
+	// post-save manager registration re-reads the persisted credential from disk
+	// (registerAuthFromFileWithID), which the in-memory store intentionally does
+	// not back with a real file; a nil manager skips that step and keeps the test
+	// focused on the store.Save contract.
+	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, nil)
 	h.tokenStore = store
 
 	rec := httptest.NewRecorder()
