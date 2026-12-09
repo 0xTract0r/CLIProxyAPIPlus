@@ -25,7 +25,10 @@ func TestCopilotV8DeviceOAuth(t *testing.T) {
 	}{
 		{name: "authorized", method: http.MethodGet, grant: `{"access_token":"github-fixture"}`, wantStatus: "ok"},
 		{name: "denied", method: http.MethodPost, grant: `{"error":"access_denied"}`, wantStatus: "error"},
-		{name: "cancelled", method: http.MethodGet, grant: `{"access_token":"github-fixture"}`, wantStatus: "error", cancel: true},
+		// Fork cancel mechanism: CancelOAuthSession keeps a "cancelled" tombstone
+		// (not an upstream delete), so GetAuthStatus reports "cancelled" for a
+		// cancelled device flow -- see TestCancelOAuthSessionMarksStatusCancelled.
+		{name: "cancelled", method: http.MethodGet, grant: `{"access_token":"github-fixture"}`, wantStatus: "cancelled", cancel: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,9 +104,9 @@ func TestCopilotV8DeviceOAuth(t *testing.T) {
 					t.Fatalf("unexpected final status (%d): %s", rec.Code, rec.Body)
 				}
 				data, errRead := os.ReadFile(savedPath)
-				if tt.wantStatus == "error" {
+				if tt.wantStatus != "ok" {
 					if !os.IsNotExist(errRead) {
-						t.Fatalf("failed login should not save credentials: %v", errRead)
+						t.Fatalf("failed/cancelled login should not save credentials: %v", errRead)
 					}
 					return
 				}

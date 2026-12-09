@@ -224,8 +224,13 @@ func TestCompleteDevinOAuthFailures(t *testing.T) {
 			h.completeDevinOAuth(context.Background(), authDir, state, "verifier", service)
 			_, status, ok := GetOAuthSession(state)
 			if test.cancelDuringCreate {
-				if ok {
-					t.Fatal("cancelled session was recreated")
+				// Fork cancel mechanism: CancelOAuthSession keeps a "cancelled"
+				// tombstone (not an upstream delete), so the session persists with
+				// a "cancelled" status rather than disappearing. The commit path is
+				// blocked by the cancellation, so no credential is saved (asserted
+				// below). See TestCancelOAuthSessionMarksStatusCancelled.
+				if !ok || status != oauthSessionStatusCancelled {
+					t.Fatalf("cancelled flow = (status %q, ok %v); want cancelled tombstone", status, ok)
 				}
 			} else if !ok || status != test.want {
 				t.Fatalf("status = %q, exists = %v; want %q", status, ok, test.want)
