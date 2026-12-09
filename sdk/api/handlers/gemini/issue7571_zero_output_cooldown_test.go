@@ -86,6 +86,7 @@ func TestIssue7571_ZeroOutputMalformedFunctionCallRotatesWithoutCoolingUnrelated
 					ID:       "ag-issue7571-" + scenario.name + "-" + suffix,
 					Provider: "antigravity",
 					Status:   coreauth.StatusActive,
+					ProxyURL: "direct",
 					Metadata: map[string]any{
 						"access_token": "token-" + suffix,
 						"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -180,6 +181,7 @@ func TestIssue7571_ZeroOutputMalformedFunctionCallRotatesWithoutCoolingUnrelated
 			ID:       "ag-issue7571-primary",
 			Provider: "antigravity",
 			Status:   coreauth.StatusActive,
+			ProxyURL: "direct",
 			Metadata: map[string]any{
 				"access_token": "token-ag",
 				"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -194,6 +196,7 @@ func TestIssue7571_ZeroOutputMalformedFunctionCallRotatesWithoutCoolingUnrelated
 			ID:       "vertex-issue7571-fallback",
 			Provider: "vertex",
 			Status:   coreauth.StatusActive,
+			ProxyURL: "direct",
 			Attributes: map[string]string{
 				"api_key":  "vertex-key",
 				"base_url": vertexServer.URL,

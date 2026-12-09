@@ -55,6 +55,7 @@ func TestIssue7513_GeminiStreamRotatesFromAntigravityZeroOutputToHealthyVertex(t
 		ID:       "ag-issue7513-primary",
 		Provider: "antigravity",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-ag",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -69,6 +70,7 @@ func TestIssue7513_GeminiStreamRotatesFromAntigravityZeroOutputToHealthyVertex(t
 		ID:       "vertex-issue7513-fallback",
 		Provider: "vertex",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "vertex-test-key",
 			"base_url": vertexServer.URL,
@@ -132,6 +134,7 @@ func TestIssue7513_GeminiStreamAndNonStreamReturnHTTP502WhenRetriesExhausted(t *
 		ID:       "ag-issue7513-only",
 		Provider: "antigravity",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token":    "token-ag",
 			"expired":         time.Now().Add(24 * time.Hour).Format(time.RFC3339),
