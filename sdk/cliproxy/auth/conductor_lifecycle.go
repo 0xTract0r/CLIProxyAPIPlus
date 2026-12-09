@@ -163,6 +163,18 @@ func (m *Manager) Update(ctx context.Context, auth *Auth) (*Auth, error) {
 	if preserveQuarantineFieldsOnStaleWriteback(auth, existing) {
 		logEntryWithRequestID(ctx).WithField("auth_id", auth.ID).Warn("auth update carried stale auto-quarantine fields; preserved live quarantine state")
 	}
+	// Guard against a stale write-back silently rolling back the terminal
+	// reauth-required lock: a background quota-snapshot poll whose manager.List()
+	// clone predates a completed re-auth would otherwise resurrect the cleared
+	// lock (or, symmetrically, clear a freshly-set lock) by wholesale-overwriting
+	// the live entry. Keyed off the in-memory reauthLockStateAt freshness clock,
+	// parallel to the quarantine guard above. Left ungated by isRefreshResultWrite
+	// (like the quarantine guard, unlike the token guard): the reauth lock is a
+	// terminal "this credential is bad" lock the selector gates on, and the
+	// freshness clock -- not the write's provenance -- is what decides the winner.
+	if preserveReauthLockFieldsOnStaleWriteback(auth, existing) {
+		logEntryWithRequestID(ctx).WithField("auth_id", auth.ID).Warn("auth update carried stale reauth-lock fields; preserved live reauth state")
+	}
 	now := time.Now()
 	clearedCooldown := false
 	if m.cooldownDisabledForAuth(auth) || auth.Disabled || auth.Status == StatusDisabled {
