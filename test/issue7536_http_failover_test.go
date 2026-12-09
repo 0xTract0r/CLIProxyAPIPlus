@@ -53,6 +53,7 @@ func TestIssue7536_SignatureOnlyZeroOutputNoFinishReasonRotatesAndExhaustsTo502(
 		ID:       "ag-7536-bad",
 		Provider: "antigravity",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-bad",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -67,6 +68,7 @@ func TestIssue7536_SignatureOnlyZeroOutputNoFinishReasonRotatesAndExhaustsTo502(
 		ID:       "ag-7536-ok",
 		Provider: "antigravity",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-ok",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -115,6 +117,7 @@ func TestIssue7536_SignatureOnlyZeroOutputNoFinishReasonRotatesAndExhaustsTo502(
 			ID:       "ag-7536-exhausted-" + suffix,
 			Provider: "antigravity",
 			Status:   coreauth.StatusActive,
+			ProxyURL: "direct",
 			Metadata: map[string]any{
 				"access_token": "token-" + suffix,
 				"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),

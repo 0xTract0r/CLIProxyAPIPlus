@@ -102,6 +102,7 @@ func TestIssue7513_ClaudeAndOpenAIEndpointsRotateAndExhaustTo502(t *testing.T) {
 				ID:       "ag-fail-" + ep.name,
 				Provider: "antigravity",
 				Status:   coreauth.StatusActive,
+				ProxyURL: "direct",
 				Metadata: map[string]any{
 					"access_token": "token-ag",
 					"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -116,6 +117,7 @@ func TestIssue7513_ClaudeAndOpenAIEndpointsRotateAndExhaustTo502(t *testing.T) {
 				ID:       "vertex-ok-" + ep.name,
 				Provider: "vertex",
 				Status:   coreauth.StatusActive,
+				ProxyURL: "direct",
 				Attributes: map[string]string{
 					"api_key":  "vertex-key",
 					"base_url": vertexServer.URL,
@@ -167,6 +169,7 @@ func TestIssue7513_ClaudeAndOpenAIEndpointsRotateAndExhaustTo502(t *testing.T) {
 					ID:       "ag-exhausted-" + ep.name + "-" + suffix,
 					Provider: "antigravity",
 					Status:   coreauth.StatusActive,
+					ProxyURL: "direct",
 					Metadata: map[string]any{
 						"access_token": "token-ag-" + suffix,
 						"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -252,6 +255,7 @@ func TestIssue7513_ApplyPatchAbnormalEOFWithoutUsageRotatesAndExhaustsTo502(t *t
 		ID:       "ag-patch-fail",
 		Provider: "antigravity",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-ag",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -263,6 +267,7 @@ func TestIssue7513_ApplyPatchAbnormalEOFWithoutUsageRotatesAndExhaustsTo502(t *t
 		ID:         "vertex-patch-ok",
 		Provider:   "vertex",
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		Attributes: map[string]string{"api_key": "vertex-key", "base_url": vertexServer.URL, "priority": "1"},
 	}
 	for _, a := range []*coreauth.Auth{agAuth, vertexAuth} {
@@ -297,6 +302,7 @@ func TestIssue7513_ApplyPatchAbnormalEOFWithoutUsageRotatesAndExhaustsTo502(t *t
 		ID:       "ag-patch-exhausted",
 		Provider: "antigravity",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token":    "token-ag",
 			"expired":         time.Now().Add(24 * time.Hour).Format(time.RFC3339),
@@ -349,6 +355,7 @@ func TestIssue7513_PartialTextWithMalformedFunctionCallPreservedOverClaudeHTTP(t
 		ID:       "ag-partial-http",
 		Provider: "antigravity",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"access_token": "token-ag",
 			"expired":      time.Now().Add(24 * time.Hour).Format(time.RFC3339),
