@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,15 +39,12 @@ func TestCodexSearchReadErrorDiagnosticInDownstreamLog(t *testing.T) {
 			if recorder.Code != http.StatusBadGateway || recorder.Body.String() != `{"error":"Failed to read Codex search response"}` {
 				t.Fatalf("client response changed: status=%d body=%s", recorder.Code, recorder.Body.String())
 			}
-			paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log"))
+			paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log.gz"))
 			if errGlob != nil || len(paths) != 1 {
 				t.Fatalf("logs = %v, error = %v", paths, errGlob)
 			}
-			data, errRead := os.ReadFile(paths[0])
-			if errRead != nil {
-				t.Fatal(errRead)
-			}
-			before, response, found := strings.Cut(string(data), "=== RESPONSE ===\n")
+			data := decompressRequestLog(t, paths[0])
+			before, response, found := strings.Cut(data, "=== RESPONSE ===\n")
 			if !found || !strings.Contains(response, "Error: "+io.ErrUnexpectedEOF.Error()+"\n\nHeaders:\n") || !strings.Contains(response, "\nBody:\n"+recorder.Body.String()) {
 				t.Fatalf("response diagnostic missing:\n%s", data)
 			}

@@ -371,14 +371,10 @@ func TestServerRejectsIncompleteUnauthenticatedRequestBodiesPromptly(t *testing.
 				}
 				foundBodyInLog := false
 				for _, entry := range entries {
-					if !strings.HasSuffix(entry.Name(), ".log") {
+					if !strings.HasSuffix(entry.Name(), ".log.gz") {
 						continue
 					}
-					content, errReadFile := os.ReadFile(filepath.Join(logsDir, entry.Name()))
-					if errReadFile != nil {
-						t.Fatalf("read log file: %v", errReadFile)
-					}
-					if strings.Contains(string(content), "authenticated-test-marker") {
+					if strings.Contains(decompressRequestLog(t, filepath.Join(logsDir, entry.Name())), "authenticated-test-marker") {
 						foundBodyInLog = true
 						break
 					}

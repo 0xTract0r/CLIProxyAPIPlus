@@ -2,6 +2,8 @@ package api
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -3528,6 +3530,27 @@ func TestUpdateClientsContext_AntigravityConnectionPoolPurgesTransports(t *testi
 	}
 }
 
+// decompressRequestLog reads a gzip-compressed request log file and returns its
+// decompressed plaintext. The fork writes request logs as immediate .log.gz via
+// writeCompressedRequestLog, so tests asserting on log contents must gunzip first.
+func decompressRequestLog(t *testing.T, path string) string {
+	t.Helper()
+	raw, errRead := os.ReadFile(path)
+	if errRead != nil {
+		t.Fatalf("read log file %s: %v", path, errRead)
+	}
+	gz, errGzip := gzip.NewReader(bytes.NewReader(raw))
+	if errGzip != nil {
+		t.Fatalf("open gzip log %s: %v", path, errGzip)
+	}
+	defer func() { _ = gz.Close() }()
+	data, errReadAll := io.ReadAll(gz)
+	if errReadAll != nil {
+		t.Fatalf("read gzip log %s: %v", path, errReadAll)
+	}
+	return string(data)
+}
+
 type mockServerStreamingCaptureExecutor struct {
 	cfg            *proxyconfig.Config
 	capturedCtx    context.Context
@@ -3600,6 +3623,10 @@ func TestServerResponsesStreamingRequestLogCapturesUpstreamSections(t *testing.T
 		ID:       "codex-stream-auth",
 		Provider: mockExec.Identifier(),
 		Status:   auth.StatusActive,
+		// Explicit direct egress: satisfies the fork T041 scheduler proxy gate (a
+		// non-empty proxy_url keeps the account schedulable) without routing through
+		// a proxy, matching the established fork codex-executor test pattern.
+		ProxyURL: "direct",
 	}
 	if _, err := server.handlers.AuthManager.Register(context.Background(), credential); err != nil {
 		t.Fatalf("register auth: %v", err)
@@ -3629,7 +3656,7 @@ func TestServerResponsesStreamingRequestLogCapturesUpstreamSections(t *testing.T
 	}
 	var logPath string
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "v1-responses-") && strings.HasSuffix(entry.Name(), ".log") {
+		if strings.HasPrefix(entry.Name(), "v1-responses-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 			logPath = filepath.Join(logsDir, entry.Name())
 			break
 		}
@@ -3637,11 +3664,7 @@ func TestServerResponsesStreamingRequestLogCapturesUpstreamSections(t *testing.T
 	if logPath == "" {
 		t.Fatal("streaming request log was not created in logs dir")
 	}
-	content, errReadLog := os.ReadFile(logPath)
-	if errReadLog != nil {
-		t.Fatalf("read log file: %v", errReadLog)
-	}
-	logText := string(content)
+	logText := decompressRequestLog(t, logPath)
 	apiRequestIdx := strings.Index(logText, "=== API REQUEST 1 ===")
 	if apiRequestIdx == -1 {
 		t.Fatalf("streaming log missing API REQUEST 1:\n%s", logText)
@@ -3712,6 +3735,10 @@ func TestServerCodexAPIKeyResponsesStreamingRequestLog(t *testing.T) {
 		ID:       "codex-api-key-test",
 		Provider: "codex",
 		Status:   auth.StatusActive,
+		// Explicit direct egress keeps the account past the fork T041 scheduler proxy
+		// gate and the account-level egress guard (ModeDirect is allowed), so the real
+		// codex executor dials the loopback mock upstream directly.
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			auth.AttributeAPIKey: "test-codex-key",
 			"base_url":           mockUpstream.URL,
@@ -3747,7 +3774,7 @@ func TestServerCodexAPIKeyResponsesStreamingRequestLog(t *testing.T) {
 	}
 	var logPath string
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "v1-responses-") && strings.HasSuffix(entry.Name(), ".log") {
+		if strings.HasPrefix(entry.Name(), "v1-responses-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 			logPath = filepath.Join(logsDir, entry.Name())
 			break
 		}
@@ -3755,11 +3782,7 @@ func TestServerCodexAPIKeyResponsesStreamingRequestLog(t *testing.T) {
 	if logPath == "" {
 		t.Fatal("streaming request log was not created in logs dir")
 	}
-	content, errReadLog := os.ReadFile(logPath)
-	if errReadLog != nil {
-		t.Fatalf("read log file: %v", errReadLog)
-	}
-	logText := string(content)
+	logText := decompressRequestLog(t, logPath)
 	apiRequestIdx := strings.Index(logText, "=== API REQUEST 1 ===")
 	if apiRequestIdx == -1 {
 		t.Fatalf("streaming log missing API REQUEST 1:\n%s", logText)
