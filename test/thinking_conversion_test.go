@@ -1092,7 +1092,11 @@ func TestThinkingE2EMatrix_Suffix(t *testing.T) {
 			includeThoughts: "",
 			expectErr:       false,
 		},
-		// Case 95: Gemini-CLI to Antigravity, budget 8192 → passthrough (normal value)
+		// Case 95: Gemini-CLI to Antigravity, budget 8192 → passthrough (normal value).
+		// Like the structurally identical Case 89 (gemini->antigravity, budget 8192),
+		// the source carries no explicit includeThoughts and no summary intent, so
+		// under the "visibility only on explicit intent" model the antigravity applier
+		// writes thinkingBudget without defaulting includeThoughts.
 		{
 			name:            "95",
 			from:            "gemini-cli",
@@ -1101,7 +1105,7 @@ func TestThinkingE2EMatrix_Suffix(t *testing.T) {
 			inputJSON:       `{"model":"gemini-budget-model(8192)","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`,
 			expectField:     "request.generationConfig.thinkingConfig.thinkingBudget",
 			expectValue:     "8192",
-			includeThoughts: "true",
+			includeThoughts: "",
 			expectErr:       false,
 		},
 
