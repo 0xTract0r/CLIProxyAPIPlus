@@ -66,7 +66,13 @@ func TestManagementV8RoutesShareAccessControl(t *testing.T) {
 
 func TestManagementV8IndependentContract(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	raw := "port: 8317\nrequest-retry: 3\ndebug: false\napi-keys: [client]\nremote-management: {secret-key: test-password}\n"
+	// Global proxy-url "direct" satisfies the fork OAuth egress guard
+	// (management.checkOAuthStartEgress): a new-account OAuth start needs a usable
+	// proxy for the later token exchange, and "direct" is the explicit-operator
+	// sentinel accepted without routing through a proxy. The upstream v8 contract
+	// test predates this fork guard, so the auth-url assertions below would
+	// otherwise 400 with empty_proxy_url.
+	raw := "port: 8317\nrequest-retry: 3\ndebug: false\napi-keys: [client]\nproxy-url: direct\nremote-management: {secret-key: test-password}\n"
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

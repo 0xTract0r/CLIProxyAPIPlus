@@ -3500,8 +3500,14 @@ func TestUpdateClientsContext_AntigravityConnectionPoolPurgesTransports(t *testi
 	defer srv.Close()
 
 	testAuth := &auth.Auth{
-		ID:         "hot-reload-test-auth",
-		Provider:   "antigravity",
+		ID:       "hot-reload-test-auth",
+		Provider: "antigravity",
+		// ProxyURL "direct" satisfies the fork T041 egress guard
+		// (helps.newProxyAwareHTTPClient blocks account egress when proxy_url is
+		// empty to prevent IP exposure); "direct" is the explicit-operator sentinel
+		// allowing a real dial to the loopback httptest server so the antigravity
+		// transport is actually built and cached before the hot reload.
+		ProxyURL:   "direct",
 		Attributes: map[string]string{"base_url": srv.URL},
 		Metadata: map[string]any{
 			"access_token": "token",
@@ -4395,9 +4401,14 @@ func testServerResponsesWebsocketReauthorizesEachTurn(t *testing.T, requestLog b
 	wsExec := &serverResponsesWebsocketCaptureExecutor{}
 	server.handlers.AuthManager.RegisterExecutor(wsExec)
 	authEntry := &auth.Auth{
-		ID:         "ws-reauth-auth",
-		Provider:   "codex",
-		Status:     auth.StatusActive,
+		ID:       "ws-reauth-auth",
+		Provider: "codex",
+		Status:   auth.StatusActive,
+		// ProxyURL "direct" satisfies the fork T041 scheduler proxy gate
+		// (scheduler.authMissingProxyURL drops accounts with an empty proxy_url);
+		// without it this upstream auth is skipped from scheduling and the
+		// websocket turn closes abnormally before executing.
+		ProxyURL:   "direct",
 		Attributes: map[string]string{"websockets": "true"},
 	}
 	if _, errReg := server.handlers.AuthManager.Register(context.Background(), authEntry); errReg != nil {
@@ -4493,7 +4504,10 @@ func testServerResponsesWebsocketReauthorizesEachTurn(t *testing.T, requestLog b
 			if strings.HasSuffix(entry.Name(), ".tmp") || strings.HasPrefix(entry.Name(), "request-log-parts-") {
 				t.Errorf("request log temporary entry remains after handler completion: %s", entry.Name())
 			}
-			if strings.HasSuffix(entry.Name(), ".log") {
+			// The fork publishes completed request logs as immediate .log.gz via
+			// writeCompressedRequestLog (upstream wrote plain .log); count both so the
+			// completion assertion matches the fork's compressed log format.
+			if strings.HasSuffix(entry.Name(), ".log") || strings.HasSuffix(entry.Name(), ".log.gz") {
 				logCount++
 			}
 		}
