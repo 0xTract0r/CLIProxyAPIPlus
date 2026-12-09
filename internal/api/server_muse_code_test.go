@@ -193,6 +193,7 @@ func TestMuseCodeClientEndpointsRelayToMetaOrigin(t *testing.T) {
 		ID:       "meta-muse-code-relay",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "meta-upstream-secret",
 			"base_url": upstream.URL + "/v1",
