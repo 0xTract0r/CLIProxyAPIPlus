@@ -72,6 +72,7 @@ func TestRelayHeadersQueryAndDisallowedPaths(t *testing.T) {
 		ID:       "meta-headers-test",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "meta-secret",
 			"base_url": upstream.URL + "/api/v1",
@@ -275,6 +276,7 @@ func TestRelayDCAOnlyMintsOnceAndUsesMintedOrigin(t *testing.T) {
 		ID:       "meta-dca-only",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"type":         "meta",
 			"access_token": "dca:initial-device-token",
@@ -333,6 +335,7 @@ func TestRelayRefreshesOnceOn401AndRetiresOnSecond401(t *testing.T) {
 		ID:       "meta-refresh-test",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"type":         "meta",
 			"access_token": "stale-key",
@@ -397,6 +400,7 @@ func TestRelaySkipsRateLimitedCredentialAndPassesRetryAfter(t *testing.T) {
 		ID:       "meta-high-429",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "bad-key",
 			"base_url": badUpstream.URL + "/v1",
@@ -407,6 +411,7 @@ func TestRelaySkipsRateLimitedCredentialAndPassesRetryAfter(t *testing.T) {
 		ID:       "meta-backup-ok",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "good-key",
 			"base_url": goodUpstream.URL + "/v1",
@@ -450,6 +455,7 @@ func TestRelayModelCooldownDoesNotHideOtherHealthyCredential(t *testing.T) {
 		ID:       "meta-cred-a",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "key-a",
 			"base_url": upstream.URL + "/v1",
@@ -459,6 +465,7 @@ func TestRelayModelCooldownDoesNotHideOtherHealthyCredential(t *testing.T) {
 		ID:       "meta-cred-b",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "key-b",
 			"base_url": upstream.URL + "/v1",
