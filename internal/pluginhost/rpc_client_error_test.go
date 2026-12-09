@@ -70,6 +70,7 @@ func TestPluginErrorCarriesRetryAfterIntoCooldownAndHTTPHeader(t *testing.T) {
 		ID:         authID,
 		Provider:   provider,
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		FileName:   "auth-retry-after-1.json",
 		Attributes: map[string]string{"type": "api_key"},
 	}
@@ -464,6 +465,7 @@ func TestPluginCountTokensNotImplementedDoesNotTriggerCooldown(t *testing.T) {
 		ID:         authID,
 		Provider:   provider,
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		FileName:   "kiro-auth-count-tokens-501.json",
 		Attributes: map[string]string{"type": "oauth"},
 	}
@@ -606,6 +608,7 @@ func TestPluginExecutor429CredentialScopedCoolsEntireCredentialAndSiblingModels(
 				ID:         authID,
 				Provider:   provider,
 				Status:     coreauth.StatusActive,
+				ProxyURL:   "direct",
 				FileName:   authID + ".json",
 				Attributes: map[string]string{"type": "oauth"},
 				ModelStates: map[string]*coreauth.ModelState{
@@ -787,6 +790,7 @@ func TestPluginExecutorStream429CredentialScopedCoolsEntireCredential(t *testing
 				ID:         authID,
 				Provider:   provider,
 				Status:     coreauth.StatusActive,
+				ProxyURL:   "direct",
 				FileName:   authID + ".json",
 				Attributes: map[string]string{"type": "oauth"},
 			}

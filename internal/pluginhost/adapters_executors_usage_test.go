@@ -158,6 +158,7 @@ func TestExecutorAdapterExecuteThroughAuthManagerPublishesUsage(t *testing.T) {
 		ID:         "auth-mgr-1",
 		Provider:   "plugin-provider-mgr",
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		FileName:   "auth-mgr-1.json",
 		Attributes: map[string]string{"type": "oauth"},
 	}
@@ -495,6 +496,7 @@ func TestExecutorAdapterExecuteStreamThroughAuthManagerPublishesUsage(t *testing
 		ID:         "auth-stream-mgr-1",
 		Provider:   "plugin-provider-stream-mgr",
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		FileName:   "auth-stream-mgr-1.json",
 		Attributes: map[string]string{"type": "oauth"},
 	}
