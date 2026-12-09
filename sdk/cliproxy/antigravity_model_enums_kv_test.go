@@ -93,6 +93,11 @@ func TestAntigravityModelEnumLocalKVRestart(t *testing.T) {
 	first := coreauth.NewManager(store, nil, nil)
 	auth := antigravityTestAuth(id, srv.URL)
 	auth.ProxyURL = "direct"
+	// The FileTokenStore persists only Metadata; ProxyURL is a runtime field
+	// re-hydrated from Metadata["proxy_url"] on load (as production setup/merge
+	// paths persist it). Mirror it here so the reloaded credential keeps the same
+	// capability route fingerprint and the warm KV snapshot is reused on restart.
+	auth.Metadata["proxy_url"] = "direct"
 	auth.Metadata["type"] = "antigravity"
 	auth.Metadata["base_url"] = srv.URL
 	auth.Metadata["refresh_token"] = "refresh-token"
