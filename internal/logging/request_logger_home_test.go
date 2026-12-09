@@ -562,7 +562,8 @@ func TestFileRequestLogger_UsesShortRequestIDForLocalAndFullForHome(t *testing.T
 		t.Fatalf("expected 1 log file, got %d", len(entries))
 	}
 	filename := entries[0].Name()
-	expectedSuffix := "-" + expectedShortID + ".log"
+	// Fork publishes gzip-compressed request logs, so the on-disk name ends in .log.gz.
+	expectedSuffix := "-" + expectedShortID + ".log.gz"
 	if !strings.HasSuffix(filename, expectedSuffix) {
 		t.Fatalf("filename %q does not have expected suffix %q", filename, expectedSuffix)
 	}

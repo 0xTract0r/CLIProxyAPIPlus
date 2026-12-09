@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,15 +122,13 @@ func TestResponseDiagnosticsInFileAndHomeLogs(t *testing.T) {
 					}
 					logText = payload.RequestLog
 				} else {
-					paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log"))
+					// Fork writes gzip-compressed request logs (*.log.gz); glob and
+					// decompress rather than reading a plain *.log file.
+					paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log.gz"))
 					if errGlob != nil || len(paths) != 1 {
 						t.Fatalf("logs = %v, error = %v", paths, errGlob)
 					}
-					data, errRead := os.ReadFile(paths[0])
-					if errRead != nil {
-						t.Fatal(errRead)
-					}
-					logText = string(data)
+					logText = string(readCompressedRequestLog(t, paths[0]))
 				}
 				before, response, found := strings.Cut(logText, "=== RESPONSE ===\n")
 				if !found || !strings.Contains(response, "Status: 502\nError: unexpected EOF\n\nHeaders:\n") || !strings.Contains(response, "\nBody:\n"+string(body)) {
