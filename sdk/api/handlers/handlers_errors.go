@@ -160,7 +160,10 @@ func (h *BaseAPIHandler) WriteErrorResponse(c *gin.Context, msg *interfaces.Erro
 		// auth_unavailable) carry no Retry-After of their own, so synthesize a short,
 		// fixed hint directly from the error code. This is independent of the passthrough
 		// gate and of msg.Addon, so it never relaxes the Addon passthrough below.
-		if retryAfter, ok := authUnavailableRetryAfter(msg.Error); ok {
+		// A locally trusted recovery hint (e.g. a credential NextRetryAfter cooldown
+		// already surfaced via SafeResponseHeaders above) outranks this fixed fallback,
+		// so only synthesize the default window when no trusted deadline is present.
+		if retryAfter, ok := authUnavailableRetryAfter(msg.Error); ok && !coreauth.HasTrustedRetryDeadline(msg.Error) {
 			c.Writer.Header().Set("Retry-After", retryAfter)
 		}
 	}
