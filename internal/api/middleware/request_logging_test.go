@@ -29,6 +29,27 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 )
 
+// readCompressedLog opens a gzip-compressed request log (the fork publishes
+// *.log.gz) and returns its decompressed bytes.
+func readCompressedLog(t *testing.T, path string) []byte {
+	t.Helper()
+	file, errOpen := os.Open(path)
+	if errOpen != nil {
+		t.Fatalf("open compressed log %s: %v", path, errOpen)
+	}
+	defer func() { _ = file.Close() }()
+	gz, errGzip := gzip.NewReader(file)
+	if errGzip != nil {
+		t.Fatalf("open gzip reader %s: %v", path, errGzip)
+	}
+	defer func() { _ = gz.Close() }()
+	content, errRead := io.ReadAll(gz)
+	if errRead != nil {
+		t.Fatalf("read compressed log %s: %v", path, errRead)
+	}
+	return content
+}
+
 func TestShouldSkipMethodForRequestLogging(t *testing.T) {
 	tests := []struct {
 		name string
@@ -322,7 +343,7 @@ func TestRequestLoggingMiddleware_StreamingResponsesUpstreamSections(t *testing.
 	}
 	var logPath string
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "v1-responses-") && strings.HasSuffix(entry.Name(), ".log") {
+		if strings.HasPrefix(entry.Name(), "v1-responses-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 			logPath = logsDir + string(os.PathSeparator) + entry.Name()
 			break
 		}
@@ -330,10 +351,7 @@ func TestRequestLoggingMiddleware_StreamingResponsesUpstreamSections(t *testing.
 	if logPath == "" {
 		t.Fatal("streaming request log was not created")
 	}
-	content, errReadLog := os.ReadFile(logPath)
-	if errReadLog != nil {
-		t.Fatalf("read log file: %v", errReadLog)
-	}
+	content := readCompressedLog(t, logPath)
 	if !bytes.Contains(content, []byte("=== API REQUEST 1 ===")) {
 		t.Fatalf("streaming log missing API REQUEST: %s", string(content))
 	}
@@ -546,7 +564,7 @@ func TestRequestLoggingMiddleware_ClientCancellationExclusion(t *testing.T) {
 		}
 		var errorLogCount int
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log") {
+			if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 				errorLogCount++
 			}
 		}
@@ -592,17 +610,14 @@ func TestRequestLoggingMiddleware_ClientCancellationExclusion(t *testing.T) {
 			}
 			var errorLogPath string
 			for _, entry := range entries {
-				if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log") {
+				if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 					errorLogPath = filepath.Join(logsDir, entry.Name())
 				}
 			}
 			if errorLogPath == "" {
-				t.Fatalf("requestLog=%v: expected error-*.log file, got entries=%v", requestLogEnabled, entries)
+				t.Fatalf("requestLog=%v: expected error-*.log.gz file, got entries=%v", requestLogEnabled, entries)
 			}
-			content, errReadFile := os.ReadFile(errorLogPath)
-			if errReadFile != nil {
-				t.Fatalf("read error log: %v", errReadFile)
-			}
+			content := readCompressedLog(t, errorLogPath)
 			if !bytes.Contains(content, []byte("=== API ERROR RESPONSE ===\nHTTP Status: 400")) {
 				t.Fatalf("requestLog=%v: missing API ERROR RESPONSE 400 in log:\n%s", requestLogEnabled, string(content))
 			}
@@ -633,7 +648,7 @@ func TestRequestLoggingMiddleware_ClientCancellationExclusion(t *testing.T) {
 		}
 		var standardLogCount int
 		for _, entry := range entries {
-			if !strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log") {
+			if !strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 				standardLogCount++
 			}
 		}
@@ -746,7 +761,8 @@ func TestRequestLoggingMiddleware_PreservesFullUUIDForLoggerAndTruncatesFilename
 	}
 	fileName := entries[0].Name()
 	expectedShortID := spy.lastLogRequestID[len(spy.lastLogRequestID)-8:]
-	expectedSuffix := "-" + expectedShortID + ".log"
+	// Fork publishes gzip-compressed request logs, so the name ends in .log.gz.
+	expectedSuffix := "-" + expectedShortID + ".log.gz"
 	if !strings.HasSuffix(fileName, expectedSuffix) {
 		t.Fatalf("filename %q does not end with expected short suffix %q", fileName, expectedSuffix)
 	}
@@ -1224,18 +1240,14 @@ func TestRequestLoggingMiddlewareErrorLogKeepsUpstreamResponseWhenRequestLogDisa
 		}
 		var errorLogPaths []string
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log") {
+			if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 				errorLogPaths = append(errorLogPaths, filepath.Join(logsDir, entry.Name()))
 			}
 		}
 		if len(errorLogPaths) != 1 {
 			t.Fatalf("error log count = %d, want 1 (entries=%v)", len(errorLogPaths), entries)
 		}
-		content, errReadFile := os.ReadFile(errorLogPaths[0])
-		if errReadFile != nil {
-			t.Fatalf("read error log: %v", errReadFile)
-		}
-		return string(content)
+		return string(readCompressedLog(t, errorLogPaths[0]))
 	}
 
 	t.Run("non-stream WriteErrorResponse keeps per-attempt upstream status masked headers body and error", func(t *testing.T) {
@@ -1487,18 +1499,14 @@ func TestRequestLoggingMiddlewareIsolatesDeferredResponseAcrossStreamCancelAndGi
 		}
 		var errorLogPaths []string
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log") {
+			if strings.HasPrefix(entry.Name(), "error-") && strings.HasSuffix(entry.Name(), ".log.gz") {
 				errorLogPaths = append(errorLogPaths, filepath.Join(logsDir, entry.Name()))
 			}
 		}
 		if len(errorLogPaths) != 1 {
 			t.Fatalf("error log count = %d, want 1 (entries=%v)", len(errorLogPaths), entries)
 		}
-		content, errReadFile := os.ReadFile(errorLogPaths[0])
-		if errReadFile != nil {
-			t.Fatalf("read error log: %v", errReadFile)
-		}
-		return string(content)
+		return string(readCompressedLog(t, errorLogPaths[0]))
 	}
 
 	t.Run("late stream producer after cancel does not pollute reused Gin context", func(t *testing.T) {

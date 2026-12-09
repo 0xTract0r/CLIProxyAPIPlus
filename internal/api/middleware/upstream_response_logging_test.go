@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -88,15 +87,12 @@ func TestLocalErrorsAreSeparateFromUpstreamResponses(t *testing.T) {
 					if errFinalize := wrapper.Finalize(c); errFinalize != nil {
 						t.Fatal(errFinalize)
 					}
-					paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log"))
+					// Fork publishes gzip-compressed request logs (*.log.gz).
+					paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log.gz"))
 					if errGlob != nil || len(paths) != 1 {
 						t.Fatalf("log files = %v, error = %v", paths, errGlob)
 					}
-					data, errRead := os.ReadFile(paths[0])
-					if errRead != nil {
-						t.Fatal(errRead)
-					}
-					text := string(data)
+					text := string(readCompressedLog(t, paths[0]))
 					if strings.Contains(text, "=== CPA ERROR") {
 						t.Fatalf("unexpected redundant CPA error section:\n%s", text)
 					}
@@ -160,7 +156,8 @@ func TestLocalDiagnosticsDoNotChangeRecoveredRequestStatus(t *testing.T) {
 				if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), "disconnected") {
 					t.Fatalf("diagnostics changed client response: %d %s", recorder.Code, recorder.Body.String())
 				}
-				paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log"))
+				// Fork publishes gzip-compressed request logs (*.log.gz).
+				paths, errGlob := filepath.Glob(filepath.Join(logsDir, "*.log.gz"))
 				if errGlob != nil {
 					t.Fatal(errGlob)
 				}
@@ -173,10 +170,7 @@ func TestLocalDiagnosticsDoNotChangeRecoveredRequestStatus(t *testing.T) {
 				if len(paths) != 1 || strings.HasPrefix(filepath.Base(paths[0]), "error-") {
 					t.Fatalf("recovered request misclassified: %v", paths)
 				}
-				data, errRead := os.ReadFile(paths[0])
-				if errRead != nil {
-					t.Fatal(errRead)
-				}
+				data := readCompressedLog(t, paths[0])
 				_, response, found := strings.Cut(string(data), "=== RESPONSE ===\n")
 				if !found || !strings.Contains(response, "Status: 200\nError: first attempt disconnected\n\nHeaders:\n") || !strings.Contains(response, "\nBody:\n") {
 					t.Fatalf("recovered request log lost status or diagnostics:\n%s", data)
