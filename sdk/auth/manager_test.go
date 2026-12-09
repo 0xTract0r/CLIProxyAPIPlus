@@ -256,6 +256,29 @@ func TestManagerLogin_ReloginKeepsCanonicalXAICredential(t *testing.T) {
 	}
 }
 
+// countCanonicalCredentials counts the credential files in authDir while
+// excluding the .history rolling-snapshot subdirectory. FileTokenStore writes a
+// whole-file snapshot into .history before it overwrites an existing credential
+// (a recovery guard for high-value refresh tokens), so the adopt/relogin path
+// that overwrites the canonical file legitimately leaves a .history dir beside
+// the single credential. The dedup assertion is about credential files, not that
+// snapshot dir.
+func countCanonicalCredentials(t *testing.T, authDir string) int {
+	t.Helper()
+	entries, err := os.ReadDir(authDir)
+	if err != nil {
+		t.Fatalf("ReadDir error: %v", err)
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() == authFileHistoryDirName {
+			continue
+		}
+		count++
+	}
+	return count
+}
+
 func TestManagerLogin_SubjectOnlyReloginKeepsEmailCredential(t *testing.T) {
 	authDir := t.TempDir()
 	emailFileName := xaiauth.CredentialFileName("a+b@example.com", "sub-first")
@@ -318,12 +341,8 @@ func TestManagerLogin_SubjectOnlyReloginKeepsEmailCredential(t *testing.T) {
 	if saved["access_token"] != "new-token" || saved["prefix"] != "team" || saved["weight"] != float64(5) || saved["email"] != "a+b@example.com" {
 		t.Fatalf("saved credential = %#v, want new token with preserved settings and email", saved)
 	}
-	entries, errReadDir := os.ReadDir(authDir)
-	if errReadDir != nil {
-		t.Fatalf("ReadDir error: %v", errReadDir)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("auth dir holds %d files, want the single canonical credential", len(entries))
+	if got := countCanonicalCredentials(t, authDir); got != 1 {
+		t.Fatalf("auth dir holds %d files, want the single canonical credential", got)
 	}
 
 	// Return leg: the upstream returns the email again, and that login must
@@ -364,12 +383,8 @@ func TestManagerLogin_SubjectOnlyReloginKeepsEmailCredential(t *testing.T) {
 	if saved["access_token"] != "round-trip-token" || saved["prefix"] != "team" || saved["weight"] != float64(5) || saved["email"] != "a+b@example.com" {
 		t.Fatalf("round-trip credential = %#v, want newest token with preserved settings and email", saved)
 	}
-	entries, errReadDir = os.ReadDir(authDir)
-	if errReadDir != nil {
-		t.Fatalf("ReadDir error: %v", errReadDir)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("auth dir holds %d files after round trip, want the single canonical credential", len(entries))
+	if got := countCanonicalCredentials(t, authDir); got != 1 {
+		t.Fatalf("auth dir holds %d files after round trip, want the single canonical credential", got)
 	}
 }
 
