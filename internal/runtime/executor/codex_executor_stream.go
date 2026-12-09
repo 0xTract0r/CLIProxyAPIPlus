@@ -516,7 +516,17 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			// cut a split response.completed at its first fragment. The scanner never
 			// advanced during the non-buffering handshake, so a fresh one over
 			// httpResp.Body reads from the stream start with its own content observer.
-			streamScanner = helps.NewCodexSSEScanner(ctx, io.TeeReader(httpResp.Body, reporter.ContentEventObserver()), 52_428_800) // 50MB
+			freshScanner := helps.NewCodexSSEScanner(ctx, io.TeeReader(httpResp.Body, reporter.ContentEventObserver()), 52_428_800) // 50MB
+			// fork(regression restore vs a8ac0c20): the non-buffering default path lost the
+			// request-log API-response capture when the v8 merge moved it from a direct
+			// per-line AppendAPIResponseChunk call onto the bootstrap scanner's SetOnLine,
+			// which only fires on the buffering path. Re-wire SetOnLine on the fresh scanner
+			// so the "=== API RESPONSE 1 ===" log section records upstream chunks, matching the
+			// bootstrap scanner and baseline. Observability only; no egress/identity impact.
+			freshScanner.SetOnLine(func(rawLine []byte) {
+				helps.AppendAPIResponseChunk(ctx, e.cfg, rawLine)
+			})
+			streamScanner = freshScanner
 		}
 		// cyberPolicyRecorded 保证同一 ExecuteStream 调用内只对 cyber_policy 计数一次
 		// （response 端常见会先发 type=error，紧接着 type=response.failed）。
