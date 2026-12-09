@@ -57,7 +57,12 @@ func newTrafficWatcher(t *testing.T, persist bool) (*Watcher, *coreauth.Manager,
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, trafficAuthFile)
-	if errWrite := os.WriteFile(path, []byte(`{"type":"claude","email":"a@b.c"}`), 0o600); errWrite != nil {
+	// 预置 account_scheduling.first_production_at：fork 的首次成功落盘特性
+	// （EnsureAuthFirstProductionAt）会在第一次 MarkResult 成功时铸造该锚点并
+	// 写盘，与本组测试「成功请求的保存不改动文件」的前提冲突，导致 reload/文件事件
+	// 的快照被 manager 的 digest 栅栏判为陈旧丢弃。预置后首次成功即为幂等 no-op，
+	// 与 coreauth 侧 file_snapshot_traffic_test.go 的 newTrafficManager 保持一致。
+	if errWrite := os.WriteFile(path, []byte(`{"type":"claude","email":"a@b.c","account_scheduling":{"first_production_at":"2026-01-01T00:00:00Z"}}`), 0o600); errWrite != nil {
 		t.Fatal(errWrite)
 	}
 	store := sdkauth.NewFileTokenStore()
