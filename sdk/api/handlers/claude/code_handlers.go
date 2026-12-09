@@ -76,9 +76,10 @@ func (h *ClaudeCodeAPIHandler) ClaudeMessages(c *gin.Context) {
 	if c != nil && c.Request != nil {
 		_ = runtimehelps.ResolveClaudeDeviceProfile(nil, "", c.Request.Header, nil)
 	}
-	// Extract raw JSON data from the incoming request
-	// MERGE-REVIEW: fork=c.GetRawData() upstream=handlers.ReadRequestBody(c) (upstream adds Content-Encoding decode)
-	rawJSON, err := c.GetRawData()
+	// Extract raw JSON data from the incoming request, decoding any supported Content-Encoding.
+	// Restores fork fix #7711 (6e7a1b294): gzip/zstd request bodies must be decoded through
+	// the shared ReadRequestBody path and have Content-Encoding dropped before model routing.
+	rawJSON, err := handlers.ReadRequestBody(c)
 	// If data retrieval fails, return a 400 Bad Request error.
 	if err != nil {
 		c.JSON(clienterror.HTTPStatusFromErrorOr(err, http.StatusBadRequest), handlers.ErrorResponse{
@@ -112,9 +113,10 @@ func (h *ClaudeCodeAPIHandler) ClaudeCountTokens(c *gin.Context) {
 	if c != nil && c.Request != nil {
 		_ = runtimehelps.ResolveClaudeDeviceProfile(nil, "", c.Request.Header, nil)
 	}
-	// Extract raw JSON data from the incoming request
-	// MERGE-REVIEW: fork=c.GetRawData() upstream=handlers.ReadRequestBody(c) (upstream adds Content-Encoding decode)
-	rawJSON, err := c.GetRawData()
+	// Extract raw JSON data from the incoming request, decoding any supported Content-Encoding.
+	// Restores fork fix #7711 (6e7a1b294): gzip/zstd request bodies must be decoded through
+	// the shared ReadRequestBody path and have Content-Encoding dropped before model routing.
+	rawJSON, err := handlers.ReadRequestBody(c)
 	// If data retrieval fails, return a 400 Bad Request error.
 	if err != nil {
 		c.JSON(clienterror.HTTPStatusFromErrorOr(err, http.StatusBadRequest), handlers.ErrorResponse{
