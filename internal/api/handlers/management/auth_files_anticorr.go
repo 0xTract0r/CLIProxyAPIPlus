@@ -861,6 +861,14 @@ func clearAuthReauthRequiredLock(auth *coreauth.Auth) {
 			auth.LastError = nil
 		}
 	}
+	// Advance the in-memory reauth-lock freshness clock so this authoritative
+	// clear (a completed re-auth via clearStaleReauthLockOnSave, or an operator
+	// refresh re-enable via applyAuthRefreshEnabledMetadata) wins over a
+	// concurrent background quota-snapshot poll whose List() clone predates it.
+	// Without this, preserveReauthLockFieldsOnStaleWriteback (sdk/cliproxy/auth)
+	// would treat the recovered record as the stale side and the poll's clone
+	// would silently resurrect the lock keys this function just removed.
+	auth.StampReauthLockState(time.Now())
 }
 
 // clearStaleReauthLockOnSave releases an automatic reauth-required lock that
