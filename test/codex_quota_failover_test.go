@@ -225,7 +225,10 @@ func TestCodexModelLevelCoolingPreservesSiblingModel(t *testing.T) {
 				if _, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{
 					ID: id, Provider: "codex", Status: cliproxyauth.StatusActive, ProxyURL: "direct",
 					Attributes: map[string]string{"priority": fmt.Sprint(4 - i), "base_url": server.URL, "api_key": key},
-					Metadata:   map[string]any{"disable_cooling": false},
+					// gpt-5.3-codex-spark is pro-only; pin plan_type=pro so the subscription routing
+					// gate (authAllowsCodexRouteModel) keeps the auth schedulable for the primary
+					// model instead of weakening the gate. A real spark-serving account is pro.
+					Metadata: map[string]any{"disable_cooling": false, "plan_type": "pro"},
 				}); errRegister != nil {
 					t.Fatal(errRegister)
 				}
