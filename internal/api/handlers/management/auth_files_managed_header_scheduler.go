@@ -159,6 +159,16 @@ func (h *Handler) scheduleManagedHeaderSync(auth *coreauth.Auth) {
 	if authID == "" {
 		return
 	}
+	// A credential-less placeholder (e.g. a runtime-only error entry with no
+	// tokens) can never serve requests, so it has no managed-header / runtime
+	// identity to seed. Skipping it keeps the read-only ListAuthFiles endpoint
+	// from fabricating and persisting a device fingerprint for such entries,
+	// which would make a GET mutate auth state. The managed-header seed path
+	// (ensureManagedHeaderSeedForOAuthCredential) already gates on the same
+	// token presence; this mirrors that gate for the background sync trigger.
+	if !authHasManagedHeaderCredential(auth) {
+		return
+	}
 	if !scheduler.shouldEnqueue(authID, time.Now()) {
 		return
 	}

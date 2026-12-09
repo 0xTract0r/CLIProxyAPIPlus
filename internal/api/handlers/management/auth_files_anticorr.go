@@ -1066,6 +1066,23 @@ func (h *Handler) syncAuthManagedHeaderState(ctx context.Context, auth *coreauth
 	return updated
 }
 
+// authHasManagedHeaderCredential reports whether the auth carries a real OAuth
+// credential token whose managed-header / runtime-identity projection is worth
+// syncing. It mirrors the token presence check in
+// ensureManagedHeaderSeedForOAuthCredential: a credential-less entry has no
+// outbound requests and therefore no device fingerprint to manage.
+func authHasManagedHeaderCredential(auth *coreauth.Auth) bool {
+	if auth == nil || auth.Metadata == nil {
+		return false
+	}
+	for _, key := range []string{"refresh_token", "access_token", "id_token", "token"} {
+		if !isEmptyMetadataValue(auth.Metadata[key]) {
+			return true
+		}
+	}
+	return false
+}
+
 func ensureManagedHeaderSeedForOAuthCredential(auth *coreauth.Auth) {
 	if auth == nil || auth.Metadata == nil {
 		return
