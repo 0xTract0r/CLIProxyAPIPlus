@@ -288,6 +288,25 @@ func TestQuotaRefreshObservabilityMetadataKeysAreClearedOnReauth(t *testing.T) {
 	}
 }
 
+// TestReauthRuntimeMetadataKeysGuardedAgainstStaleWriteback pins that every
+// derived quota-probe runtime key a completed re-auth drops
+// (reauthRuntimeMetadataKeys) is also covered by the sdk/cliproxy/auth reauth-lock
+// stale-write-back guard (coreauth.IsReauthLockMetadataKey). The auth package
+// mirrors these key strings as literals because it cannot import this package
+// (this package imports it), so this test fails loudly if the two drift apart --
+// otherwise a renamed/added quota runtime key would silently stop being protected
+// and a stale quota poll could resurrect a pre-re-auth observation onto a
+// recovered account.
+func TestReauthRuntimeMetadataKeysGuardedAgainstStaleWriteback(t *testing.T) {
+	t.Parallel()
+
+	for key := range reauthRuntimeMetadataKeys {
+		if !coreauth.IsReauthLockMetadataKey(key) {
+			t.Fatalf("reauthRuntimeMetadataKeys key %q is not covered by coreauth.IsReauthLockMetadataKey; the sdk/cliproxy/auth reauth-lock stale-write-back guard would not protect it", key)
+		}
+	}
+}
+
 // TestQuotaSnapshotRateLimitPersistsStatusAndRetryAfter is the end-to-end case:
 // a 429 with a Retry-After header and an error body must persist the status and
 // the retry hint, surface them on the refresh result, and still leave the

@@ -249,6 +249,31 @@ type Auth struct {
 	// unversioned file snapshots.
 	fileSnapshotPath   string `json:"-"`
 	fileSnapshotDigest string `json:"-"`
+
+	// reauthLockStateAt is an in-memory-only (never persisted) freshness clock
+	// for the terminal reauth-required lock, exactly parallel to
+	// quarantineStateAt above but for the lock that lives purely in Metadata
+	// (reauth_required / refresh_disabled / refresh_status == "reauth_required",
+	// written by markRefreshReauthRequiredWithReason and cleared by a completed
+	// re-auth via clearStaleReauthLockOnSave or an operator refresh re-enable via
+	// clearAuthReauthRequiredLock). markRefreshReauthRequiredWithReason (set),
+	// ClearCredentialUnauthorized (probe-clear) and StampReauthLockState (the
+	// exported stamp the management recovery paths call after deleting the lock
+	// keys directly) always stamp it to the real wall-clock time they run at,
+	// whether or not the lock's value actually changed; it only ever moves
+	// forward and Auth.Clone preserves it unchanged -- exactly like
+	// quarantineStateAt / LastRefreshedAt. Because the reauth lock lives only in
+	// Metadata, a stale clone (still carrying the old lock keys) and a completed
+	// re-auth (lock keys stripped) reach byte-identical metadata once the clone's
+	// keys would be removed, so a real timestamp comparison is the only reliable
+	// way for preserveReauthLockFieldsOnStaleWriteback to tell "this record's
+	// reauth decision is at least as current as the live entry's" apart from
+	// "this is a clone that predates a concurrent set/clear" -- which is what
+	// stops a background quota-snapshot poll whose List() clone predates a
+	// completed re-auth from silently rolling the recovered account back to
+	// reauth_required (and, symmetrically, from rolling a freshly-set lock back to
+	// cleared).
+	reauthLockStateAt time.Time `json:"-"`
 }
 
 // ClearAutoQuarantine releases the automatic quarantine lock set by
@@ -642,11 +667,14 @@ func (a *Auth) Clone() *Auth {
 		}
 	}
 	copyAuth.Runtime = a.Runtime
-	// quarantineStateAt is a plain value copy (like LastRefreshedAt): it must
-	// survive Clone unchanged so an internal re-clone within the same request
-	// (e.g. syncAuthManagedHeaderState) does not lose the freshness signal
-	// preserveQuarantineFieldsOnStaleWriteback relies on. See its field
-	// comment above.
+	// quarantineStateAt and reauthLockStateAt are plain value copies (like
+	// LastRefreshedAt): they must survive Clone unchanged so an internal re-clone
+	// within the same request (e.g. syncAuthManagedHeaderState) does not lose the
+	// freshness signals preserveQuarantineFieldsOnStaleWriteback /
+	// preserveReauthLockFieldsOnStaleWriteback rely on, and so the background
+	// quota poll's manager.List() clone carries the live entry's freshness clock
+	// at List() time. Both are carried by the `copyAuth := *a` struct copy above;
+	// see their field comments.
 	return &copyAuth
 }
 
@@ -1471,6 +1499,11 @@ func (a *Auth) markRefreshReauthRequiredWithReason(now time.Time, code string) {
 		HTTPStatus: http.StatusUnauthorized,
 	}
 	a.UpdatedAt = now
+	// Stamp the reauth-lock freshness clock so a stale write-back that predates
+	// this lock can be detected and rejected by
+	// preserveReauthLockFieldsOnStaleWriteback (parallel to markAutoQuarantine
+	// stamping quarantineStateAt).
+	a.reauthLockStateAt = now
 }
 
 // MarkRefreshReauthRequired persists the terminal state for a credential whose
@@ -1556,7 +1589,37 @@ func (a *Auth) ClearCredentialUnauthorized(now time.Time) bool {
 	}
 	a.NextRefreshAfter = time.Time{}
 	a.UpdatedAt = now
+	// Stamp the reauth-lock freshness clock: this probe-success clear is the
+	// account's authoritative, current reauth-lock intent, so a stale write-back
+	// that predates it must not roll the clear back (see
+	// preserveReauthLockFieldsOnStaleWriteback).
+	a.reauthLockStateAt = now
 	return true
+}
+
+// StampReauthLockState advances the in-memory reauth-lock freshness clock
+// (reauthLockStateAt) to now. It exists so management-side recovery paths that
+// clear the terminal reauth-required lock by deleting its Metadata keys directly
+// -- clearAuthReauthRequiredLock / clearStaleReauthLockOnSave, which live in a
+// package that cannot reach the unexported reauthLockStateAt field -- still move
+// the freshness clock forward the same way markRefreshReauthRequiredWithReason
+// (set) and ClearCredentialUnauthorized (probe-clear) do when they mutate the
+// lock in this package. Without the stamp a completed re-auth's cleared record
+// would keep an older clock than a concurrent stale quota-poll clone, and
+// preserveReauthLockFieldsOnStaleWriteback would wrongly treat the recovery as
+// the stale side. Mirrors Auth.ClearAutoQuarantine stamping quarantineStateAt via
+// clearAutoQuarantine. Stamping on an authoritative clear even when the lock
+// value did not actually change is deliberate and safe (the guard's own
+// metadata-diff check means an idempotent stamp rolls nothing back); it keeps the
+// freshness clock monotonic so a later stale write cannot win by comparison.
+func (a *Auth) StampReauthLockState(now time.Time) {
+	if a == nil {
+		return
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	a.reauthLockStateAt = now
 }
 
 // ApplyReauthRequiredStateFromMetadata restores the terminal reauth-required

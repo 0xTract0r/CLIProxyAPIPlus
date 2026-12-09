@@ -581,6 +581,18 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	if preserveQuarantineFieldsOnStaleWriteback(auth, existing) {
 		logEntryWithRequestID(ctx).WithField("auth_id", auth.ID).Warn("auth update carried stale auto-quarantine fields; preserved live quarantine state")
 	}
+	// Guard against a stale write-back silently rolling back the terminal
+	// reauth-required lock: a background quota-snapshot poll whose manager.List()
+	// clone predates a completed re-auth would otherwise resurrect the cleared
+	// lock (or, symmetrically, clear a freshly-set lock) by wholesale-overwriting
+	// the live entry. Keyed off the in-memory reauthLockStateAt freshness clock,
+	// parallel to the quarantine guard above. Left ungated by isRefreshResultWrite
+	// (like the quarantine guard, unlike the token guard): the reauth lock is a
+	// terminal "this credential is bad" lock the selector gates on, and the
+	// freshness clock -- not the write's provenance -- is what decides the winner.
+	if preserveReauthLockFieldsOnStaleWriteback(auth, existing) {
+		logEntryWithRequestID(ctx).WithField("auth_id", auth.ID).Warn("auth update carried stale reauth-lock fields; preserved live reauth state")
+	}
 	auth.antigravityEnumRegistration = existing.antigravityEnumRegistration
 	if existing.CopilotCatalog != nil || auth.CopilotCatalog != nil {
 		// An unversioned file reload or stale clone cannot replace newer discovery.
