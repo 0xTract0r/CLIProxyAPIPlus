@@ -638,6 +638,7 @@ func TestHandlerPluginExecutorSkipsOuterUsageWhenPluginCallsHostModelExecute(t *
 		ID:       "auth-" + innerModel,
 		Provider: innerExecutor.Identifier(),
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 	}
 	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 		t.Fatalf("manager.Register(): %v", errRegister)

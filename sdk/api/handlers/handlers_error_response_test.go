@@ -404,6 +404,7 @@ func TestEnrichAuthSelectionError_DoesNotModifyModelCooldownError(t *testing.T) 
 	auth := &coreauth.Auth{
 		ID:          "auth-cool",
 		Provider:    "codex",
+		ProxyURL:    "direct",
 		Unavailable: true,
 		Quota: coreauth.QuotaState{
 			Exceeded:      true,

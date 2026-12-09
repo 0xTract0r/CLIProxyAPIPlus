@@ -893,18 +893,21 @@ func TestExecuteModelPinsExactAuthAcrossPrioritiesWithoutFallback(t *testing.T) 
 		ID:         "auth-high-priority",
 		Provider:   "pinned-provider",
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		Attributes: map[string]string{"priority": "100"},
 	}
 	lowAuth := &coreauth.Auth{
 		ID:         "auth-low-priority",
 		Provider:   "pinned-provider",
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		Attributes: map[string]string{"priority": "0"},
 	}
 	disabledAuth := &coreauth.Auth{
 		ID:         "auth-disabled",
 		Provider:   "pinned-provider",
 		Status:     coreauth.StatusActive,
+		ProxyURL:   "direct",
 		Disabled:   true,
 		Attributes: map[string]string{"priority": "50"},
 	}
@@ -1572,6 +1575,7 @@ func TestStreamBootstrapRetriesWithoutContinuityDoNotShareAttemptCount(t *testin
 		ID:       "codex-bootstrap-compat",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 	}
 	if _, errReg := manager.Register(context.Background(), auth); errReg != nil {
 		t.Fatalf("Register: %v", errReg)

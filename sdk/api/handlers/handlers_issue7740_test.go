@@ -72,6 +72,7 @@ func TestIssue7740_ExecuteStreamWithAuthManager_PreservesBootstrapHeadersWithout
 				ID:         id,
 				Provider:   "antigravity",
 				Status:     coreauth.StatusActive,
+				ProxyURL:   "direct",
 				Attributes: map[string]string{coreauth.AttributeAuthKind: coreauth.AuthKindOAuth},
 			}); errReg != nil {
 				t.Fatalf("Register(%s): %v", id, errReg)
@@ -152,6 +153,7 @@ func TestIssue7740_ExecuteStreamWithAuthManager_PreservesBootstrapHeadersWithout
 						ID:       id,
 						Provider: "antigravity",
 						Status:   coreauth.StatusActive,
+						ProxyURL: "direct",
 					}); errReg != nil {
 						t.Fatalf("Register(%s): %v", id, errReg)
 					}

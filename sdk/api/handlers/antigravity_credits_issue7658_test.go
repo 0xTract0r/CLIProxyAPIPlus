@@ -93,6 +93,7 @@ func TestExecuteStreamWithAuthManager_FirstChunkTOSInCreditsDoesNotReplaySecondA
 			ID:         id,
 			Provider:   "antigravity",
 			Status:     coreauth.StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{coreauth.AttributeAuthKind: coreauth.AuthKindOAuth},
 		}); errReg != nil {
 			t.Fatalf("Register(%s): %v", id, errReg)
@@ -222,6 +223,7 @@ func TestExecuteStreamWithAuthManager_IncompleteSSEBeforeValidationRequiredDoesN
 			ID:         id,
 			Provider:   "antigravity",
 			Status:     coreauth.StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{coreauth.AttributeAuthKind: coreauth.AuthKindOAuth},
 		}); errReg != nil {
 			t.Fatalf("Register(%s): %v", id, errReg)
@@ -295,6 +297,7 @@ func TestExecuteStreamWithAuthManager_IncompleteSSEBeforeValidationRequiredConti
 			ID:         id,
 			Provider:   "antigravity",
 			Status:     coreauth.StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{coreauth.AttributeAuthKind: coreauth.AuthKindOAuth},
 		}); errReg != nil {
 			t.Fatalf("Register(%s): %v", id, errReg)
@@ -361,6 +364,7 @@ func TestExecuteStreamWithAuthManager_IncompleteSSEBeforeRequestScopedStopDoesNo
 			ID:         id,
 			Provider:   "antigravity",
 			Status:     coreauth.StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{coreauth.AttributeAuthKind: coreauth.AuthKindOAuth},
 		}); errReg != nil {
 			t.Fatalf("Register(%s): %v", id, errReg)
