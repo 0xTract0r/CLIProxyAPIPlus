@@ -118,20 +118,12 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 	if err != nil {
 		err = enrichAuthSelectionError(err, providers, normalizedModel)
 		err = annotateFarmPinError(err, reqMeta)
-		status := http.StatusInternalServerError
-		if se, ok := err.(interface{ StatusCode() int }); ok && se != nil {
-			if code := se.StatusCode(); code > 0 {
-				status = code
-			}
-		}
-		var addon http.Header
-		if he, ok := err.(interface{ Headers() http.Header }); ok && he != nil {
-			if hdr := he.Headers(); hdr != nil {
-				addon = hdr.Clone()
-			}
-		}
-		// MERGE-REVIEW: combined fork farm-pin/status/addon error build with upstream lifecycle.completeError tracking; dropped upstream executionErrorMessage(err) in favor of fork inline ErrorMessage.
-		errMsg := &interfaces.ErrorMessage{StatusCode: status, Error: err, Addon: addon}
+		// Route through executionErrorMessage so a terminated/direct-response error
+		// surfaces DirectResponse (status/body/headers), matching the stream and
+		// plugin-executor paths. The fork farm-pin/status/addon concerns stay intact:
+		// err already carries the farm-pin annotation, and executionErrorMessage
+		// derives both the status code and the addon headers from it.
+		errMsg := executionErrorMessage(err)
 		lifecycle.completeError(ctx, errMsg)
 		return nil, nil, errMsg
 	}
@@ -204,20 +196,12 @@ func (h *BaseAPIHandler) executeCountWithAuthManager(ctx context.Context, handle
 	if err != nil {
 		err = enrichAuthSelectionError(err, providers, normalizedModel)
 		err = annotateFarmPinError(err, reqMeta)
-		status := http.StatusInternalServerError
-		if se, ok := err.(interface{ StatusCode() int }); ok && se != nil {
-			if code := se.StatusCode(); code > 0 {
-				status = code
-			}
-		}
-		var addon http.Header
-		if he, ok := err.(interface{ Headers() http.Header }); ok && he != nil {
-			if hdr := he.Headers(); hdr != nil {
-				addon = hdr.Clone()
-			}
-		}
-		// MERGE-REVIEW: combined fork farm-pin/status/addon error build with upstream lifecycle.completeError tracking; dropped upstream executionErrorMessage(err) in favor of fork inline ErrorMessage.
-		errMsg := &interfaces.ErrorMessage{StatusCode: status, Error: err, Addon: addon}
+		// Route through executionErrorMessage so a terminated/direct-response error
+		// surfaces DirectResponse (status/body/headers), matching the stream and
+		// plugin-executor paths. The fork farm-pin/status/addon concerns stay intact:
+		// err already carries the farm-pin annotation, and executionErrorMessage
+		// derives both the status code and the addon headers from it.
+		errMsg := executionErrorMessage(err)
 		lifecycle.completeError(ctx, errMsg)
 		return nil, nil, errMsg
 	}
