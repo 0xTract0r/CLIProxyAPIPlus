@@ -15,6 +15,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	runtimeexecutor "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps/utlsclient"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -82,6 +83,12 @@ func TestCodexSIWCRecoveryPreservesRequestPartition(t *testing.T) {
 			originalTransport := http.DefaultTransport
 			http.DefaultTransport = codexRecoveryTransport{target: target, base: transport}
 			t.Cleanup(func() { http.DefaultTransport = originalTransport })
+			// The fork's codex outer + SIWC OAuth refresh uses a strict uTLS client
+			// that dials auth.openai.com directly, bypassing http.DefaultTransport.
+			// Route both refresh paths through the mock via the test-only seam;
+			// production leaves it nil so the uTLS refresh ClientHello/JA3 is
+			// byte-for-byte unchanged.
+			t.Cleanup(utlsclient.SetOAuthRefreshTransportForTest(http.DefaultTransport))
 
 			cfg := &config.Config{AuthDir: t.TempDir()}
 			manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
@@ -97,6 +104,10 @@ func TestCodexSIWCRecoveryPreservesRequestPartition(t *testing.T) {
 				siwc["expires_at"] = now.Add(-time.Hour).Format(time.RFC3339)
 			}
 			auth := &coreauth.Auth{ID: authID, Provider: "codex", Status: coreauth.StatusActive,
+				// T041 egress guard keeps proxy-less accounts out of scheduling; a
+				// production codex account always carries a proxy_url. "direct" keeps the
+				// mock schedulable while still dialing the in-test base_url directly.
+				ProxyURL:   "direct",
 				Attributes: map[string]string{"base_url": server.URL},
 				Metadata: map[string]any{
 					"access_token": "outer-before", "refresh_token": authID + "-outer", "expired": now.Add(time.Hour).Format(time.RFC3339),

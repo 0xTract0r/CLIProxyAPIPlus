@@ -17,6 +17,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps/utlsclient"
 )
 
 type siwcBindRoundTripper func(*http.Request) (*http.Response, error)
@@ -63,6 +64,12 @@ func TestDoSIWCBindReusesSavedRegistration(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"access_token":"new","refresh_token":"new-refresh","id_token":"id","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}`))}, nil
 			})
+			// DoSIWCBind's token exchange runs through NewCodexAuth's strict uTLS
+			// refresh client, which dials auth.openai.com directly and bypasses
+			// http.DefaultTransport. Route the exchange through the mock via the
+			// test-only seam; production leaves it nil so the uTLS exchange
+			// ClientHello/JA3 is byte-for-byte unchanged.
+			t.Cleanup(utlsclient.SetOAuthRefreshTransportForTest(http.DefaultTransport))
 			reader, writer, errPipe := os.Pipe()
 			if errPipe != nil {
 				t.Fatal(errPipe)
