@@ -1937,9 +1937,14 @@ func TestHandlerAfterAuthCredentialTerminateFailover(t *testing.T) {
 		registry.GetGlobalRegistry().RegisterClient(id, executor.Identifier(), []*registry.ModelInfo{{ID: model}})
 		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
 		if _, errReg := manager.Register(context.Background(), &coreauth.Auth{
+			// ProxyURL "direct" is the fork anti-correlation sentinel: auths with an
+			// empty proxy_url are dropped from scheduling (scheduler.go authMissingProxyURL)
+			// so the credential-terminate failover path would never execute. Set the
+			// explicit direct sentinel to keep both sibling credentials schedulable.
 			ID:       id,
 			Provider: executor.Identifier(),
 			Status:   coreauth.StatusActive,
+			ProxyURL: "direct",
 		}); errReg != nil {
 			t.Fatal(errReg)
 		}
