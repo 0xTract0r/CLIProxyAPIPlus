@@ -186,6 +186,7 @@ func TestClaudeCooldownMessagesRoute(t *testing.T) {
 		ID:             authID,
 		Provider:       executor.Identifier(),
 		Status:         coreauth.StatusActive,
+		ProxyURL:       "direct",
 		Unavailable:    true,
 		NextRetryAfter: next,
 		Quota:          coreauth.QuotaState{Exceeded: true, Reason: "credential_quota", NextRecoverAt: next},

@@ -126,6 +126,7 @@ func TestClaudeLastCredential429AppendsPoolResetTime(t *testing.T) {
 					ID:         authID,
 					Provider:   "claude",
 					Status:     coreauth.StatusActive,
+					ProxyURL:   "direct",
 					Attributes: map[string]string{"api_key": "key" + suffix},
 				}
 				if _, errReg := manager.Register(context.Background(), auth); errReg != nil {
