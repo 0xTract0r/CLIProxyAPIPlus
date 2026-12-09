@@ -92,6 +92,7 @@ func TestAntigravityModelEnumLocalKVRestart(t *testing.T) {
 	openKV()
 	first := coreauth.NewManager(store, nil, nil)
 	auth := antigravityTestAuth(id, srv.URL)
+	auth.ProxyURL = "direct"
 	auth.Metadata["type"] = "antigravity"
 	auth.Metadata["base_url"] = srv.URL
 	auth.Metadata["refresh_token"] = "refresh-token"
