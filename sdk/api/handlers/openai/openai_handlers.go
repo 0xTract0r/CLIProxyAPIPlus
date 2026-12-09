@@ -85,9 +85,12 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 
 	// Return the full model metadata so fork-specific capability fields
 	// (e.g. supported_parameters, additional_speed_tiers, service_tiers) are
-	// preserved for standard OpenAI /v1/models consumers.
-	// MERGE-REVIEW: fork returns full model metadata via c.JSON; upstream filtered /v1/models to 4 fields (id,object,created,owned_by) via WriteModelListResponse. Kept fork.
-	c.JSON(http.StatusOK, gin.H{
+	// preserved for standard OpenAI /v1/models consumers. Route through
+	// WriteModelListResponse (not c.JSON) so plugin response interceptors,
+	// the model-detail selection path (/v1/models/{id}), and lifecycle
+	// completion events stay wired — WriteModelListResponse serializes the
+	// payload as-is and never strips the fork's full capability metadata.
+	h.WriteModelListResponse(c, h.HandlerType(), gin.H{
 		"object": "list",
 		"data":   h.Models(),
 	})
