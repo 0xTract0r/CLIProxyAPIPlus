@@ -41,6 +41,15 @@ func TestServiceRun_WatcherReloadConcurrentWithStartupModelRegistration_Issue658
 		t.Fatalf("write dummy config: %v", errWrite)
 	}
 
+	// Issue6583 缓解（test-only）：在本测试自己的 config 里关闭 management 的 quota
+	// snapshot 自动刷新。该 poller 以 context.Background() 启动、每秒向
+	// cfg.AuthDir(=t.TempDir()) 写 schedule，且不绑定 run ctx、stopRun(cancel +
+	// Shutdown) 停不掉它；测试返回后它仍在写，撞上 t.TempDir 的 RemoveAll →
+	// directory not empty / rename no such file。这是 a8 预存的生产 poller 行为，
+	// 不在本次重建范围，只在本测试里把这个无关的每秒后台写关掉，不碰生产 poller /
+	// server.go / server_reload.go / Shutdown。reload-vs-启动模型注册的竞态本意不受影响。
+	quotaSnapshotRefreshDisabled := false
+
 	initialCfg := &config.Config{
 		SDKConfig: config.SDKConfig{
 			ForceModelPrefix: false,
@@ -48,6 +57,9 @@ func TestServiceRun_WatcherReloadConcurrentWithStartupModelRegistration_Issue658
 		Host:    "127.0.0.1",
 		Port:    port,
 		AuthDir: authDir,
+		QuotaSnapshotRefresh: config.QuotaSnapshotRefreshConfig{
+			Enabled: &quotaSnapshotRefreshDisabled,
+		},
 		OpenAICompatibility: []config.OpenAICompatibility{
 			{
 				Name:    "compat-startup",
@@ -69,6 +81,9 @@ func TestServiceRun_WatcherReloadConcurrentWithStartupModelRegistration_Issue658
 		Host:    "127.0.0.1",
 		Port:    port,
 		AuthDir: authDir,
+		QuotaSnapshotRefresh: config.QuotaSnapshotRefreshConfig{
+			Enabled: &quotaSnapshotRefreshDisabled,
+		},
 		OpenAICompatibility: []config.OpenAICompatibility{
 			{
 				Name:    "compat-startup",
