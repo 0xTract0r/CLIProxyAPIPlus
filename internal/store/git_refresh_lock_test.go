@@ -13,6 +13,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps/utlsclient"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -34,13 +35,17 @@ func TestGitRefreshDoesNotDeadlockWithConcurrentSave(t *testing.T) {
 	}
 	transportEntered := make(chan struct{})
 	allowResponse := make(chan struct{})
-	originalTransport := http.DefaultTransport
-	http.DefaultTransport = journalRoundTripper(func(req *http.Request) (*http.Response, error) {
+	// Codex refresh dials auth.openai.com through NewOAuthRefreshUtlsHTTPClient
+	// (strict uTLS), bypassing http.DefaultTransport entirely; mocking
+	// http.DefaultTransport left transportEntered permanently open and deadlocked
+	// the test. Route the refresh through the production uTLS transport seam so the
+	// mock round tripper is actually reached. The seam swaps only the transport and
+	// leaves the on-wire fingerprint/no-downgrade behavior untouched.
+	t.Cleanup(utlsclient.SetOAuthRefreshTransportForTest(journalRoundTripper(func(req *http.Request) (*http.Response, error) {
 		close(transportEntered)
 		<-allowResponse
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`{"access_token":"new-access","refresh_token":"new-grant","expires_in":3600}`))}, nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	})))
 	refreshDone := make(chan error, 1)
 	go func() {
 		_, errRefresh := executor.NewCodexExecutor(&config.Config{AuthDir: store.AuthDir()}).Refresh(codex.WithRefreshJournal(context.Background(), store), auth.Clone())
