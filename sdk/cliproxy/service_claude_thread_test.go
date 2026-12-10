@@ -33,6 +33,11 @@ func TestClaudeThreadSurvivesExecutorRebinding(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"msg_service_thread","type":"message","role":"assistant","model":"claude-opus-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)), Request: req}, nil
 			})
 			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+			// Provider "claude" uses the fork core-managed uTLS serving transport, which
+			// outranks cliproxy.roundtripper, so the mock above would otherwise be bypassed
+			// and the request would escape to real api.anthropic.com. Seal the request on
+			// the mock via the highest-priority test-only serving transport override.
+			ctx = helps.WithServingTransportOverrideForTest(ctx, transport)
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, Headers: http.Header{"Anthropic-Beta": []string{"message-threads-2026-08-12,effort-2025-11-24"}}}
 			request := cliproxyexecutor.Request{Model: "claude-opus-5", Payload: []byte(`{"model":"claude-opus-5","thread":{"type":"create"},"messages":[{"role":"user","content":"first"}]}`)}
 			if _, errExecute := first.Execute(ctx, auth, request, opts); errExecute != nil {
