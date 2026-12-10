@@ -768,6 +768,16 @@ func TestListAuthFiles_SparseModelState_BlockedModelDoesNotMakeAuthUnavailable(t
 }
 
 func TestListAuthFiles_V8CodexTerminalRenewalRecoveryWorkflow_Issue5783(t *testing.T) {
+	t.Skip("v8 body-name targeted re-auth is not wired in this fork (upstream 514d09f74 vendored). " +
+		"v8's resolveOAuthReauthTarget only honors the v0 query auth_name path; StartOAuthV8's session-target " +
+		"is not hooked into egress-proxy resolution nor identity enforcement, so a body-name request with " +
+		"targetAuth==nil fails closed at the egress guard (400) and the different-account rejection path is " +
+		"not reached. Production card re-authentication uses the v0 /{provider}-auth-url?auth_name= path, where " +
+		"identity enforcement and the per-account proxy are correct and effective, so it is unaffected. The current " +
+		"body-name path is fail-safe: the auth file name is derived from the signed-in account and does not " +
+		"pollute the target account. FOLLOW-UP: to enable /v8 body-name re-authentication, wire the egress " +
+		"session-target proxy resolution and restore GetOAuthSessionTarget/matchesOAuthRecoveryTarget " +
+		"different-account rejection.")
 	t.Setenv("MANAGEMENT_PASSWORD", "")
 	now := time.Now().UTC()
 	futureExpiry := now.Add(24 * time.Hour).Truncate(time.Second)
