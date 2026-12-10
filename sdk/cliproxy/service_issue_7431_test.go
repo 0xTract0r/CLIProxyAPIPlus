@@ -62,7 +62,7 @@ func TestIssue7431_ServiceApplyManagerConfigPreservesWeightedSelectorAcrossAffin
 	var auths []*coreauth.Auth
 	for i := 0; i < 4; i++ {
 		id := fmt.Sprintf("svc-wrr-auth-%02d", i)
-		a := &coreauth.Auth{ID: id, Provider: provider, Status: coreauth.StatusActive}
+		a := &coreauth.Auth{ID: id, ProxyURL: "direct", Provider: provider, Status: coreauth.StatusActive}
 		auths = append(auths, a)
 		reg.RegisterClient(id, provider, []*registry.ModelInfo{{ID: model}})
 		if _, errReg := manager.Register(ctx, a); errReg != nil {

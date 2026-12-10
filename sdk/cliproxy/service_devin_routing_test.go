@@ -96,7 +96,7 @@ func TestDevinPublishedModelRoutes(t *testing.T) {
 				{Models: []config.PayloadModelRule{{Name: prefixedAlias}}, Params: map[string]any{"completion_config.temperature": 0.5}},
 			}
 			auth := &coreauth.Auth{
-				ID: t.Name(), Provider: "devin", Prefix: "team", Status: coreauth.StatusActive,
+				ID: t.Name(), ProxyURL: "direct", Provider: "devin", Prefix: "team", Status: coreauth.StatusActive,
 				Attributes: map[string]string{"auth_kind": "oauth", "api_key": "mock-token", "base_url": upstream.URL},
 			}
 			if tc.forced {

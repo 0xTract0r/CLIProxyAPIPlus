@@ -286,6 +286,7 @@ func TestPluginMultiProviderRegistrarPublishesRoutesAndUnloadsBothCompatProvider
 
 	authDirect := &coreauth.Auth{
 		ID:       t.Name() + "/direct",
+		ProxyURL: "direct",
 		Provider: providerDirect,
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{
@@ -298,6 +299,7 @@ func TestPluginMultiProviderRegistrarPublishesRoutesAndUnloadsBothCompatProvider
 	}
 	authVPN := &coreauth.Auth{
 		ID:       t.Name() + "/vpn",
+		ProxyURL: "direct",
 		Provider: providerVPN,
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{

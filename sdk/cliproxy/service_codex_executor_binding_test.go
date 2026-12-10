@@ -282,10 +282,15 @@ func TestApplyWatcherConfigUpdate_PreservesExistingWebsocketConnections(t *testi
 
 			initialCfg := &config.Config{
 				SDKConfig: config.SDKConfig{
+					// T041 gate: a global proxy_url ("direct" egress sentinel) keeps the
+					// per-account-proxy-less auth schedulable while still letting the later
+					// hot-reload swap in a real proxy_url and exercise proxy change behavior.
+					ProxyURL:               "direct",
 					DisableImageGeneration: internalconfig.DisableImageGenerationAll,
 				},
 			}
 			manager := coreauth.NewManager(nil, nil, nil)
+			manager.SetConfig(initialCfg)
 			service := &Service{
 				cfg:         initialCfg,
 				coreManager: manager,

@@ -38,6 +38,7 @@ func TestRuntimeAuthSyncHook_SynchronousModelAndSchedulerRestoration(t *testing.
 	manager.RegisterExecutor(&syncTestExecutor{})
 	auth := &coreauth.Auth{
 		ID:       authID,
+		ProxyURL: "direct",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{
@@ -632,6 +633,7 @@ func TestHandleAuthUpdates_DeleteDoesNotBlockOnUnrelatedAntigravityProbes(t *tes
 	manager.RegisterExecutor(&syncTestExecutor{})
 	auth := &coreauth.Auth{
 		ID:       authID,
+		ProxyURL: "direct",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{
@@ -1251,6 +1253,7 @@ func TestRuntimeAuthSync_StaleAsyncEventDoesNotOverwriteSynchronousEnable(t *tes
 
 	auth := &coreauth.Auth{
 		ID:       authID,
+		ProxyURL: "direct",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{
@@ -1372,6 +1375,7 @@ func TestRuntimeAuthSync_StaleWatcherUnversionedEventDoesNotOverwriteSynchronous
 
 	auth := &coreauth.Auth{
 		ID:       authID,
+		ProxyURL: "direct",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{
@@ -1556,6 +1560,7 @@ func TestRuntimeAuthSyncHook_ContextCancellationDoesNotAbortSync(t *testing.T) {
 
 	auth := &coreauth.Auth{
 		ID:       authID,
+		ProxyURL: "direct",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{
@@ -1599,7 +1604,7 @@ func TestEndToEndAuthFileReplacement_RestoresModelsInV1ModelsWithoutRestart(t *t
 
 	// Synthetic JWT containing CodexAuthInfo claims with chatgpt_plan_type: team
 	teamIDToken := "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ICJ1c2VyQGV4YW1wbGUuY29tIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9wbGFuX3R5cGUiOiAidGVhbSIsICJjaGF0Z3B0X2FjY291bnRfaWQiOiAiYWNjLTEyMyJ9fQ.sig"
-	initialContent := fmt.Sprintf(`{"type":"codex","email":"user@example.com","access_token":"token-old","id_token":%q}`, teamIDToken)
+	initialContent := fmt.Sprintf(`{"type":"codex","proxy_url":"direct","email":"user@example.com","access_token":"token-old","id_token":%q}`, teamIDToken)
 	if errWrite := os.WriteFile(filePath, []byte(initialContent), 0o600); errWrite != nil {
 		t.Fatalf("write auth file: %v", errWrite)
 	}
@@ -1642,6 +1647,7 @@ func TestEndToEndAuthFileReplacement_RestoresModelsInV1ModelsWithoutRestart(t *t
 
 	auth := &coreauth.Auth{
 		ID:       authID,
+		ProxyURL: "direct",
 		FileName: fileName,
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
@@ -1726,7 +1732,7 @@ func TestEndToEndAuthFileReplacement_RestoresModelsInV1ModelsWithoutRestart(t *t
 	}
 
 	// 3. Replace credential via management upload (POST /v0/management/auth-files)
-	newContent := fmt.Sprintf(`{"type":"codex","email":"user@example.com","access_token":"token-new","id_token":%q}`, teamIDToken)
+	newContent := fmt.Sprintf(`{"type":"codex","proxy_url":"direct","email":"user@example.com","access_token":"token-new","id_token":%q}`, teamIDToken)
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreateFormFile("file", fileName)
@@ -1777,7 +1783,7 @@ func TestEndToEndAuthFilePatch_RestoresModelsInV1ModelsWithoutRestart(t *testing
 	filePath := filepath.Join(authDir, fileName)
 
 	teamIDToken := "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ICJ1c2VyQGV4YW1wbGUuY29tIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9wbGFuX3R5cGUiOiAidGVhbSIsICJjaGF0Z3B0X2FjY291bnRfaWQiOiAiYWNjLTEyMyJ9fQ.sig"
-	initialContent := fmt.Sprintf(`{"type":"codex","email":"user@example.com","access_token":"token-old","id_token":%q}`, teamIDToken)
+	initialContent := fmt.Sprintf(`{"type":"codex","proxy_url":"direct","email":"user@example.com","access_token":"token-old","id_token":%q}`, teamIDToken)
 	if errWrite := os.WriteFile(filePath, []byte(initialContent), 0o600); errWrite != nil {
 		t.Fatalf("write auth file: %v", errWrite)
 	}
@@ -1820,6 +1826,7 @@ func TestEndToEndAuthFilePatch_RestoresModelsInV1ModelsWithoutRestart(t *testing
 
 	auth := &coreauth.Auth{
 		ID:       authID,
+		ProxyURL: "direct",
 		FileName: fileName,
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
