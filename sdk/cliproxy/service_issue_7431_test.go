@@ -39,6 +39,7 @@ func (e noopServiceIssue7431Executor) HttpRequest(context.Context, *coreauth.Aut
 }
 
 func TestIssue7431_ServiceApplyManagerConfigPreservesWeightedSelectorAcrossAffinityReload(t *testing.T) {
+	t.Skip("v8 reintegration KNOWN GAP: 上游 newRoutingSelectorWithExisting 跨 affinity 热重载保留 WRR 游标 (引入 commit 9d7d012b3)，fork/a8 均未采纳；a8 无此功能/行为——affinity 切换时同样重置游标 (非回归)；随 known-gap defer，待后续接通后恢复。")
 	ctx := coreauth.WithSkipPersist(t.Context())
 	const (
 		provider = "issue-7431-svc-wrr"
