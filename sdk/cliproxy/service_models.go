@@ -160,17 +160,26 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		models = registry.FilterClaudeModelsForPlan(models, claudePlanType, claudeUsageCredits)
 		models = applyExcludedModels(models, excluded)
 	case "codex":
-		// fork(anticorr): normalize the plan and gate Codex-tier models (e.g. Spark)
-		// by subscription plan; the fork gate treats unknown/empty plans as base.
-		// MERGE-REVIEW: kept fork plan-gated codex catalog (GetCodexModelsForPlan + resolveConfigCodexKey + FilterCodexModelsForPlan); upstream used apikey->resolveConfigCodexKeyForConfig + plan_type-attribute switch (Pro/Plus/Team/Free).
+		// fork(anticorr): OAuth subscription codex accounts stay plan-gated; the gate
+		// normalizes the plan and treats unknown/empty plans as the conservative base
+		// tier (e.g. Codex-tier models like Spark are only exposed to matching plans).
+		// API-key codex accounts adopt upstream semantics instead: buildCodexConfigModels
+		// exposes the credential's configured list, or the full Pro catalog when no list
+		// is set, and is NOT re-filtered by the (empty) subscription plan — so an API-key
+		// account is not pushed down to Free. User-approved apikey->full-catalog change.
+		// MERGE-REVIEW: apikey path now matches upstream (resolveConfigCodexKey + buildCodexConfigModels + entry.ExcludedModels, early break, no FilterCodexModelsForPlan). OAuth/non-apikey path keeps fork plan-gating (GetCodexModelsForPlan + FilterCodexModelsForPlan). excluded is applied post-switch (see applyExcludedModels below).
+		if authKind == "apikey" {
+			if entry := s.resolveConfigCodexKey(a); entry != nil {
+				models = buildCodexConfigModels(entry)
+				excluded = entry.ExcludedModels
+			}
+			break
+		}
 		codexPlanType := authCodexSubscriptionPlanType(a)
 		models = registry.GetCodexModelsForPlan(codexPlanType)
 		if entry := s.resolveConfigCodexKey(a); entry != nil {
 			if len(entry.Models) > 0 {
 				models = buildCodexConfigModels(entry)
-			}
-			if authKind == "apikey" {
-				excluded = entry.ExcludedModels
 			}
 		}
 		models = registry.FilterCodexModelsForPlan(models, codexPlanType)
