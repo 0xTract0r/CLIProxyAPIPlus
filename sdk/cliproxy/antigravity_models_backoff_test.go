@@ -861,6 +861,8 @@ func TestAntigravityTerminalRefreshUnknownExpirySuppressesAfter401(t *testing.T)
 
 func TestAntigravityProbeSkipsWhenTokenExpiresWaitingForSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 

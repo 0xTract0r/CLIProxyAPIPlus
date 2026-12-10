@@ -19,6 +19,8 @@ import (
 
 func TestAntigravityRefreshSkipsPluginOwnedModels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		svc := &Service{cfg: &config.Config{}, coreManager: coreauth.NewManager(nil, nil, nil), pluginHost: pluginhost.New()}
@@ -72,6 +74,8 @@ func TestAntigravityRegistrationCoalescesLatestPublication(t *testing.T) {
 	for _, name := range []string{"publish-latest", "concurrent-registration", "external-unregister"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				coreauth.ResetSharedPacingAdmissionQueueForTest()
+				t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 				resetAntigravityCapabilityCache()
 				defer resetAntigravityCapabilityCache()
 				svc := &Service{cfg: &config.Config{}, coreManager: coreauth.NewManager(nil, nil, nil)}
@@ -147,6 +151,8 @@ func TestAntigravityRegistrationCoalescesLatestPublication(t *testing.T) {
 
 func TestAntigravityQueuedAuthUpdateRejectsLateStaleCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		svc := &Service{cfg: &config.Config{SDKConfig: config.SDKConfig{ForceModelPrefix: true}}, coreManager: coreauth.NewManager(nil, nil, nil)}

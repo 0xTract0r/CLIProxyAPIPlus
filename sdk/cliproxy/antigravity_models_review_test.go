@@ -94,6 +94,8 @@ func (f antigravityReviewTransport) RoundTrip(r *http.Request) (*http.Response, 
 
 func TestAntigravityRetrySchedulerPreservesJitterDeadlines(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		svc := &Service{cfg: &config.Config{}, coreManager: coreauth.NewManager(nil, nil, nil)}

@@ -221,6 +221,8 @@ func TestAntigravityApplyModelHints_FencedByPublishIfRegistrationCurrent(t *test
 		for _, mut := range mutations {
 			t.Run(mode.name+"/"+mut.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
+					coreauth.ResetSharedPacingAdmissionQueueForTest()
+					t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 					resetAntigravityCapabilityCache()
 					defer resetAntigravityCapabilityCache()
 
@@ -435,6 +437,8 @@ func TestAntigravityApplyModelHints_RejectsConcurrentMetadataRouteChange(t *test
 		for _, mut := range routeMutations {
 			t.Run(mode.name+"/"+mut.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
+					coreauth.ResetSharedPacingAdmissionQueueForTest()
+					t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 					resetAntigravityCapabilityCache()
 					defer resetAntigravityCapabilityCache()
 
@@ -537,6 +541,8 @@ func TestAntigravityApplyModelHints_RejectsConcurrentMetadataRouteChange(t *test
 
 func TestAntigravityApplyModelHints_UnblocksOnContextCancelDuringSave(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 

@@ -172,6 +172,8 @@ func TestAntigravityVersionChangeWithFreshPersistedHintsStillProbesAndKeepsFallb
 
 func TestAntigravityProbeKeepsVersionSnapshotWhileWaitingForSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		currentUA := overrideAntigravityModelUserAgent(t)
@@ -219,6 +221,8 @@ func TestAntigravityProbeKeepsVersionSnapshotWhileWaitingForSlot(t *testing.T) {
 
 func TestAntigravityVersionChangeUnblocksAccountRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		currentUA := overrideAntigravityModelUserAgent(t)

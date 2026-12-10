@@ -18,6 +18,8 @@ import (
 
 func TestAntigravityStalledAccountDoesNotBlockOtherRetries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		svc := &Service{cfg: &config.Config{}, coreManager: coreauth.NewManager(nil, nil, nil)}
@@ -65,6 +67,8 @@ func TestAntigravityStalledAccountDoesNotBlockOtherRetries(t *testing.T) {
 
 func TestAntigravityPluginRefreshDoesNotWaitForProbe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		svc := &Service{cfg: &config.Config{}, coreManager: coreauth.NewManager(nil, nil, nil), pluginHost: pluginhost.New()}
@@ -104,6 +108,8 @@ func TestAntigravityPluginRefreshDoesNotWaitForProbe(t *testing.T) {
 
 func TestAntigravityRefreshBoundsQueuedWorkAndCancels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		// Blocked semaphore operations must belong to this synthetic-time bubble.
@@ -166,6 +172,8 @@ func TestAntigravityRefreshBoundsQueuedWorkAndCancels(t *testing.T) {
 
 func TestAntigravityShutdownCancelsServiceProbes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		resetAntigravityCapabilityCache()
 		defer resetAntigravityCapabilityCache()
 		lifetime, cancel := context.WithCancel(t.Context())

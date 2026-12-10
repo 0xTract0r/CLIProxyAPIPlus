@@ -5,6 +5,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 func TestHomeSubscriberRetryBackoffGrowthAndJitter(t *testing.T) {
@@ -44,6 +46,8 @@ func TestHomeSubscriberRetryBackoffResetsOnlyAfterStability(t *testing.T) {
 
 func TestHomeSubscriberRetryWaitIsCancellable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan bool, 1)
@@ -55,6 +59,8 @@ func TestHomeSubscriberRetryWaitIsCancellable(t *testing.T) {
 		}
 	})
 	synctest.Test(t, func(t *testing.T) {
+		coreauth.ResetSharedPacingAdmissionQueueForTest()
+		t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 		started := time.Now()
 		if !waitForHomeSubscriberRetry(context.Background(), homeSubscriberRetryInitial) {
 			t.Fatal("completed wait stopped retries")
