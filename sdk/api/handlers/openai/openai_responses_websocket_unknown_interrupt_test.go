@@ -86,7 +86,7 @@ func TestResponsesUnknownInterruptDoesNotCancelWebsocketTurn(t *testing.T) {
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 	const authID = "unknown-interrupt-ws-turn"
 	const model = "unknown-interrupt-model"
-	_, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+	_, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct", 
 		ID: authID, Provider: "codex", Status: coreauth.StatusActive,
 		Attributes: map[string]string{"api_key": "synthetic-key", "base_url": upstream.URL, "websockets": "true"},
 	})

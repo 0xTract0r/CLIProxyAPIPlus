@@ -89,7 +89,7 @@ func TestResponsesInterruptInFlight(t *testing.T) {
 			manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 			authID := fmt.Sprintf("interrupt-%t", steering)
 			model := "interrupt-model-" + authID
-			_, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+			_, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 				ID:       authID,
 				Provider: "codex",
 				Status:   coreauth.StatusActive,
@@ -180,7 +180,7 @@ type homeInterruptDispatcher struct{}
 func (homeInterruptDispatcher) HeartbeatOK() bool { return true }
 
 func (homeInterruptDispatcher) RPopAuth(context.Context, string, string, http.Header, int) ([]byte, error) {
-	return json.Marshal(coreauth.Auth{
+	return json.Marshal(coreauth.Auth{ProxyURL: "direct",
 		ID:       "home-interrupt-auth",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
@@ -374,7 +374,7 @@ func TestResponsesInterruptStopsHTTPUpstream(t *testing.T) {
 	manager.RegisterExecutor(executor)
 	const authID = "interrupt-http-auth"
 	const model = "interrupt-http-model"
-	_, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+	_, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:         authID,
 		Provider:   "codex",
 		Status:     coreauth.StatusActive,

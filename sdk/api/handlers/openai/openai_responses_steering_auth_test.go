@@ -53,7 +53,7 @@ func TestResponsesSteeringDisabledAccountCannotSendAnotherFrame(t *testing.T) {
 	manager.SetConfig(cfg)
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 	id := "steering-disable-test"
-	auth, err := manager.Register(context.Background(), &coreauth.Auth{ID: id, Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"api_key": "test-key", "base_url": upstream.URL, "websockets": "true"}})
+	auth, err := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct", ID: id, Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"api_key": "test-key", "base_url": upstream.URL, "websockets": "true"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestResponsesSteeringRevokedClientKeyCannotSendSecondCreate(t *testing.T) {
 	manager.SetConfig(cfg)
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 	id := "steering-revoke-client-key-test"
-	if _, err := manager.Register(context.Background(), &coreauth.Auth{
+	if _, err := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:         id,
 		Provider:   "codex",
 		Status:     coreauth.StatusActive,
@@ -348,7 +348,7 @@ func TestResponsesSteeringInterceptorRewrittenBodyBindsClientModel(t *testing.T)
 	manager.SetConfig(cfg)
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 	id := "steering-intercepted-model-test"
-	if _, err := manager.Register(context.Background(), &coreauth.Auth{
+	if _, err := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:         id,
 		Provider:   "codex",
 		Status:     coreauth.StatusActive,
@@ -560,7 +560,7 @@ func TestResponsesSteeringSubsequentWebsocketMessagesRunRequestInterceptors(t *t
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.SetConfig(cfg)
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
-	if _, err := manager.Register(context.Background(), &coreauth.Auth{
+	if _, err := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:       "codex-steering-env-rewrite-auth",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,

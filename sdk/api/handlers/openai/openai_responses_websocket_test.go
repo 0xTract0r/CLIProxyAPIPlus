@@ -46,7 +46,7 @@ func (*homeResponsesWebsocketDispatcher) HeartbeatOK() bool { return true }
 
 func (d *homeResponsesWebsocketDispatcher) RPopAuth(context.Context, string, string, http.Header, int) ([]byte, error) {
 	d.calls.Add(1)
-	return json.Marshal(coreauth.Auth{
+	return json.Marshal(coreauth.Auth{ProxyURL: "direct", 
 		ID:       "home-responses-websocket-auth",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
@@ -4119,7 +4119,7 @@ func TestResponsesWebsocketExposesItemNotPersistedAndRecoversOnReconnect(t *test
 	}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "auth-xai-item-miss", Provider: "xai", Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-xai-item-miss", Provider: "xai", Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("Register auth: %v", err)
 	}
@@ -4232,7 +4232,7 @@ func TestResponsesWebsocketSwitchesPinnedAuthAcrossProviders(t *testing.T) {
 			xaiExecutor := &websocketDirectCaptureExecutor{provider: "xai"}
 			codexExecutor := &websocketDirectCaptureExecutor{provider: "codex"}
 
-			xaiAuth := &coreauth.Auth{
+			xaiAuth := &coreauth.Auth{ProxyURL: "direct", 
 				ID:       "auth-" + xaiModel,
 				Provider: "xai",
 				Status:   coreauth.StatusActive,
@@ -4240,7 +4240,7 @@ func TestResponsesWebsocketSwitchesPinnedAuthAcrossProviders(t *testing.T) {
 			if testCase.xaiWebsockets {
 				xaiAuth.Attributes = map[string]string{"websockets": "true"}
 			}
-			codexAuth := &coreauth.Auth{
+			codexAuth := &coreauth.Auth{ProxyURL: "direct", 
 				ID:         "auth-" + codexModel,
 				Provider:   "codex",
 				Status:     coreauth.StatusActive,
@@ -4261,7 +4261,7 @@ func TestResponsesWebsocketSwitchesPinnedAuthAcrossProviders(t *testing.T) {
 			registry.GetGlobalRegistry().RegisterClient(codexAuth.ID, codexAuth.Provider, []*registry.ModelInfo{{ID: codexModel}})
 			registeredAuthIDs := []string{xaiAuth.ID, codexAuth.ID}
 			if testCase.xaiWebsockets {
-				xaiAlternateAuth := &coreauth.Auth{
+				xaiAlternateAuth := &coreauth.Auth{ProxyURL: "direct", 
 					ID:         "auth-alternate-" + xaiModel,
 					Provider:   "xai",
 					Status:     coreauth.StatusActive,
@@ -4341,7 +4341,7 @@ func TestResponsesWebsocketPinnedAuthMatchesModel(t *testing.T) {
 	handler := NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil)))
 	modelA := "xai-pinned-auth-model-a"
 	modelB := "xai-pinned-auth-model-b"
-	auth := &coreauth.Auth{ID: "xai-pinned-auth", Provider: "xai", Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "xai-pinned-auth", Provider: "xai", Status: coreauth.StatusActive}
 	otherAuthID := "xai-pinned-auth-other"
 	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: modelA}})
 	registry.GetGlobalRegistry().RegisterClient(otherAuthID, auth.Provider, []*registry.ModelInfo{{ID: modelB}})
@@ -4371,7 +4371,7 @@ func TestResponsesWebsocketPinnedAuthMatchesModel(t *testing.T) {
 		t.Fatal("auth in model cooldown matched a model")
 	}
 
-	unregisteredAuth := &coreauth.Auth{ID: "unregistered-auth", Provider: "xai", Status: coreauth.StatusActive}
+	unregisteredAuth := &coreauth.Auth{ProxyURL: "direct", ID: "unregistered-auth", Provider: "xai", Status: coreauth.StatusActive}
 	if handler.responsesWebsocketPinnedAuthMatchesModel(unregisteredAuth, modelA, modelA, false) {
 		t.Fatal("unregistered ordinary auth matched a model")
 	}
@@ -4385,7 +4385,7 @@ func TestResponsesWebsocketPinnedAuthMatchesModel(t *testing.T) {
 
 func TestWebsocketUpstreamSupportsIncrementalInputForModel(t *testing.T) {
 	manager := coreauth.NewManager(nil, nil, nil)
-	auth := &coreauth.Auth{
+	auth := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-ws",
 		Provider:   "test-provider",
 		Status:     coreauth.StatusActive,
@@ -4408,7 +4408,7 @@ func TestWebsocketUpstreamSupportsIncrementalInputForModel(t *testing.T) {
 
 func TestWebsocketUpstreamSupportsIncrementalInputForXAI(t *testing.T) {
 	manager := coreauth.NewManager(nil, nil, nil)
-	auth := &coreauth.Auth{
+	auth := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-xai-ws",
 		Provider:   "xai",
 		Status:     coreauth.StatusActive,
@@ -4435,7 +4435,7 @@ func TestResponsesWebsocketUsesUpstreamWebsocketPassthroughForXAI(t *testing.T) 
 	manager.RegisterExecutor(executor)
 
 	modelName := "xai-passthrough-model"
-	auth := &coreauth.Auth{
+	auth := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-xai-ws",
 		Provider:   "xai",
 		Status:     coreauth.StatusActive,
@@ -4458,7 +4458,7 @@ func TestResponsesWebsocketUsesUpstreamWebsocketPassthroughForXAI(t *testing.T) 
 
 func TestWebsocketUpstreamSupportsCompactionReplayForModel(t *testing.T) {
 	manager := coreauth.NewManager(nil, nil, nil)
-	auth := &coreauth.Auth{
+	auth := &coreauth.Auth{ProxyURL: "direct", 
 		ID:       "auth-codex",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
@@ -4525,7 +4525,7 @@ func TestResponsesWebsocketPrewarmPreservesCompactedFollowup(t *testing.T) {
 			executor := &websocketPrewarmRetryExecutor{websocketProviderCaptureExecutor: websocketProviderCaptureExecutor{provider: "codex"}, failFirst: tc.failFirst}
 			manager := coreauth.NewManager(nil, nil, nil)
 			manager.RegisterExecutor(executor)
-			auth := &coreauth.Auth{ID: "prewarm-prefix-" + tc.name, Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"websockets": "false"}}
+			auth := &coreauth.Auth{ProxyURL: "direct", ID: "prewarm-prefix-" + tc.name, Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"websockets": "false"}}
 			if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 				t.Fatal(errRegister)
 			}
@@ -4781,7 +4781,7 @@ func TestResponsesWebsocketMidConnectionPrewarmHandledLocallyForSSEUpstream(t *t
 	executor := &websocketCaptureExecutor{}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("Register auth: %v", err)
 	}
@@ -4923,7 +4923,7 @@ func TestResponsesWebsocketMidConnectionPrewarmEmptyInputFollowupForSSEUpstream(
 	executor := &websocketCaptureExecutor{}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("Register auth: %v", err)
 	}
@@ -5006,7 +5006,7 @@ func TestResponsesWebsocketMidConnectionIncrementalPrewarmHandledLocallyForSSEUp
 	executor := &websocketCaptureExecutor{}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("Register auth: %v", err)
 	}
@@ -5224,7 +5224,7 @@ func TestResponsesWebsocketUsesObservedCompactionResponseForReplay(t *testing.T)
 			}}
 			manager := coreauth.NewManager(nil, nil, nil)
 			manager.RegisterExecutor(executor)
-			auth := &coreauth.Auth{ID: "auth-sse-" + strings.ReplaceAll(tc.name, " ", "-"), Provider: executor.Identifier(), Status: coreauth.StatusActive}
+			auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-sse-" + strings.ReplaceAll(tc.name, " ", "-"), Provider: executor.Identifier(), Status: coreauth.StatusActive}
 			if _, err := manager.Register(context.Background(), auth); err != nil {
 				t.Fatalf("Register auth: %v", err)
 			}
@@ -5295,7 +5295,7 @@ func TestResponsesWebsocketRetainsObservedCompactionAcrossSubsequentTurns(t *tes
 	}}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "auth-multi-compact", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-multi-compact", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("Register auth: %v", err)
 	}
@@ -5572,9 +5572,9 @@ func TestResponsesWebsocketProviderRoutePinsCompactionAuth(t *testing.T) {
 	}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	dummyAuth := &coreauth.Auth{ID: "auth-dummy-source", Provider: "codex", Status: coreauth.StatusActive}
-	auth1 := &coreauth.Auth{ID: "auth-prov-1", Provider: "openai", Status: coreauth.StatusActive}
-	auth2 := &coreauth.Auth{ID: "auth-prov-2", Provider: "openai", Status: coreauth.StatusActive}
+	dummyAuth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-dummy-source", Provider: "codex", Status: coreauth.StatusActive}
+	auth1 := &coreauth.Auth{ProxyURL: "direct", ID: "auth-prov-1", Provider: "openai", Status: coreauth.StatusActive}
+	auth2 := &coreauth.Auth{ProxyURL: "direct", ID: "auth-prov-2", Provider: "openai", Status: coreauth.StatusActive}
 	for _, auth := range []*coreauth.Auth{dummyAuth, auth1, auth2} {
 		if _, err := manager.Register(context.Background(), auth); err != nil {
 			t.Fatalf("Register auth %s: %v", auth.ID, err)
@@ -5660,7 +5660,7 @@ func TestResponsesWebsocketSuccessiveCompactionsInSameSession(t *testing.T) {
 	}}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "auth-successive-compact", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-successive-compact", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("Register auth: %v", err)
 	}
@@ -5730,7 +5730,7 @@ func (*homeHTTPResponsesWebsocketDispatcher) HeartbeatOK() bool { return true }
 
 func (d *homeHTTPResponsesWebsocketDispatcher) RPopAuth(context.Context, string, string, http.Header, int) ([]byte, error) {
 	d.calls.Add(1)
-	return json.Marshal(coreauth.Auth{
+	return json.Marshal(coreauth.Auth{ProxyURL: "direct", 
 		ID:       "home-runtime-auth",
 		Provider: "openai",
 		Status:   coreauth.StatusActive,
@@ -5842,8 +5842,8 @@ func TestResponsesWebsocketProviderRouteSwitchDoesNotInheritCompaction(t *testin
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executorA)
 	manager.RegisterExecutor(executorB)
-	authA := &coreauth.Auth{ID: "auth-a", Provider: "prov-a", Status: coreauth.StatusActive}
-	authB := &coreauth.Auth{ID: "auth-b", Provider: "prov-b", Status: coreauth.StatusActive}
+	authA := &coreauth.Auth{ProxyURL: "direct", ID: "auth-a", Provider: "prov-a", Status: coreauth.StatusActive}
+	authB := &coreauth.Auth{ProxyURL: "direct", ID: "auth-b", Provider: "prov-b", Status: coreauth.StatusActive}
 	for _, auth := range []*coreauth.Auth{authA, authB} {
 		if _, err := manager.Register(context.Background(), auth); err != nil {
 			t.Fatalf("Register auth %s: %v", auth.ID, err)
@@ -5927,8 +5927,8 @@ func TestResponsesWebsocketProviderRouteSwitchBackDoesNotInheritStaleCompaction(
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executorA)
 	manager.RegisterExecutor(executorB)
-	authA := &coreauth.Auth{ID: "auth-a-switchback", Provider: "prov-a", Status: coreauth.StatusActive}
-	authB := &coreauth.Auth{ID: "auth-b-switchback", Provider: "prov-b", Status: coreauth.StatusActive}
+	authA := &coreauth.Auth{ProxyURL: "direct", ID: "auth-a-switchback", Provider: "prov-a", Status: coreauth.StatusActive}
+	authB := &coreauth.Auth{ProxyURL: "direct", ID: "auth-b-switchback", Provider: "prov-b", Status: coreauth.StatusActive}
 	for _, auth := range []*coreauth.Auth{authA, authB} {
 		if _, err := manager.Register(context.Background(), auth); err != nil {
 			t.Fatalf("Register auth %s: %v", auth.ID, err)
@@ -6008,8 +6008,8 @@ func TestResponsesWebsocketProviderRouteIgnoresResidualPinnedAuth(t *testing.T) 
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(unroutedExecutor)
 	manager.RegisterExecutor(routedExecutor)
-	unroutedAuth := &coreauth.Auth{ID: "auth-unrouted-pin", Provider: "xai", Status: coreauth.StatusActive, Attributes: map[string]string{"websockets": "true"}}
-	routedAuth := &coreauth.Auth{ID: "auth-routed-override", Provider: "openai", Status: coreauth.StatusActive}
+	unroutedAuth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-unrouted-pin", Provider: "xai", Status: coreauth.StatusActive, Attributes: map[string]string{"websockets": "true"}}
+	routedAuth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-routed-override", Provider: "openai", Status: coreauth.StatusActive}
 	for _, auth := range []*coreauth.Auth{unroutedAuth, routedAuth} {
 		if _, err := manager.Register(context.Background(), auth); err != nil {
 			t.Fatalf("Register auth %s: %v", auth.ID, err)
@@ -6091,7 +6091,7 @@ func TestResponsesWebsocketPluginToProviderOverrideSwitch(t *testing.T) {
 	}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(provExecutor)
-	auth := &coreauth.Auth{ID: "auth-prov-target", Provider: "prov-target", Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-prov-target", Provider: "prov-target", Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("Register auth: %v", err)
 	}
@@ -6283,7 +6283,7 @@ func TestResponsesWebsocketStripsGenerateWhenWebsocketAttemptFallsBackToHTTP(t *
 	manager := coreauth.NewManager(nil, selector, nil)
 	manager.RegisterExecutor(executor)
 
-	authWS := &coreauth.Auth{
+	authWS := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-ws",
 		Provider:   executor.Identifier(),
 		Status:     coreauth.StatusActive,
@@ -6292,7 +6292,7 @@ func TestResponsesWebsocketStripsGenerateWhenWebsocketAttemptFallsBackToHTTP(t *
 	if _, err := manager.Register(context.Background(), authWS); err != nil {
 		t.Fatalf("Register websocket auth: %v", err)
 	}
-	authHTTP := &coreauth.Auth{ID: "auth-http", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	authHTTP := &coreauth.Auth{ProxyURL: "direct", ID: "auth-http", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), authHTTP); err != nil {
 		t.Fatalf("Register HTTP auth: %v", err)
 	}
@@ -6404,11 +6404,11 @@ func TestResponsesWebsocketPinsOnlyWebsocketCapableAuth(t *testing.T) {
 	manager := coreauth.NewManager(nil, selector, nil)
 	manager.RegisterExecutor(executor)
 
-	authSSE := &coreauth.Auth{ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	authSSE := &coreauth.Auth{ProxyURL: "direct", ID: "auth-sse", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), authSSE); err != nil {
 		t.Fatalf("Register SSE auth: %v", err)
 	}
-	authWS := &coreauth.Auth{
+	authWS := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-ws",
 		Provider:   executor.Identifier(),
 		Status:     coreauth.StatusActive,
@@ -6474,11 +6474,11 @@ func TestResponsesWebsocketUsesNativeIncrementalAfterPinningWebsocketAuthFromMix
 	executor := &websocketDirectCaptureExecutor{provider: "xai"}
 	manager := coreauth.NewManager(nil, selector, nil)
 	manager.RegisterExecutor(executor)
-	authHTTP := &coreauth.Auth{ID: "auth-http", Provider: "xai", Status: coreauth.StatusActive}
+	authHTTP := &coreauth.Auth{ProxyURL: "direct", ID: "auth-http", Provider: "xai", Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), authHTTP); err != nil {
 		t.Fatalf("Register HTTP auth: %v", err)
 	}
-	authWS := &coreauth.Auth{
+	authWS := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-ws",
 		Provider:   "xai",
 		Status:     coreauth.StatusActive,
@@ -6562,7 +6562,7 @@ func TestResponsesWebsocketReplaysImmediatelyAfterPinnedAuthFailure(t *testing.T
 			manager := coreauth.NewManager(nil, selector, nil)
 			manager.RegisterExecutor(executor)
 
-			authA := &coreauth.Auth{
+			authA := &coreauth.Auth{ProxyURL: "direct", 
 				ID:         "auth-a",
 				Provider:   executor.Identifier(),
 				Status:     coreauth.StatusActive,
@@ -6571,7 +6571,7 @@ func TestResponsesWebsocketReplaysImmediatelyAfterPinnedAuthFailure(t *testing.T
 			if _, err := manager.Register(context.Background(), authA); err != nil {
 				t.Fatalf("Register auth A: %v", err)
 			}
-			authB := &coreauth.Auth{
+			authB := &coreauth.Auth{ProxyURL: "direct", 
 				ID:         "auth-b",
 				Provider:   executor.Identifier(),
 				Status:     coreauth.StatusActive,
@@ -6776,7 +6776,7 @@ func TestResponsesWebsocketReleasesPinnedAuthAfterStreamClosed408(t *testing.T) 
 	manager := coreauth.NewManager(nil, selector, nil)
 	manager.RegisterExecutor(executor)
 
-	authA := &coreauth.Auth{
+	authA := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-a",
 		Provider:   executor.Identifier(),
 		Status:     coreauth.StatusActive,
@@ -6785,7 +6785,7 @@ func TestResponsesWebsocketReleasesPinnedAuthAfterStreamClosed408(t *testing.T) 
 	if _, err := manager.Register(context.Background(), authA); err != nil {
 		t.Fatalf("Register auth A: %v", err)
 	}
-	authB := &coreauth.Auth{
+	authB := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-b",
 		Provider:   executor.Identifier(),
 		Status:     coreauth.StatusActive,
@@ -7548,7 +7548,7 @@ func TestResponsesWebsocketPingsBeforeUpstreamStreamIsReady(t *testing.T) {
 	}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "auth-ws-keepalive", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "auth-ws-keepalive", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatalf("register auth: %v", err)
 	}
@@ -8056,7 +8056,7 @@ func TestResponsesWebsocketReauthorizesEachTurnAndKeepsSocketOpen(t *testing.T) 
 	executor := &websocketDirectCaptureExecutor{}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{
+	auth := &coreauth.Auth{ProxyURL: "direct", 
 		ID:         "auth-ws-reauth",
 		Provider:   "codex",
 		Status:     coreauth.StatusActive,

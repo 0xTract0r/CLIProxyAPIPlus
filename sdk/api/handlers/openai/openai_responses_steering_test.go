@@ -88,7 +88,7 @@ func TestResponsesSteerInFlightWebSocket(t *testing.T) {
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 	authID := "steering-red-test"
 	model := "steering-red-model"
-	if _, err := manager.Register(context.Background(), &coreauth.Auth{
+	if _, err := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:         authID,
 		Provider:   "codex",
 		Status:     coreauth.StatusActive,

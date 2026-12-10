@@ -79,7 +79,7 @@ func newLossFixture(t *testing.T, steering bool, script func(index int, c *webso
 	// Two credentials with distinct keys, so a reconnect on another one is visible.
 	for _, key := range []string{"key-a", "key-b"} {
 		authID := "loss-" + key + strings.ReplaceAll(t.Name(), "/", "-")
-		if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+		if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 			ID:         authID,
 			Provider:   "codex",
 			Status:     coreauth.StatusActive,
@@ -696,7 +696,7 @@ func TestResponsesWebsocketEarly429RetriesAnotherCredentialWithoutClosingDownstr
 					{id: authAID, key: "key-a", priority: "4"},
 					{id: authBID, key: "key-b", priority: "3"},
 				} {
-					if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+					if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 						ID:       spec.id,
 						Provider: "codex",
 						Status:   coreauth.StatusActive,
@@ -962,7 +962,7 @@ func TestResponsesWebsocketTerminal429WhenAllCredentialsExhaustedOrCooling(t *te
 
 	modelName := "codex-single-cred-429"
 	authID := "auth-single-429"
-	if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+	if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:       authID,
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
@@ -1148,7 +1148,7 @@ func TestResponsesWebsocketPinned429ExposesErrorWhenOnlyAlternativeHasExpiredTok
 	manager.SetRetryConfig(cfg.RequestRetry, 0, cfg.MaxRetryCredentials)
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 
-	authA := &coreauth.Auth{
+	authA := &coreauth.Auth{ProxyURL: "direct",
 		ID:       "auth-active-429",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
@@ -1158,7 +1158,7 @@ func TestResponsesWebsocketPinned429ExposesErrorWhenOnlyAlternativeHasExpiredTok
 			"websockets": "true",
 		},
 	}
-	authB := &coreauth.Auth{
+	authB := &coreauth.Auth{ProxyURL: "direct",
 		ID:       "auth-expired-alt",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
@@ -1376,7 +1376,7 @@ func (d *authHeaderCheckingHomeDispatcher) RPopAuthWithConstraints(_ context.Con
 		if _, skip := excluded[id]; skip {
 			continue
 		}
-		return json.Marshal(coreauth.Auth{
+		return json.Marshal(coreauth.Auth{ProxyURL: "direct",
 			ID:       id,
 			Provider: "codex",
 			Status:   coreauth.StatusActive,
@@ -1509,7 +1509,7 @@ func (d *websocketTwoAuthHomeDispatcher) RPopAuthWithConstraints(_ context.Conte
 		if _, skip := excluded[id]; skip {
 			continue
 		}
-		return json.Marshal(coreauth.Auth{
+		return json.Marshal(coreauth.Auth{ProxyURL: "direct",
 			ID:       id,
 			Provider: "codex",
 			Status:   coreauth.StatusActive,
@@ -1660,7 +1660,7 @@ func TestResponsesWebsocketSameSessionLaterCreate429FailoverToAlternativeCredent
 				{id: authAID, key: "key-a", priority: "4"},
 				{id: authBID, key: "key-b", priority: "3"},
 			} {
-				if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+				if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 					ID:       spec.id,
 					Provider: "codex",
 					Status:   coreauth.StatusActive,
@@ -1854,7 +1854,7 @@ func TestResponsesWebsocketSameSessionLaterCreate429DoesNotReplayAfterDownstream
 		{id: authAID, key: "key-a", priority: "4"},
 		{id: authBID, key: "key-b", priority: "3"},
 	} {
-		if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+		if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 			ID:       spec.id,
 			Provider: "codex",
 			Status:   coreauth.StatusActive,

@@ -64,7 +64,7 @@ func TestResponsesWebsocketFiltersModerationMetadataForStandardClients(t *testin
 			executor := &websocketMetadataExecutor{}
 			manager := coreauth.NewManager(nil, nil, nil)
 			manager.RegisterExecutor(executor)
-			auth := &coreauth.Auth{ID: "websocket-metadata-auth", Provider: executor.Identifier(), Status: coreauth.StatusActive}
+			auth := &coreauth.Auth{ProxyURL: "direct", ID: "websocket-metadata-auth", Provider: executor.Identifier(), Status: coreauth.StatusActive}
 			if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 				t.Fatalf("register auth: %v", errRegister)
 			}

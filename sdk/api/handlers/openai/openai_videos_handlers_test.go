@@ -900,7 +900,7 @@ func TestVideosLiteCreatePreservesResolution(t *testing.T) {
 	executor := &videoAuthCaptureExecutor{requestID: "video-lite-resolution"}
 	manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "video-lite-resolution-auth", Provider: "xai", Status: coreauth.StatusActive}
+	auth := &coreauth.Auth{ProxyURL: "direct", ID: "video-lite-resolution-auth", Provider: "xai", Status: coreauth.StatusActive}
 	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 		t.Fatalf("manager.Register(): %v", errRegister)
 	}
@@ -965,7 +965,7 @@ func TestVideosLiteCreateRetrievePreservesModelAndAuth(t *testing.T) {
 						{authID: "video-lite-auth-b", model: liteModel},
 					}
 					for _, entry := range authModels {
-						auth := &coreauth.Auth{ID: entry.authID, Provider: "xai", Status: coreauth.StatusActive}
+						auth := &coreauth.Auth{ProxyURL: "direct", ID: entry.authID, Provider: "xai", Status: coreauth.StatusActive}
 						if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 							t.Fatalf("manager.Register(%s): %v", entry.authID, errRegister)
 						}
@@ -1135,7 +1135,7 @@ func newVideoAuthTestHandler(t *testing.T, executor *videoAuthCaptureExecutor, a
 
 	manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{
+	auth := &coreauth.Auth{ProxyURL: "direct", 
 		ID:       authID,
 		Provider: "xai",
 		Status:   coreauth.StatusActive,

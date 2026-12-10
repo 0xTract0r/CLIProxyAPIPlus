@@ -96,7 +96,7 @@ func TestResponsesSteeringFullDuplexIntegration(t *testing.T) {
 			manager.SetConfig(cfg)
 			manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 			authID := "steering-integration-" + scenario
-			_, err := manager.Register(context.Background(), &coreauth.Auth{ID: authID, Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"api_key": "test-key", "base_url": upstream.URL, "websockets": "true"}})
+			_, err := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct", ID: authID, Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"api_key": "test-key", "base_url": upstream.URL, "websockets": "true"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -259,7 +259,7 @@ func TestResponsesWebsocketIsCompatLocalCompactionIntegration_Issue7406(t *testi
 			manager.SetConfig(cfg)
 			manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 			authID := fmt.Sprintf("compat-ws-auth-%t", steering)
-			if _, errReg := manager.Register(context.Background(), &coreauth.Auth{
+			if _, errReg := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 				ID:         authID,
 				Provider:   "codex",
 				Status:     coreauth.StatusActive,
@@ -412,7 +412,7 @@ func TestResponsesWebsocketExistingWSCompactionRejectsStaleParent_Issue7406(t *t
 	manager.SetConfig(cfg)
 	manager.RegisterExecutor(runtimeexecutor.NewCodexAutoExecutor(cfg))
 	const authID = "compat-ws-stale-parent-auth"
-	if _, errReg := manager.Register(context.Background(), &coreauth.Auth{
+	if _, errReg := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:         authID,
 		Provider:   "codex",
 		Status:     coreauth.StatusActive,

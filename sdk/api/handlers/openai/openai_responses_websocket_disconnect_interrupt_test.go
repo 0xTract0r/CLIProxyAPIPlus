@@ -81,7 +81,7 @@ func TestResponsesInterruptRacingWebsocketLossIsNotAnsweredLocally(t *testing.T)
 	manager.RegisterExecutor(executor)
 	const authID = "interrupt-ws-loss-auth"
 	const model = "interrupt-ws-loss-model"
-	_, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+	_, errRegister := manager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:         authID,
 		Provider:   "codex",
 		Status:     coreauth.StatusActive,

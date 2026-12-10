@@ -345,7 +345,7 @@ func TestResponsesSanitizesOrphanToolOutputsThroughHTTPAndCompact(t *testing.T) 
 	coreManager := coreauth.NewManager(nil, nil, nil)
 	executor := &responsesMultiAgentCaptureExecutor{}
 	coreManager.RegisterExecutor(executor)
-	if _, errRegister := coreManager.Register(context.Background(), &coreauth.Auth{
+	if _, errRegister := coreManager.Register(context.Background(), &coreauth.Auth{ProxyURL: "direct",
 		ID:       authID,
 		Provider: "codex",
 		Status:   coreauth.StatusActive,

@@ -749,7 +749,7 @@ func newXAIImagesRoutingTestHandler(t *testing.T, forceModelPrefix bool, authID 
 	executor := &xaiImagesCaptureExecutor{}
 	manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
 	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{
+	auth := &coreauth.Auth{ProxyURL: "direct",
 		ID:       authID,
 		Provider: "xai",
 		Prefix:   prefix,
@@ -1039,7 +1039,7 @@ func TestXAIImagesPayloadDefaultAndOverrideRules(t *testing.T) {
 		t.Helper()
 		manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
 		manager.RegisterExecutor(runtimeexecutor.NewXAIExecutor(cfg))
-		auth := &coreauth.Auth{
+		auth := &coreauth.Auth{ProxyURL: "direct",
 			ID:       authID,
 			Provider: "xai",
 			Status:   coreauth.StatusActive,
@@ -1412,7 +1412,7 @@ func TestImagesStreamKeepAliveDoesNotSplitCompletedEventMidLine_Issue7330(t *tes
 			exec := &rawImageStreamTestExecutor{provider: tc.provider, chunks: chunks}
 			manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
 			manager.RegisterExecutor(exec)
-			auth := &coreauth.Auth{
+			auth := &coreauth.Auth{ProxyURL: "direct",
 				ID:       "auth-7330-" + tc.provider,
 				Provider: tc.provider,
 				Status:   coreauth.StatusActive,
