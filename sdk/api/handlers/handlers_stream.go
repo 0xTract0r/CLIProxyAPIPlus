@@ -644,14 +644,16 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 			originalBootstrapErr := executionErrorMessage(bootstrapStreamErr)
 			// MERGE-DECISION: fork preserves the real upstream status when a bootstrap
 			// retry finds no selectable auth. Upstream only falls back to the original
-			// error for 5xx (>= StatusInternalServerError); this fork widens it to any
-			// real upstream HTTP error (>= StatusBadRequest) so an ordinary 429 (or
-			// other upstream 4xx) is passed through to the client instead of being
-			// masked as a 503 auth_unavailable. This only changes the final status code
-			// returned to the client; it does NOT touch 429 cooldown accounting
-			// (conductor_cooldown.go) or auth selection (scheduler.go). Diverges from
-			// upstream's >=500-only behaviour.
-			if isAuthSelectionUnavailable(retryErr) && originalBootstrapErr.StatusCode >= http.StatusBadRequest {
+			// error for 5xx (>= StatusInternalServerError); this fork additionally
+			// preserves an upstream 429 (rate-limit) passthrough so an ordinary 429 is
+			// surfaced to the client instead of being masked as a 503 auth_unavailable.
+			// Other 4xx (e.g. 401/403 credential invalidation) still enrich to a 503
+			// auth-unavailable error, matching upstream intent for stale credentials.
+			// This only changes the final status code returned to the client; it does
+			// NOT touch 429 cooldown accounting (conductor_cooldown.go) or auth
+			// selection (scheduler.go). Diverges from upstream's >=500-only behaviour
+			// solely by adding the 429 passthrough.
+			if isAuthSelectionUnavailable(retryErr) && (originalBootstrapErr.StatusCode >= http.StatusInternalServerError || originalBootstrapErr.StatusCode == http.StatusTooManyRequests) {
 				bootstrapErr = originalBootstrapErr
 			} else {
 				// MERGE-REVIEW: wove fork farm-pin annotation into upstream's auth-unavailable fallback branch.
