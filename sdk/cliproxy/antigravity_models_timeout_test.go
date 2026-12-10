@@ -146,11 +146,16 @@ func TestAntigravityAsyncProbe_DiscardsStaleProbeWhenAuthReRegistered(t *testing
 	})
 
 	// Initial registration
-	_, err := manager.Register(context.Background(), auth)
+	// Register returns the auth with RegistrationEpoch bumped (the internal clone
+	// carries the new epoch; the original pointer stays at epoch 0). Use the
+	// returned instance so the probe-dispatch gate sees the same epoch as the
+	// registry, otherwise queueAntigravityModelRefresh returns early and the probe
+	// worker never spawns.
+	registered, err := manager.Register(context.Background(), auth)
 	if err != nil {
 		t.Fatalf("Register error: %v", err)
 	}
-	svc.registerModelsForAuth(context.Background(), auth)
+	svc.registerModelsForAuth(context.Background(), registered)
 
 	// Wait for probe to start
 	<-probeStarted
@@ -359,11 +364,16 @@ func TestAntigravityAsyncProbe_UnregisteredClientNotResurrected(t *testing.T) {
 		GlobalModelRegistry().UnregisterClient(auth.ID)
 	})
 
-	_, err := manager.Register(context.Background(), auth)
+	// Register returns the auth with RegistrationEpoch bumped (the internal clone
+	// carries the new epoch; the original pointer stays at epoch 0). Use the
+	// returned instance so the probe-dispatch gate sees the same epoch as the
+	// registry, otherwise queueAntigravityModelRefresh returns early and the probe
+	// worker never spawns.
+	registered, err := manager.Register(context.Background(), auth)
 	if err != nil {
 		t.Fatalf("Register error: %v", err)
 	}
-	svc.registerModelsForAuth(context.Background(), auth)
+	svc.registerModelsForAuth(context.Background(), registered)
 
 	// Wait for probe to start
 	<-probeStarted
@@ -420,11 +430,16 @@ func TestAntigravityAsyncProbe_NormalRequestsDoNotDiscardProbe(t *testing.T) {
 		GlobalModelRegistry().UnregisterClient(auth.ID)
 	})
 
-	_, err := manager.Register(context.Background(), auth)
+	// Register returns the auth with RegistrationEpoch bumped (the internal clone
+	// carries the new epoch; the original pointer stays at epoch 0). Use the
+	// returned instance so the probe-dispatch gate sees the same epoch as the
+	// registry, otherwise queueAntigravityModelRefresh returns early and the probe
+	// worker never spawns.
+	registered, err := manager.Register(context.Background(), auth)
 	if err != nil {
 		t.Fatalf("Register error: %v", err)
 	}
-	svc.registerModelsForAuth(context.Background(), auth)
+	svc.registerModelsForAuth(context.Background(), registered)
 
 	// Wait for probe to start
 	<-probeStarted
