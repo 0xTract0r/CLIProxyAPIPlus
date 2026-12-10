@@ -33,7 +33,15 @@ func TestCodexExcludedModelsCredentialPriorityAfterPatchAndReload(t *testing.T) 
 		}
 		return auths[0]
 	}
-	auth := load(`{"type":"codex"}`)
+	// This test exercises global-vs-credential excluded_models priority, which
+	// only means something when both probe models are legally in the account's
+	// Codex catalog. The fork intentionally gates empty/unknown-plan OAuth codex
+	// accounts to the conservative Free tier (Free lacks gpt-6.1-sol), so the
+	// synthetic account declares plan_type="pro" to sit in the Pro tier that
+	// legitimately includes both gpt-6-luna and gpt-6.1-sol. This changes only
+	// the visibility precondition; it does not touch gating. (U-vs-F: upstream
+	// defaulted empty OAuth to Pro, the fork keeps conservative gating.)
+	auth := load(`{"type":"codex","plan_type":"pro"}`)
 	defer registry.GetGlobalRegistry().UnregisterClient(auth.ID)
 	if _, err := manager.Register(context.Background(), auth); err != nil {
 		t.Fatal(err)
@@ -73,11 +81,11 @@ func TestCodexExcludedModelsCredentialPriorityAfterPatchAndReload(t *testing.T) 
 	}
 	patch(`["` + credentialModel + `"]`)
 	check("immediate credential override", true, false)
-	sync(load(`{"type":"codex","excluded_models":["` + credentialModel + `"]}`))
+	sync(load(`{"type":"codex","plan_type":"pro","excluded_models":["` + credentialModel + `"]}`))
 	check("reloaded credential override", true, false)
 	patch(`[]`)
 	check("immediate empty fallback", false, true)
-	inherited := load(`{"type":"codex","excluded_models":[]}`)
+	inherited := load(`{"type":"codex","plan_type":"pro","excluded_models":[]}`)
 	if value, ok := inherited.Attributes["excluded_models"]; ok {
 		t.Fatalf("inherited credential stores excluded_models=%q, want global rules resolved at registration", value)
 	}
