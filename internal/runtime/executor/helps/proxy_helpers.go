@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +103,59 @@ var (
 	httpClientCache      = make(map[string]*http.Client)
 	httpClientCacheMutex sync.RWMutex
 )
+
+// proxyPoolClientCacheKey derives the httpClientCache key for the pooled explicit-proxy
+// path. It folds the connection-pool fence coordinates (publisher + generation) of the
+// config snapshot into the key so a cached client can never outlive the fence.
+//
+// Without this, the httpClientCache lookup short-circuits and returns a cached client
+// BEFORE pooledTransport runs the per-service generation fence (see pooledTransport):
+// the cache key was only the proxy string, which is shared across every publisher and
+// generation, so a retired publisher's snapshot (or a superseded generation) would keep
+// being served a stale POOLED client instead of the fenced unpooled transport. Giving
+// each (proxy, publisher, generation) its own entry lets the fence apply to cached
+// clients too; retired/superseded entries are dropped by RetireProxyPoolPublisher /
+// AdvanceProxyPoolGeneration. A nil cfg or a generation-0 snapshot (non-SDK callers that
+// never publish through the fence) is never fenced, so its entry is stable and pooling is
+// unaffected — it simply keys under publisher 0 / generation 0.
+//
+// This only adjusts the connection-pool cache lifecycle. It does NOT touch the account
+// egress fail-close guard (accountProxyBlockReason / blockingRoundTripper), which runs
+// earlier and is unchanged.
+func proxyPoolClientCacheKey(proxyURL string, cfg *config.Config) string {
+	var publisher, generation uint64
+	if cfg != nil {
+		publisher = cfg.ProxyPoolPublisher
+		generation = cfg.ProxyPoolGeneration
+	}
+	return proxyURL + proxyPoolClientCachePublisherToken(publisher) + "gen=" + strconv.FormatUint(generation, 10)
+}
+
+// proxyPoolClientCachePublisherToken is the key fragment identifying every cached client
+// that belongs to one publisher. The leading and trailing NUL bytes (which can never
+// appear in a proxy URL or the "direct"/"none" sentinels) make substring matching exact,
+// so evicting publisher 5 never accidentally matches publisher 50.
+func proxyPoolClientCachePublisherToken(publisher uint64) string {
+	return "\x00pub=" + strconv.FormatUint(publisher, 10) + "\x00"
+}
+
+// evictPooledClientsForPublisher drops every httpClientCache entry built for publisher's
+// snapshots. It mirrors the proxyTransportCache.detachMatching performed by
+// RetireProxyPoolPublisher / AdvanceProxyPoolGeneration so the client-level cache is
+// invalidated in lockstep with the transport-level fence. Those callers already detach
+// the underlying pooled transports and close their idle connections, so this only needs
+// to drop the now-stale client references. It takes the client mutex itself and must be
+// called with the fence lock released.
+func evictPooledClientsForPublisher(publisher uint64) {
+	token := proxyPoolClientCachePublisherToken(publisher)
+	httpClientCacheMutex.Lock()
+	for key := range httpClientCache {
+		if strings.Contains(key, token) {
+			delete(httpClientCache, key)
+		}
+	}
+	httpClientCacheMutex.Unlock()
+}
 
 // newProxyAwareHTTPClient creates an HTTP client with proper proxy configuration priority:
 // 1. Use runtime transport_profile if supported for this auth (highest priority)
@@ -235,8 +289,9 @@ func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	// context-scoped RoundTripper, so reusing a cached empty-key client would
 	// accidentally discard per-request transport injection.
 	if proxyURL != "" {
+		cacheKey := proxyPoolClientCacheKey(proxyURL, cfg)
 		httpClientCacheMutex.RLock()
-		if cachedClient, ok := httpClientCache[proxyURL]; ok {
+		if cachedClient, ok := httpClientCache[cacheKey]; ok {
 			httpClientCacheMutex.RUnlock()
 			if timeout > 0 {
 				return &http.Client{
@@ -259,9 +314,10 @@ func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	if proxyURL != "" {
 		if transport := pooledProxyTransport(proxyURL, cfg, auth); transport != nil {
 			httpClient.Transport = transport
-			// Cache the client
+			// Cache the client under a fence-scoped key so a retired or superseded
+			// snapshot is not served this pooled client from the lookup above.
 			httpClientCacheMutex.Lock()
-			httpClientCache[proxyURL] = httpClient
+			httpClientCache[proxyPoolClientCacheKey(proxyURL, cfg)] = httpClient
 			httpClientCacheMutex.Unlock()
 			return httpClient
 		}
@@ -403,6 +459,10 @@ func AdvanceProxyPoolGeneration(publisher uint64, cfg *config.Config) {
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
+	// Invalidate this publisher's client-level cache in lockstep with the transport
+	// detach above, so a superseded generation is rebuilt (and refenced) rather than
+	// served a stale pooled client by newProxyAwareHTTPClient's cache lookup.
+	evictPooledClientsForPublisher(publisher)
 }
 
 // RetireProxyPoolPublisher closes all pooled transports owned by publisher and
@@ -420,6 +480,10 @@ func RetireProxyPoolPublisher(publisher uint64) {
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
+	// Drop this retired publisher's cached clients too; otherwise its retired snapshot
+	// would keep hitting a cached pooled client and bypass the fence that now resolves
+	// it to an unpooled transport.
+	evictPooledClientsForPublisher(publisher)
 }
 
 // ResetProxyTransports closes idle connections in cached explicit proxy transports
