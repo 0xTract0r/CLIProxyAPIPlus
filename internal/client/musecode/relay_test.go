@@ -593,6 +593,7 @@ func TestRelayTransportDropsAndClientCancelDoNotCooldownCredential(t *testing.T)
 			ID:         "meta-cancel-test",
 			Provider:   "meta",
 			Status:     auth.StatusActive,
+			ProxyURL:   "direct",
 			Attributes: map[string]string{"api_key": "meta-secret", "base_url": upstream.URL + "/v1"},
 		}
 		registerMetaTestCred(t, manager, cred, "muse-wonder-1.0")
@@ -706,6 +707,7 @@ func TestRelayConcurrent200DoesNotClearNewer429Cooldown(t *testing.T) {
 		ID:         "meta-seq-race-test",
 		Provider:   "meta",
 		Status:     auth.StatusActive,
+		ProxyURL:   "direct",
 		Attributes: map[string]string{"api_key": "meta-secret", "base_url": upstream.URL + "/v1"},
 	}
 	registerMetaTestCred(t, manager, cred, "muse-wonder-1.0")
@@ -803,6 +805,7 @@ func TestRelayRespectsRequestScopedErrorRulesOn401And429(t *testing.T) {
 		ID:       "meta-request-scoped-test",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Metadata: map[string]any{
 			"type":         "meta",
 			"access_token": "valid-oauth-key",
@@ -892,6 +895,7 @@ func TestRelay429AfterPriorGenerationModelStateFailsOverToBackup(t *testing.T) {
 		ID:       "meta-primary-with-model-state",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "primary-key",
 			"base_url": primaryUpstream.URL + "/v1",
@@ -902,6 +906,7 @@ func TestRelay429AfterPriorGenerationModelStateFailsOverToBackup(t *testing.T) {
 		ID:       "meta-backup-healthy",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "backup-key",
 			"base_url": backupUpstream.URL + "/v1",
@@ -979,6 +984,7 @@ func TestRelayNon429CredentialCooldownBlocksAllModelsEvenStatelessOnes(t *testin
 		ID:       "meta-primary-403-partial-state",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "primary-key",
 			"base_url": primaryUpstream.URL + "/v1",
@@ -989,6 +995,7 @@ func TestRelayNon429CredentialCooldownBlocksAllModelsEvenStatelessOnes(t *testin
 		ID:       "meta-backup-403-healthy",
 		Provider: "meta",
 		Status:   auth.StatusActive,
+		ProxyURL: "direct",
 		Attributes: map[string]string{
 			"api_key":  "backup-key",
 			"base_url": backupUpstream.URL + "/v1",
@@ -1064,6 +1071,7 @@ func TestRelayRequestScopedContinueAndCooldownFailover(t *testing.T) {
 			ID:       "meta-continue-primary",
 			Provider: "meta",
 			Status:   auth.StatusActive,
+			ProxyURL: "direct",
 			Metadata: map[string]any{"type": "meta", "access_token": "p-key", "api_key": "p-key", "dca_token": "dca:p", "base_url": primaryUpstream.URL + "/v1"},
 			Attributes: map[string]string{
 				"auth_kind": "oauth",
@@ -1076,6 +1084,7 @@ func TestRelayRequestScopedContinueAndCooldownFailover(t *testing.T) {
 			ID:       "meta-continue-backup",
 			Provider: "meta",
 			Status:   auth.StatusActive,
+			ProxyURL: "direct",
 			Metadata: map[string]any{"type": "meta", "access_token": "b-key", "api_key": "b-key", "base_url": backupUpstream.URL + "/v1"},
 			Attributes: map[string]string{
 				"auth_kind": "oauth",
@@ -1128,11 +1137,11 @@ func TestRelayRequestScopedContinueAndCooldownFailover(t *testing.T) {
 		manager.RegisterExecutor(executor.NewMetaExecutor(cfg))
 
 		registerMetaTestCred(t, manager, &auth.Auth{
-			ID: "meta-bound-p", Provider: "meta", Status: auth.StatusActive,
+			ID: "meta-bound-p", Provider: "meta", ProxyURL: "direct", Status: auth.StatusActive,
 			Attributes: map[string]string{"auth_kind": "oauth", "api_key": "p-key", "base_url": primaryUpstream.URL + "/v1", "priority": "10"},
 		}, "muse-wonder-1.0")
 		registerMetaTestCred(t, manager, &auth.Auth{
-			ID: "meta-bound-b", Provider: "meta", Status: auth.StatusActive,
+			ID: "meta-bound-b", Provider: "meta", ProxyURL: "direct", Status: auth.StatusActive,
 			Attributes: map[string]string{"auth_kind": "oauth", "api_key": "b-key", "base_url": backupUpstream.URL + "/v1", "priority": "1"},
 		}, "muse-wonder-1.0")
 		router := newTestRouter(NewHandler(manager, cfg))
@@ -1174,11 +1183,11 @@ func TestRelayRequestScopedContinueAndCooldownFailover(t *testing.T) {
 		manager.RegisterExecutor(executor.NewMetaExecutor(cfg))
 
 		credPrimary := &auth.Auth{
-			ID: "meta-cc-primary", Provider: "meta", Status: auth.StatusActive,
+			ID: "meta-cc-primary", Provider: "meta", ProxyURL: "direct", Status: auth.StatusActive,
 			Attributes: map[string]string{"auth_kind": "oauth", "api_key": "p-key", "base_url": primaryUpstream.URL + "/v1", "priority": "10"},
 		}
 		credBackup := &auth.Auth{
-			ID: "meta-cc-backup", Provider: "meta", Status: auth.StatusActive,
+			ID: "meta-cc-backup", Provider: "meta", ProxyURL: "direct", Status: auth.StatusActive,
 			Attributes: map[string]string{"auth_kind": "oauth", "api_key": "b-key", "base_url": backupUpstream.URL + "/v1", "priority": "1"},
 		}
 		registerMetaTestCred(t, manager, credPrimary, "muse-wonder-1.0")
@@ -1226,11 +1235,11 @@ func TestRelayRequestScopedContinueAndCooldownFailover(t *testing.T) {
 		manager.RegisterExecutor(executor.NewMetaExecutor(cfg))
 
 		registerMetaTestCred(t, manager, &auth.Auth{
-			ID: "meta-exhaust-1", Provider: "meta", Status: auth.StatusActive,
+			ID: "meta-exhaust-1", Provider: "meta", ProxyURL: "direct", Status: auth.StatusActive,
 			Attributes: map[string]string{"auth_kind": "oauth", "api_key": "k1", "base_url": upstream.URL + "/v1", "priority": "10"},
 		}, "muse-wonder-1.0")
 		registerMetaTestCred(t, manager, &auth.Auth{
-			ID: "meta-exhaust-2", Provider: "meta", Status: auth.StatusActive,
+			ID: "meta-exhaust-2", Provider: "meta", ProxyURL: "direct", Status: auth.StatusActive,
 			Attributes: map[string]string{"auth_kind": "oauth", "api_key": "k2", "base_url": upstream.URL + "/v1", "priority": "1"},
 		}, "muse-wonder-1.0")
 		router := newTestRouter(NewHandler(manager, cfg))
