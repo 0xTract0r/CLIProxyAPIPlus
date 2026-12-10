@@ -1348,6 +1348,7 @@ func TestResponsesSSEBootstrapRetriesDoNotReenterPreAdmissionAfterOrdinary429(t 
 		ID:       "codex-bootstrap-ordinary-429",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 	}); errRegister != nil {
 		t.Fatalf("register: %v", errRegister)
 	}
@@ -1421,6 +1422,7 @@ func TestResponsesSSEBootstrapRetriesDoNotReenterPreAdmissionAfterPartialFrameAn
 		ID:       "codex-bootstrap-partial-429",
 		Provider: "codex",
 		Status:   coreauth.StatusActive,
+		ProxyURL: "direct",
 	}); errRegister != nil {
 		t.Fatalf("register: %v", errRegister)
 	}

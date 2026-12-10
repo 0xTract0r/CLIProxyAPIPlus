@@ -642,7 +642,16 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 		retryResult, retryErr := h.AuthManager.ExecuteStream(ctx, providers, req, opts)
 		if retryErr != nil {
 			originalBootstrapErr := executionErrorMessage(bootstrapStreamErr)
-			if isAuthSelectionUnavailable(retryErr) && originalBootstrapErr.StatusCode >= http.StatusInternalServerError {
+			// MERGE-DECISION: fork preserves the real upstream status when a bootstrap
+			// retry finds no selectable auth. Upstream only falls back to the original
+			// error for 5xx (>= StatusInternalServerError); this fork widens it to any
+			// real upstream HTTP error (>= StatusBadRequest) so an ordinary 429 (or
+			// other upstream 4xx) is passed through to the client instead of being
+			// masked as a 503 auth_unavailable. This only changes the final status code
+			// returned to the client; it does NOT touch 429 cooldown accounting
+			// (conductor_cooldown.go) or auth selection (scheduler.go). Diverges from
+			// upstream's >=500-only behaviour.
+			if isAuthSelectionUnavailable(retryErr) && originalBootstrapErr.StatusCode >= http.StatusBadRequest {
 				bootstrapErr = originalBootstrapErr
 			} else {
 				// MERGE-REVIEW: wove fork farm-pin annotation into upstream's auth-unavailable fallback branch.
