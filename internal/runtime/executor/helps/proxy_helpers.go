@@ -133,13 +133,16 @@ func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 		return httpClient
 	}
 
-	var proxyURL string
-	if auth != nil {
-		proxyURL = strings.TrimSpace(auth.ProxyURL)
-	}
-	if proxyURL == "" && cfg != nil {
-		proxyURL = strings.TrimSpace(cfg.ProxyURL)
-	}
+	// Resolve the account egress proxy with priority request-proxy
+	// (coreexecutor.WithRequestProxyURL) > auth.ProxyURL > cfg.ProxyURL. Upstream
+	// #6013 wired the per-request override here; the fork egress-guard refactor
+	// dropped it, so a plugin/per-request proxy was silently ignored and traffic
+	// fell back to the account/global proxy. Resolving it here — BEFORE the egress
+	// guard below — restores request>auth>global while keeping the T041 fail-closed
+	// guard intact: when the effective proxy is empty or invalid, accountProxyBlockReason
+	// below still blocks. For normal subscription serving opts.ProxyURL is empty, so
+	// the effective value equals auth.ProxyURL and the on-wire output is unchanged.
+	proxyURL := effectiveProxyURL(ctx, cfg, auth)
 
 	// The "direct"/"none" sentinels mean intentional direct egress, not a proxy. When
 	// the caller also injected an explicit context RoundTripper (a deliberate
