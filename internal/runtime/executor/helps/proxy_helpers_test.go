@@ -357,10 +357,14 @@ func TestProxyConnectionPoolCustomDefaultTransportDeclinesPooling(t *testing.T) 
 	cfg := testConfig()
 	auth := poolOptInAuth("custom-default")
 
-	// With empty proxy-url, pooling must be declined because http.DefaultTransport
-	// cannot be cloned into *http.Transport.
+	// With an empty proxy-url, the T041 fail-closed egress guard blocks the account
+	// before any pooling or http.DefaultTransport fallback can apply: an empty
+	// proxy_url must never silently fall back to a direct connection (706a893d SEV-1
+	// IP-exposure fix). The client therefore gets a blockingRoundTripper, not a pooled
+	// transport and not nil (nil would let the client egress via the direct
+	// http.DefaultTransport).
 	client := NewProxyAwareHTTPClient(context.Background(), cfg, auth, 0)
-	if client.Transport != nil {
-		t.Fatalf("client.Transport = %T, want nil so client uses http.DefaultTransport", client.Transport)
+	if _, ok := client.Transport.(blockingRoundTripper); !ok {
+		t.Fatalf("client.Transport = %T, want blockingRoundTripper (empty proxy_url must fail-closed)", client.Transport)
 	}
 }

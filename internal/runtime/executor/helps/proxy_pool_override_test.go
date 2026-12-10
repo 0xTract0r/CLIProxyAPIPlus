@@ -111,10 +111,14 @@ func TestProxyPoolCredentialOptInWithoutProxyURL(t *testing.T) {
 	if tr := pooledProxyTransport("", cfg, &cliproxyauth.Auth{ID: "plain"}); tr != nil {
 		t.Fatal("unopted credential must keep using http.DefaultTransport")
 	}
-	// The generic client must wire the pooled transport in.
+	// With an empty proxy-url, the account-facing NewProxyAwareHTTPClient applies the
+	// T041 fail-closed egress guard before wiring any credential pool: an account with
+	// no proxy_url must not silently egress directly (706a893d SEV-1 IP-exposure fix).
+	// The pooledProxyTransport helper above still builds a pool for the opted-in
+	// credential, but the account client is blocked.
 	client := NewProxyAwareHTTPClient(context.Background(), cfg, auth, 0)
-	if client.Transport != pooled {
-		t.Fatalf("client transport = %T, want the pooled transport", client.Transport)
+	if _, ok := client.Transport.(blockingRoundTripper); !ok {
+		t.Fatalf("client transport = %T, want blockingRoundTripper (empty proxy_url must fail-closed)", client.Transport)
 	}
 	// When proxy-url is empty, an explicitly injected context RoundTripper must keep
 	// priority over the implicit credential pool, matching NewUtlsHTTPClient.
