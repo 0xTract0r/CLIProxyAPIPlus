@@ -370,8 +370,12 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		// fork(anticorr): inject the core manager so the Codex auto executor can
 		// count cyber_policy hits and write quota/webhook state back (needed when
 		// GitLab Duo / others fall back to the Codex OpenAI gateway).
-		// MERGE-REVIEW: kept fork manager-aware NewCodexAutoExecutorWithManager via coreManager; upstream used plain s.registerExecutor(NewCodexAutoExecutor).
-		s.coreManager.RegisterExecutor(executor.NewCodexAutoExecutorWithManager(cfg, s.coreManager))
+		// MERGE-REVIEW: fork keeps manager-aware NewCodexAutoExecutorWithManager, but
+		// now routes it through s.registerExecutor (not s.coreManager.RegisterExecutor)
+		// so the upstream executorWrapper hook + ownedExecutors/revision tracking apply.
+		// The constructor still injects s.coreManager, so credentials/transport/serving
+		// are unchanged; only wrapper + owned-tracking are added.
+		s.registerExecutor(executor.NewCodexAutoExecutorWithManager(cfg, s.coreManager))
 		return
 	}
 	// Skip disabled auth entries when (re)binding executors.
@@ -406,25 +410,32 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		s.registerExecutor(executor.NewAntigravityExecutor(cfg))
 	case "claude":
 		// fork(anticorr): manager-aware Claude executor for quota/cyber_policy writeback.
-		// MERGE-REVIEW: kept fork manager-aware NewClaudeExecutorWithManager; dropped upstream's existing-ClaudeExecutor reuse via WithConfig (type won't match manager-aware executor).
-		s.coreManager.RegisterExecutor(executor.NewClaudeExecutorWithManager(cfg, s.coreManager))
+		// MERGE-REVIEW: fork keeps manager-aware NewClaudeExecutorWithManager, now routed
+		// through s.registerExecutor so the upstream executorWrapper hook + ownedExecutors/
+		// revision tracking apply (previously the direct s.coreManager.RegisterExecutor
+		// bypassed them). Still constructs fresh with s.coreManager each registration, so
+		// credentials/transport/serving are byte-equivalent; only wrapper + owned-tracking added.
+		s.registerExecutor(executor.NewClaudeExecutorWithManager(cfg, s.coreManager))
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
-		// MERGE-REVIEW: merged upstream kimi aliases (kimi-ai/kimi.ai/kimi.com) onto fork's manager-aware registration.
-		s.coreManager.RegisterExecutor(executor.NewKimiExecutor(cfg))
+		// MERGE-REVIEW: merged upstream kimi aliases (kimi-ai/kimi.ai/kimi.com) onto fork's
+		// registration; routed through s.registerExecutor to apply the executorWrapper hook.
+		s.registerExecutor(executor.NewKimiExecutor(cfg))
 	case "gemini-cli":
 		// fork: gemini-cli executor carries the fork's anti-correlation outbound
-		// behavior for gemini-cli auths (guarded by F6 binding test).
-		s.coreManager.RegisterExecutor(executor.NewGeminiCLIExecutor(cfg))
+		// behavior for gemini-cli auths (guarded by F6 binding test). Routed through
+		// s.registerExecutor to apply the executorWrapper hook + owned tracking.
+		s.registerExecutor(executor.NewGeminiCLIExecutor(cfg))
 	case "kiro":
-		s.coreManager.RegisterExecutor(executor.NewKiroExecutor(cfg))
+		s.registerExecutor(executor.NewKiroExecutor(cfg))
 	case "kilo":
-		s.coreManager.RegisterExecutor(executor.NewKiloExecutor(cfg))
+		s.registerExecutor(executor.NewKiloExecutor(cfg))
 	case "github-copilot":
-		s.coreManager.RegisterExecutor(executor.NewGitHubCopilotExecutor(cfg))
+		s.registerExecutor(executor.NewGitHubCopilotExecutor(cfg))
 	case "gitlab":
 		// gitlab Duo falls back to the Codex OpenAI gateway and hits cyber_policy,
 		// so the manager must be injected for counting and webhook writeback.
-		s.coreManager.RegisterExecutor(executor.NewGitLabExecutorWithManager(cfg, s.coreManager))
+		// Routed through s.registerExecutor to apply the executorWrapper hook + owned tracking.
+		s.registerExecutor(executor.NewGitLabExecutorWithManager(cfg, s.coreManager))
 	case "xai":
 		if !forceReplace {
 			existingExecutor, hasExecutor := s.ownedExecutor("xai")
