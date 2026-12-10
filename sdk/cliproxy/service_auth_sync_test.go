@@ -641,7 +641,8 @@ func TestHandleAuthUpdates_DeleteDoesNotBlockOnUnrelatedAntigravityProbes(t *tes
 			"path":      "/path/to/codex-probe-wait-delete.json",
 		},
 	}
-	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
+	registered, errRegister := manager.Register(context.Background(), auth)
+	if errRegister != nil {
 		t.Fatalf("register auth: %v", errRegister)
 	}
 
@@ -650,7 +651,7 @@ func TestHandleAuthUpdates_DeleteDoesNotBlockOnUnrelatedAntigravityProbes(t *tes
 		coreManager: manager,
 		pluginHost:  pluginhost.New(),
 	}
-	service.registerModelsForAuth(context.Background(), auth)
+	service.registerModelsForAuth(context.Background(), registered)
 	if len(reg.GetModelsForClient(authID)) == 0 {
 		t.Fatal("expected models registered before delete")
 	}
