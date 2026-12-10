@@ -869,7 +869,13 @@ func TestStartOAuthV8AntigravityProjectDiscoveryProxyFailureFailsSession(t *test
 	}()
 
 	authDir := t.TempDir()
-	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
+	// v8 的 OAuth start 出站服务由 h.cfg 构造(configForOAuthSetup)。account 级 setup 仅从
+	// query 读入，而 v8 流程的 proxy_url 走请求体→session，不进 setup；因此项目发现实际经代理
+	// 丢弃的唯一途径是把该代理配成全局 proxy(保持 a8 出站策略不变)。否则 stub 直连 upstream，
+	// /project 不被丢弃。seam 打通前本测试因服务从未经 seam 注入、靠真实服务连不通而偶然通过。
+	cfg := &config.Config{AuthDir: authDir}
+	cfg.SDKConfig.ProxyURL = proxyServer.URL
+	h := NewHandlerWithoutConfigFilePath(cfg, nil)
 	router := gin.New()
 	router.POST("/v8/management/oauth/auth-url", h.StartOAuthV8)
 	router.GET("/status", h.GetAuthStatus)

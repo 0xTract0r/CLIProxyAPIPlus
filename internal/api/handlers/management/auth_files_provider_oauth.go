@@ -905,7 +905,10 @@ func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 
 	// token 交换 / 用户信息拉取的出站 HTTP 走账号自己的代理（configForOAuthSetup 用账号
 	// proxy 覆盖全局代理），不回退核心全局代理；setup 无 proxy 时等价于 h.cfg，行为不变。
-	authSvc := antigravity.NewAntigravityAuth(h.configForOAuthSetup(setup), nil)
+	// MERGE-DECISION: 经 newAntigravityOAuthService seam 构造服务，生产默认仍 new 真实
+	// antigravity 服务（见 auth_files.go 的工厂默认值），账号代理策略不变；仅让单测可注入
+	// stub 验证 FetchProjectID 分支，不改任何出站代理行为。
+	authSvc := newAntigravityOAuthService(h.configForOAuthSetup(setup))
 	// sessionProxyURL / cfg retained from upstream for OAuth session registration
 	// and the callback file dir (cfg.AuthDir); the exchange uses the account-proxy
 	// authSvc above.

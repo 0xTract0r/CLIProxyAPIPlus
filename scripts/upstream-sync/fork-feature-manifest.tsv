@@ -122,7 +122,7 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 反关联-内建OAuth代理接线	claude绑账号代理	pattern	prepareOAuthSetupRuntimeAuth\("claude"	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	codex合成账号身份	pattern	prepareOAuthSetupRuntimeAuth\("codex"	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	codex交换走账号代理	pattern	oauthIdentityHTTPClient\(ctx, "auth\.openai\.com"	internal/api/handlers/management/auth_files_provider_oauth.go
-反关联-内建OAuth代理接线	antigravity绑账号代理	pattern	NewAntigravityAuth\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
+反关联-内建OAuth代理接线	antigravity绑账号代理	pattern	newAntigravityOAuthService\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	xai绑账号代理	pattern	NewXAIAuth\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	kimi绑账号代理	pattern	NewKimiAuth\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	proxy写落库record	pattern	applyOAuthAccountSetupToRecord\(record, setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
