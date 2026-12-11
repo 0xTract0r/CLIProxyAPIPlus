@@ -100,7 +100,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	clientBody := body
 	var identityState codexIdentityConfuseState
 	upstreamBody, identityState := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, body)
-	upstreamBody = applyCodexServiceTierPolicy(upstreamBody, fastEnabled)
+	upstreamBody = applyCodexServiceTierPolicy(upstreamBody, originalPayloadSource, auth, baseModel)
 	reporter.SetCodexFastContext(originalPayloadSource, upstreamBody, fastEnabled)
 	reporter.SetTranslatedReasoningEffort(clientBody, to.String())
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg)
