@@ -579,12 +579,24 @@ func TestCopilotPublicModelsShareModelCooldown(t *testing.T) {
 				}
 			}
 
+			// 裸 429（无 Retry-After、无既有活跃配额窗口）：copilot 未部署在 CPA，fork 对其保留
+			// anti-burn transient 冷却，不采纳上游「所有 429 → plan-quota」。此前的 copilot-scoped
+			// 采纳改动（providerClassifiesBare429AsQuota）已回退，故此处期望 transient 而非 quota
+			// （U-vs-F 分歧，记录在案）。该测试其它断言（带 Retry-After 的真配额 429 → quota、
+			// shared model cooldown 传播、patch/reload）保持不变。
 			manager.MarkResult(ctx, coreauth.Result{AuthID: auth.ID, Provider: copilot.Provider, Model: native, Error: &coreauth.Error{HTTPStatus: http.StatusTooManyRequests}})
 			current, _ = manager.GetByID(auth.ID)
 			if !service.refreshModelRegistrationForAuth(current) {
 				t.Fatal("failed to republish Copilot catalog with legacy state")
 			}
-			checkCooldown()
+			current, _ = manager.GetByID(auth.ID)
+			transientState := current.ModelStates[public]
+			if transientState == nil {
+				t.Fatalf("bare 429 did not record model state %q: %+v", public, current.ModelStates)
+			}
+			if transientState.Quota.Exceeded || transientState.Quota.Reason != "transient" || !transientState.NextRetryAfter.After(time.Now()) {
+				t.Fatalf("bare 429 (no Retry-After) expected fork anti-burn transient cooldown, got %+v", transientState)
+			}
 		})
 	}
 }

@@ -306,20 +306,3 @@ func resultIndicatesPlanQuota(err *Error) bool {
 		strings.Contains(text, "plan_limit") ||
 		strings.Contains(text, "plan limit")
 }
-
-// providerClassifiesBare429AsQuota reports whether a bare 429 (no Retry-After
-// hint, no explicit usage/plan-quota marker in the error, and no already-active
-// plan-quota window) should be treated as plan-level quota exhaustion for the
-// given provider, instead of the fork's anti-burn transient cooldown.
-//
-// Upstream treats every 429 as plan quota; the fork split 429 into plan-quota
-// vs transient so a transient capacity/TPM blip on a Claude/Codex nurturing
-// account is never misread as quota exhaustion (the anti-burn封号面 core). GitHub
-// Copilot has no nurturing concern and its public-model 429s are plan/usage
-// limits, so for Copilot only we adopt upstream's behavior and classify a bare
-// 429 as plan quota. This predicate MUST return true only for copilot; Claude
-// and Codex keep the transient path for their bare 429s, so this leaves the
-// anti-burn split and the hintless-429 reuse behavior unchanged for them.
-func providerClassifiesBare429AsQuota(provider string) bool {
-	return strings.EqualFold(strings.TrimSpace(provider), "copilot")
-}

@@ -2116,11 +2116,7 @@ func (m *Manager) markWarmupResultOnce(ctx context.Context, result Result) {
 							// 且丢失 seven_day 等 unified 信号）。回归 cb70eacfa 的 hintless-429 reuse；anti-burn 仍只对
 							// 无既有活跃窗口的全新 transient 429 生效（由 TestManagerConnectionPressureTransientRecovery 守护）。
 							hasActiveStateQuotaWindow := state.Quota.Exceeded && state.Quota.NextRecoverAt.After(now)
-							// Copilot-scoped adoption of upstream: a bare 429 (no Retry-After / quota marker /
-							// active window) is plan quota for copilot only. providerClassifiesBare429AsQuota is
-							// true solely for copilot.Provider, so this term does not touch claude/codex, whose
-							// bare 429 still falls through to the fork anti-burn transient branch below.
-							isPlanQuota := hasRetryAfter || resultIndicatesPlanQuota(result.Error) || hasActiveStateQuotaWindow || providerClassifiesBare429AsQuota(result.Provider)
+							isPlanQuota := hasRetryAfter || resultIndicatesPlanQuota(result.Error) || hasActiveStateQuotaWindow
 							if !isPlanQuota {
 								// Fork anti-burn transient 429: brief cooldown, never flip plan-level quota.
 								if !disableCooling {
