@@ -567,6 +567,18 @@ func (s *oauthSessionStore) Cancel(state string) bool {
 		s.mu.Unlock()
 		return false
 	}
+	// Commit barrier: once claimCommit has transitioned the session into the
+	// committing state (Committing / SIWCCommitting set, Status still empty),
+	// credentials are already being persisted. A cancel that wins here would race
+	// the save and could drop the session proxy or report true while a credential
+	// commit is in flight, so refuse it -- cancellation and commit are mutually
+	// exclusive. FailPendingPoll applies the same guard; the committing path clears
+	// the flag via Complete / FailCommit, after which a late cancel observes the
+	// terminal Status/Completed above and is a no-op.
+	if session.Committing || session.SIWCCommitting {
+		s.mu.Unlock()
+		return false
+	}
 	// Upstream SIWC cancel: interrupt the in-flight bind and delete the session so
 	// a subsequent callback is rejected as unknown/expired state rather than
 	// accepted. A durable commit already holding flow.mu cannot race here because
