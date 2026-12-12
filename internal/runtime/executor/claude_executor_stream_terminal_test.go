@@ -22,10 +22,22 @@ import (
 
 type captureClaudeUsagePlugin struct {
 	records chan usage.Record
+	// baseURL isolates this plugin to usage records produced by its own test's
+	// ephemeral httptest server. The global usage.defaultManager broadcasts
+	// every record to all registered named plugins, so filtering on Provider
+	// alone would let concurrent claude tests in this package (e.g. the
+	// refusal/status-400 records from claude_executor_stop_reasons_test.go)
+	// land in this test's buffer channel. Each test's server.URL carries a
+	// unique loopback port, making it a collision-free, test-owned
+	// discriminator carried through usage.Record.BaseURL.
+	baseURL string
 }
 
 func (p *captureClaudeUsagePlugin) HandleUsage(_ context.Context, record usage.Record) {
 	if p == nil || record.Provider != "claude" {
+		return
+	}
+	if p.baseURL != "" && record.BaseURL != p.baseURL {
 		return
 	}
 	select {
@@ -74,6 +86,7 @@ func TestClaudeExecutor_ExecuteStream_Translated_ClientDisconnectAfterTerminalEv
 	pluginName := "test-claude-translated-disconnect"
 	plugin := &captureClaudeUsagePlugin{
 		records: make(chan usage.Record, 4),
+		baseURL: server.URL,
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
 	t.Cleanup(func() {
@@ -170,6 +183,7 @@ func TestClaudeExecutor_ExecuteStream_Passthrough_ClientDisconnectAfterTerminalE
 	pluginName := "test-claude-passthrough-disconnect"
 	plugin := &captureClaudeUsagePlugin{
 		records: make(chan usage.Record, 4),
+		baseURL: server.URL,
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
 	t.Cleanup(func() {
