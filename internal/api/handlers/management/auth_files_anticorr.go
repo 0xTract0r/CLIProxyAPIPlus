@@ -3300,6 +3300,21 @@ func claudeReauthHighWaterUserAgent(cfg *config.Config, target *coreauth.Auth) s
 
 func (h *Handler) newClaudeOAuthAuth(ctx context.Context, target *coreauth.Auth) *claude.ClaudeAuth {
 	if target == nil {
+		// Fork fail-close hardening (fix-oauth-egress-anticorr double-insurance):
+		// a new-account claude exchange with no account/session proxy resolves to
+		// the core global proxy; when that is empty or invalid too, present a
+		// blocking transport (zero network I/O) instead of the bare direct uTLS
+		// client NewClaudeAuth(h.cfg) would otherwise build. The StartOAuth egress
+		// gate (checkOAuthStartEgress) already rejects a no-proxy-anywhere new
+		// account with 400 before this runs, so the normal proxied path keeps its
+		// exact observable behavior and only a gate bypass reaches this fallback.
+		globalProxyURL := ""
+		if h.cfg != nil {
+			globalProxyURL = h.cfg.ProxyURL
+		}
+		if oauthEgressProxyBlockReason(globalProxyURL) != "" {
+			return claude.NewClaudeAuthWithHTTPClient(&http.Client{Transport: proxyutil.BlockingRoundTripper()})
+		}
 		return claude.NewClaudeAuth(h.cfg)
 	}
 	client := h.oauthIdentityHTTPClient(ctx, "api.anthropic.com", target, anthropicOAuthExchangeTimeout)

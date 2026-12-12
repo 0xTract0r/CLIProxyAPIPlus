@@ -3,6 +3,7 @@ package management
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,6 +21,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/credentialweight"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -39,14 +41,30 @@ type diskAuthFileCandidate struct {
 }
 
 var (
-	callbackForwardersMu       sync.Mutex
-	callbackForwarders         = make(map[int]*callbackForwarder)
-	authFileEntryMu            sync.Mutex
-	errAuthFileMustBeJSON      = errors.New("auth file must be .json")
-	errInvalidAuthFile         = errors.New("invalid auth file")
-	errAuthFileNotFound        = errors.New("auth file not found")
-	errPluginVirtualAuth       = errors.New("plugin virtual auth cannot be modified directly; edit or delete the source auth file")
-	newCodexOAuthService       = func(cfg *config.Config) codexOAuthService { return codex.NewCodexAuth(cfg) }
+	callbackForwardersMu  sync.Mutex
+	callbackForwarders    = make(map[int]*callbackForwarder)
+	authFileEntryMu       sync.Mutex
+	errAuthFileMustBeJSON = errors.New("auth file must be .json")
+	errInvalidAuthFile    = errors.New("invalid auth file")
+	errAuthFileNotFound   = errors.New("auth file not found")
+	errPluginVirtualAuth  = errors.New("plugin virtual auth cannot be modified directly; edit or delete the source auth file")
+	newCodexOAuthService  = func(cfg *config.Config) codexOAuthService {
+		// Fork fail-close hardening (fix-oauth-egress-anticorr double-insurance):
+		// a new-account codex exchange with no resolved proxy must not open a bare
+		// direct uTLS connection. When cfg carries no usable proxy, hand back a
+		// codex service bound to a blocking transport (zero network I/O). The
+		// StartOAuth egress gate rejects a no-proxy-anywhere new account first, so
+		// the normal proxied path keeps its exact behavior; only a gate bypass
+		// reaches this fallback.
+		globalProxyURL := ""
+		if cfg != nil {
+			globalProxyURL = cfg.ProxyURL
+		}
+		if oauthEgressProxyBlockReason(globalProxyURL) != "" {
+			return codex.NewCodexAuthWithHTTPClient(&http.Client{Transport: proxyutil.BlockingRoundTripper()})
+		}
+		return codex.NewCodexAuth(cfg)
+	}
 	newAntigravityOAuthService = func(cfg *config.Config) antigravityOAuthService { return antigravity.NewAntigravityAuth(cfg, nil) }
 )
 
