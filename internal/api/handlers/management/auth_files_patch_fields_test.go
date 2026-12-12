@@ -1221,6 +1221,8 @@ func TestPatchAuthFileFields_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
@@ -1301,6 +1303,8 @@ func TestPatchAuthFileFields_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
@@ -1390,6 +1394,8 @@ func TestPatchAuthFileFields_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
@@ -1470,6 +1476,8 @@ func TestPatchAuthFileFields_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
@@ -1551,6 +1559,8 @@ func TestPatchAuthFileStatus_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
@@ -1629,6 +1639,8 @@ func TestPatchAuthFileStatus_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
@@ -1719,6 +1731,8 @@ func TestPatchAuthFileStatus_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
@@ -1796,6 +1810,8 @@ func TestPatchAuthFileStatus_KeepsCommitLandedDuringPatch(t *testing.T) {
 		authDir := t.TempDir()
 		h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
 		synctest.Test(t, func(t *testing.T) {
+			coreauth.ResetSharedPacingAdmissionQueueForTest()
+			t.Cleanup(coreauth.ResetSharedPacingAdmissionQueueForTest)
 			store := &blockingPatchAuthStore{}
 			manager := coreauth.NewManager(store, nil, nil)
 			h.authManager = manager
