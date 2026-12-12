@@ -26,10 +26,19 @@ import (
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-func TestAPICallUsesRequestProxyURL(t *testing.T) {
+func TestAPICallIgnoresRequestProxyURL(t *testing.T) {
 	t.Parallel()
 
+	// Fork anti-correlation behavior (fix-oauth-egress-anticorr, MERGE-REVIEW in
+	// api_tools.go): apiCallTransport intentionally discards the caller-supplied
+	// proxy_url and never sends account traffic through it. This test names a live
+	// proxy server as proxy_url; the fork must ignore it, fall back to the (refused)
+	// global proxy, and fail — the named proxy server must never be hit. Restoring the
+	// upstream "honor requestProxyURL" behavior would re-introduce the direct-egress
+	// leak this fork closes.
+	var proxyHits int32
 	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&proxyHits, 1)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte("proxied"))
 	}))
@@ -49,19 +58,11 @@ func TestAPICallUsesRequestProxyURL(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status code = %d, want %d; body = %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	if got := atomic.LoadInt32(&proxyHits); got != 0 {
+		t.Fatalf("caller-supplied proxy_url was honored (%d hits); fork must ignore request proxy_url", got)
 	}
-
-	var response apiCallResponse
-	if errDecode := json.NewDecoder(recorder.Body).Decode(&response); errDecode != nil {
-		t.Fatalf("decode response: %v", errDecode)
-	}
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("upstream status code = %d, want %d", response.StatusCode, http.StatusCreated)
-	}
-	if response.Body != "proxied" {
-		t.Fatalf("upstream body = %q, want %q", response.Body, "proxied")
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("status code = %d, want %d (request must fail via the account/global proxy chain, not the caller proxy); body = %s", recorder.Code, http.StatusBadGateway, recorder.Body.String())
 	}
 }
 
@@ -113,7 +114,7 @@ func TestAPICallTransportInvalidAuthFallsBackToGlobalProxy(t *testing.T) {
 	}
 }
 
-func TestAPICallTransportRequestProxyOverridesCredentialAndGlobalProxy(t *testing.T) {
+func TestAPICallTransportIgnoresRequestProxyAndUsesCredentialProxy(t *testing.T) {
 	t.Parallel()
 
 	h := &Handler{
@@ -123,6 +124,10 @@ func TestAPICallTransportRequestProxyOverridesCredentialAndGlobalProxy(t *testin
 	}
 	auth := &coreauth.Auth{ProxyURL: "http://credential-proxy.example.com:8080"}
 
+	// Fork behavior: the caller-supplied request proxy is discarded. Egress is driven by
+	// the account's own credential proxy (never a caller override, never a direct Go TLS
+	// stack). A non-claude/codex provider keeps the hardened standard-library transport,
+	// so the resolved proxy is the credential proxy, not the request proxy.
 	transport := h.apiCallTransport(auth, " http://request-proxy.example.com:8080 ")
 	httpTransport, ok := transport.(*http.Transport)
 	if !ok {
@@ -138,12 +143,12 @@ func TestAPICallTransportRequestProxyOverridesCredentialAndGlobalProxy(t *testin
 	if errProxy != nil {
 		t.Fatalf("httpTransport.Proxy returned error: %v", errProxy)
 	}
-	if proxyURL == nil || proxyURL.String() != "http://request-proxy.example.com:8080" {
-		t.Fatalf("proxy URL = %v, want http://request-proxy.example.com:8080", proxyURL)
+	if proxyURL == nil || proxyURL.String() != "http://credential-proxy.example.com:8080" {
+		t.Fatalf("proxy URL = %v, want http://credential-proxy.example.com:8080 (request proxy must be ignored)", proxyURL)
 	}
 }
 
-func TestAPICallTransportInvalidRequestProxyDoesNotFallBack(t *testing.T) {
+func TestAPICallTransportInvalidRequestProxyKeepsCredentialProxy(t *testing.T) {
 	t.Parallel()
 
 	h := &Handler{
@@ -153,13 +158,27 @@ func TestAPICallTransportInvalidRequestProxyDoesNotFallBack(t *testing.T) {
 	}
 	auth := &coreauth.Auth{ProxyURL: "http://credential-proxy.example.com:8080"}
 
+	// Fork behavior: a malformed caller-supplied request proxy is discarded entirely and
+	// does not disturb the account proxy chain. Egress still uses the account's own
+	// credential proxy; the invalid request proxy neither overrides it nor forces a
+	// direct connection.
 	transport := h.apiCallTransport(auth, "bad-value")
 	httpTransport, ok := transport.(*http.Transport)
 	if !ok {
 		t.Fatalf("transport type = %T, want *http.Transport", transport)
 	}
-	if httpTransport.Proxy != nil {
-		t.Fatal("expected invalid request proxy to avoid lower-priority proxy settings")
+
+	req, errRequest := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	if errRequest != nil {
+		t.Fatalf("http.NewRequest returned error: %v", errRequest)
+	}
+
+	proxyURL, errProxy := httpTransport.Proxy(req)
+	if errProxy != nil {
+		t.Fatalf("httpTransport.Proxy returned error: %v", errProxy)
+	}
+	if proxyURL == nil || proxyURL.String() != "http://credential-proxy.example.com:8080" {
+		t.Fatalf("proxy URL = %v, want http://credential-proxy.example.com:8080 (invalid request proxy must not change the account proxy chain)", proxyURL)
 	}
 }
 
