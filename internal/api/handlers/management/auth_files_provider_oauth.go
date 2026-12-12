@@ -118,12 +118,32 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": errSetup.Error()})
 		return
 	}
+	// Fork (session-scoped proxy #6973 bridge): StartOAuthV8 parks a body-scoped
+	// proxy_url in the gin context. Read it before the egress guard / transport
+	// wiring so a body proxy reaches the real token exchange dial.
+	sessionProxyURL := oauthSessionProxyURLFromContext(c)
+	cfg := h.oauthConfigWithProxy(sessionProxyURL)
+
+	// MERGE-DECISION: keep fork account-proxy+identity+failclose
+	// Per-account exchange identity from an explicit account setup (legacy query
+	// route) or a re-auth target, resolved BEFORE folding in the session proxy so a
+	// pure v8 session-proxy login keeps the claude-cli uTLS factory path.
+	exchangeAuth := targetAuth
+	if exchangeAuth == nil && setup != nil {
+		exchangeAuth = h.prepareOAuthSetupRuntimeAuth("claude", setup)
+	}
+
 	if targetAuth != nil {
 		// A re-auth keeps the target's own proxy / note; setup fields are ignored.
 		setup = nil
-	} else if errEgress := h.checkOAuthStartEgress(setup); errEgress != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": errEgress.Error()})
-		return
+	} else {
+		// The v8 body session proxy is this new account's own proxy: persist it and
+		// let the egress fail-close guard see it (never mistaken for "no proxy").
+		setup = oauthSetupWithSessionProxy(setup, sessionProxyURL)
+		if errEgress := h.checkOAuthStartEgress(setup); errEgress != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": errEgress.Error()})
+			return
+		}
 	}
 
 	// Generate PKCE codes
@@ -145,21 +165,17 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	// MERGE-DECISION: keep fork account-proxy+identity+failclose
 	// Initialize Claude auth service. A re-auth binds the exchange to the target
 	// account; a new-account setup synthesizes a temporary account identity so the
-	// exchange uses that account's own proxy. Neither falls back to the core global
-	// proxy. Only a request with neither (already gated on a usable global proxy
-	// above) uses claude.NewClaudeAuth(h.cfg).
-	exchangeAuth := targetAuth
-	if exchangeAuth == nil && setup != nil {
-		exchangeAuth = h.prepareOAuthSetupRuntimeAuth("claude", setup)
-	}
+	// exchange uses that account's own proxy. A pure v8 session-proxy login
+	// exchanges over that session proxy with the claude-cli uTLS ClientHello
+	// (claude.NewClaudeAuth(cfg) resolves cfg.ProxyURL into the same uTLS refresh
+	// client). Neither falls back to the core global proxy or a direct connection;
+	// only a request with no proxy anywhere (already gated above) uses
+	// claude.NewClaudeAuth(h.cfg).
 	anthropicAuth := h.newClaudeOAuthAuth(ctx, exchangeAuth)
+	if exchangeAuth == nil && strings.TrimSpace(sessionProxyURL) != "" {
+		anthropicAuth = claude.NewClaudeAuth(cfg)
+	}
 	oauthTransportSummary := h.claudeOAuthTransportSummary(exchangeAuth)
-	// sessionProxyURL / cfg are retained from upstream only for OAuth session
-	// registration and the callback file directory below (cfg.AuthDir); the
-	// exchange transport itself uses the account-proxy anthropicAuth above
-	// (upstream newClaudeOAuthService does not exist in this fork tree).
-	sessionProxyURL := oauthSessionProxyURLFromContext(c)
-	cfg := h.oauthConfigWithProxy(sessionProxyURL)
 
 	// Generate authorization URL (then override redirect_uri to reuse server port)
 	authURL, state, err := anthropicAuth.GenerateAuthURL(state, pkceCodes)
@@ -356,12 +372,33 @@ func (h *Handler) RequestCodexToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": errSetup.Error()})
 		return
 	}
+	// Fork (session-scoped proxy #6973 bridge): StartOAuthV8 parks a body-scoped
+	// proxy_url in the gin context. cfg carries it so the exchange dials through
+	// that proxy (not the core global proxy / direct).
+	sessionProxyURL := oauthSessionProxyURLFromContext(c)
+	cfg := h.oauthConfigWithProxy(sessionProxyURL)
+
+	// MERGE-DECISION: keep fork account-proxy+identity+failclose
+	// Per-account exchange identity from an explicit account setup (legacy query
+	// route) or a re-auth target, resolved BEFORE folding in the session proxy so a
+	// pure v8 session-proxy login keeps the codex-rs uTLS factory path
+	// (newCodexOAuthService(cfg) builds the codex-rs uTLS client over cfg.ProxyURL).
+	setupAuth := targetAuth
+	if setupAuth == nil && setup != nil {
+		setupAuth = h.prepareOAuthSetupRuntimeAuth("codex", setup)
+	}
+
 	if targetAuth != nil {
 		// A re-auth keeps the target's own proxy / note; setup fields are ignored.
 		setup = nil
-	} else if errEgress := h.checkOAuthStartEgress(setup); errEgress != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": errEgress.Error()})
-		return
+	} else {
+		// The v8 body session proxy is this new account's own proxy: persist it and
+		// let the egress fail-close guard see it (never mistaken for "no proxy").
+		setup = oauthSetupWithSessionProxy(setup, sessionProxyURL)
+		if errEgress := h.checkOAuthStartEgress(setup); errEgress != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": errEgress.Error()})
+			return
+		}
 	}
 
 	// Generate PKCE codes
@@ -381,25 +418,16 @@ func (h *Handler) RequestCodexToken(c *gin.Context) {
 	}
 
 	// MERGE-DECISION: keep fork account-proxy+identity+failclose
-	// Initialize Codex auth service. A re-auth binds the exchange to the target
-	// account; a new-account setup synthesizes a temporary account identity. Both
-	// exchange over that account's own proxy with its managed headers and the
-	// codex-rs ClientHello (see oauthIdentityHTTPClient). Only a request with
-	// neither (already gated on a usable global proxy above) uses the global
-	// codex service.
-	setupAuth := targetAuth
-	if setupAuth == nil {
-		setupAuth = h.prepareOAuthSetupRuntimeAuth("codex", setup)
-	}
-	openaiAuth := newCodexOAuthService(h.cfg)
+	// Initialize Codex auth service. A re-auth / explicit account setup binds the
+	// exchange to that account's proxy, managed headers and codex-rs ClientHello
+	// (see oauthIdentityHTTPClient). A pure v8 session-proxy login exchanges over
+	// the session proxy with the base codex-rs uTLS ClientHello via
+	// newCodexOAuthService(cfg). Only a request with no proxy anywhere (already
+	// gated above) resolves cfg to the global codex service.
+	openaiAuth := newCodexOAuthService(cfg)
 	if setupAuth != nil {
 		openaiAuth = codex.NewCodexAuthWithHTTPClient(h.oauthIdentityHTTPClient(ctx, "auth.openai.com", setupAuth, anthropicOAuthExchangeTimeout))
 	}
-	// sessionProxyURL / cfg retained from upstream for OAuth session registration
-	// and the callback file dir (cfg.AuthDir); the exchange uses the account-proxy
-	// openaiAuth above.
-	sessionProxyURL := oauthSessionProxyURLFromContext(c)
-	cfg := h.oauthConfigWithProxy(sessionProxyURL)
 
 	// Generate authorization URL
 	authURL, err := openaiAuth.GenerateAuthURL(state, pkceCodes)
@@ -903,16 +931,21 @@ func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 		return
 	}
 
+	// Fork (session-scoped proxy #6973 bridge): StartOAuthV8 parks a body-scoped
+	// proxy_url in the gin context. Fold it into the account setup so token
+	// exchange / userinfo / project discovery dial through that proxy (via
+	// configForOAuthSetup) and so the persisted credential records proxy_url.
+	sessionProxyURL := oauthSessionProxyURLFromContext(c)
+	setup = oauthSetupWithSessionProxy(setup, sessionProxyURL)
+
 	// token 交换 / 用户信息拉取的出站 HTTP 走账号自己的代理（configForOAuthSetup 用账号
 	// proxy 覆盖全局代理），不回退核心全局代理；setup 无 proxy 时等价于 h.cfg，行为不变。
 	// MERGE-DECISION: 经 newAntigravityOAuthService seam 构造服务，生产默认仍 new 真实
 	// antigravity 服务（见 auth_files.go 的工厂默认值），账号代理策略不变；仅让单测可注入
 	// stub 验证 FetchProjectID 分支，不改任何出站代理行为。
 	authSvc := newAntigravityOAuthService(h.configForOAuthSetup(setup))
-	// sessionProxyURL / cfg retained from upstream for OAuth session registration
-	// and the callback file dir (cfg.AuthDir); the exchange uses the account-proxy
-	// authSvc above.
-	sessionProxyURL := oauthSessionProxyURLFromContext(c)
+	// cfg retained for OAuth session registration and the callback file dir
+	// (cfg.AuthDir); the exchange uses the account-proxy authSvc above.
 	cfg := h.oauthConfigWithProxy(sessionProxyURL)
 
 	state, errState := misc.GenerateRandomState()

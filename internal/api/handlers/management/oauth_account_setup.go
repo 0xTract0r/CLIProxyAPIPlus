@@ -94,6 +94,34 @@ func firstNonEmptyQuery(c *gin.Context, names ...string) string {
 	return ""
 }
 
+// oauthSetupWithSessionProxy folds a v8 body-scoped session proxy_url into the
+// account setup when the request did not already carry an explicit account proxy.
+//
+// Fork (session-scoped proxy #6973 bridge): StartOAuthV8 parses proxy_url from
+// the POST body into the gin context (oauthSessionProxyURLContextKey) rather than
+// the query string, so parseOAuthAccountSetupFromRequest (query only) never sees
+// it. Folding it into the setup bridges the body proxy into BOTH the egress
+// fail-close guard (checkOAuthStartEgress) and the persisted credential proxy_url
+// (applyOAuthAccountSetupToRecord), so a body-scoped proxy is honored instead of
+// being mistaken for "no proxy". It never overrides an explicit account-setup
+// proxy (keeps the legacy query route working) and never invents a proxy when
+// none was supplied anywhere (keeps the no-proxy fail-close intact).
+func oauthSetupWithSessionProxy(setup *oauthAccountSetup, sessionProxyURL string) *oauthAccountSetup {
+	sessionProxyURL = strings.TrimSpace(sessionProxyURL)
+	if sessionProxyURL == "" {
+		return setup
+	}
+	if setup != nil && strings.TrimSpace(setup.ProxyURL) != "" {
+		return setup
+	}
+	if setup == nil {
+		return &oauthAccountSetup{ProxyURL: sessionProxyURL}
+	}
+	clone := *setup
+	clone.ProxyURL = sessionProxyURL
+	return &clone
+}
+
 func (s *oauthAccountSetup) runtimeAuth(provider string) *coreauth.Auth {
 	if s == nil {
 		return nil
