@@ -1089,14 +1089,18 @@ func TestConfigV8ReadOnlyGetDoesNotWarnOnMigration(t *testing.T) {
 	})
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
+	// former-feature is a genuinely unknown section (unlike codex, which the fork
+	// migration remaps to oauth.providers.codex to preserve the identity-confuse
+	// anti-correlation field instead of commenting it away). It exercises the same
+	// "comment-out on persist, stay silent on read" migration-warning behavior.
 	raw := `host: 127.0.0.1
 port: 18317
 auth-dir: ./repro-auth
 remote-management:
   secret-key: local-repro-only
   disable-control-panel: true
-codex:
-  identity-confuse: false
+former-feature:
+  mode: old
 `
 	if errWrite := os.WriteFile(path, []byte(raw), 0o600); errWrite != nil {
 		t.Fatal(errWrite)
@@ -1168,8 +1172,8 @@ codex:
 	// A persisted migration logs the warning once.
 	doReq(http.MethodPatch, "/v8/management/config", `{"server":{"port":18318}}`, firstYAML.Header().Get("ETag"), http.StatusOK)
 	warnings := migrationWarnings()
-	if len(warnings) != 1 || !strings.Contains(warnings[0], `"codex"`) {
-		t.Fatalf("expected exactly one migration warning for \"codex\" on persisted write, got %d: %v", len(warnings), warnings)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `"former-feature"`) {
+		t.Fatalf("expected exactly one migration warning for \"former-feature\" on persisted write, got %d: %v", len(warnings), warnings)
 	}
 
 	hook.Reset()
@@ -1198,15 +1202,15 @@ codex:
 	if replaceRec.Code != http.StatusOK {
 		t.Fatalf("PUT /v8/management/config.yaml: status=%d body=%s", replaceRec.Code, replaceRec.Body.String())
 	}
-	if replaceDisk, errReplaceDisk := os.ReadFile(replacePath); errReplaceDisk != nil || strings.Contains(string(replaceDisk), "# codex:") {
-		t.Fatalf("expected whole-document PUT to discard # codex: comment on disk, err=%v content=%s", errReplaceDisk, string(replaceDisk))
+	if replaceDisk, errReplaceDisk := os.ReadFile(replacePath); errReplaceDisk != nil || strings.Contains(string(replaceDisk), "# former-feature:") {
+		t.Fatalf("expected whole-document PUT to discard # former-feature: comment on disk, err=%v content=%s", errReplaceDisk, string(replaceDisk))
 	}
 	if warningsAfterPut := migrationWarnings(); len(warningsAfterPut) != 0 {
 		t.Fatalf("expected no migration warnings when whole-document PUT discards legacy sections, got %v", warningsAfterPut)
 	}
 
 	// Whole-document PUT that sends back the projected GET YAML (retaining the
-	// archived # codex: comment) persists the commented-out migration and must warn once.
+	// archived # former-feature: comment) persists the commented-out migration and must warn once.
 	roundTripPath := filepath.Join(t.TempDir(), "roundtrip-config.yaml")
 	if errWriteRT := os.WriteFile(roundTripPath, []byte(raw), 0o600); errWriteRT != nil {
 		t.Fatal(errWriteRT)
@@ -1235,11 +1239,11 @@ codex:
 		t.Fatalf("round-trip PUT /v8/management/config.yaml: status=%d body=%s", rtPut.Code, rtPut.Body.String())
 	}
 	rtDisk, errRTDisk := os.ReadFile(roundTripPath)
-	if errRTDisk != nil || !strings.Contains(string(rtDisk), "# codex:") {
-		t.Fatalf("expected archived # codex: comment on disk after round-trip PUT, err=%v content=%s", errRTDisk, string(rtDisk))
+	if errRTDisk != nil || !strings.Contains(string(rtDisk), "# former-feature:") {
+		t.Fatalf("expected archived # former-feature: comment on disk after round-trip PUT, err=%v content=%s", errRTDisk, string(rtDisk))
 	}
-	if warningsAfterRTPut := migrationWarnings(); len(warningsAfterRTPut) != 1 || !strings.Contains(warningsAfterRTPut[0], `"codex"`) {
-		t.Fatalf("expected one migration warning for \"codex\" on round-trip PUT, got %d: %v", len(warningsAfterRTPut), warningsAfterRTPut)
+	if warningsAfterRTPut := migrationWarnings(); len(warningsAfterRTPut) != 1 || !strings.Contains(warningsAfterRTPut[0], `"former-feature"`) {
+		t.Fatalf("expected one migration warning for \"former-feature\" on round-trip PUT, got %d: %v", len(warningsAfterRTPut), warningsAfterRTPut)
 	}
 
 	// WriteConfig failing on disk I/O must not log migration warnings.
@@ -1252,9 +1256,9 @@ codex:
 		t.Fatalf("expected no migration warnings when WriteConfig fails on I/O, got %v", warningsAfterWriteErr)
 	}
 
-	// Quoted YAML section key ("codex":) must still emit a warning on persisted PATCH.
+	// Quoted YAML section key ("former-feature":) must still emit a warning on persisted PATCH.
 	quotedPath := filepath.Join(t.TempDir(), "quoted-config.yaml")
-	quotedRaw := "port: 18317\n\"codex\":\n  identity-confuse: false\n"
+	quotedRaw := "port: 18317\n\"former-feature\":\n  mode: old\n"
 	if errWriteQuoted := os.WriteFile(quotedPath, []byte(quotedRaw), 0o600); errWriteQuoted != nil {
 		t.Fatal(errWriteQuoted)
 	}
@@ -1271,12 +1275,12 @@ codex:
 	if quotedRec.Code != http.StatusOK {
 		t.Fatalf("PATCH quoted key config: status=%d body=%s", quotedRec.Code, quotedRec.Body.String())
 	}
-	if warningsQuoted := migrationWarnings(); len(warningsQuoted) != 1 || !strings.Contains(warningsQuoted[0], `"codex"`) {
-		t.Fatalf("expected one migration warning for quoted \"codex\" key on PATCH, got %d: %v", len(warningsQuoted), warningsQuoted)
+	if warningsQuoted := migrationWarnings(); len(warningsQuoted) != 1 || !strings.Contains(warningsQuoted[0], `"former-feature"`) {
+		t.Fatalf("expected one migration warning for quoted \"former-feature\" key on PATCH, got %d: %v", len(warningsQuoted), warningsQuoted)
 	}
 
-	// Whole-document PUT discarding codex while adding an unrelated "# codex: ..."
-	// comment must not falsely trigger a migration warning.
+	// Whole-document PUT discarding former-feature while adding an unrelated
+	// "# former-feature: ..." comment must not falsely trigger a migration warning.
 	notePath := filepath.Join(t.TempDir(), "note-config.yaml")
 	if errWriteNote := os.WriteFile(notePath, []byte(raw), 0o600); errWriteNote != nil {
 		t.Fatal(errWriteNote)
@@ -1290,19 +1294,19 @@ codex:
 	noteRouter.PUT("/v8/management/config.yaml", noteHandler.ConfigV8)
 	hook.Reset()
 	noteRec := httptest.NewRecorder()
-	noteRouter.ServeHTTP(noteRec, httptest.NewRequest(http.MethodPut, "/v8/management/config.yaml", strings.NewReader("server:\n  port: 18322\n# codex: see provider documentation\n")))
+	noteRouter.ServeHTTP(noteRec, httptest.NewRequest(http.MethodPut, "/v8/management/config.yaml", strings.NewReader("server:\n  port: 18322\n# former-feature: see provider documentation\n")))
 	if noteRec.Code != http.StatusOK {
 		t.Fatalf("PUT note config.yaml: status=%d body=%s", noteRec.Code, noteRec.Body.String())
 	}
 	if warningsNote := migrationWarnings(); len(warningsNote) != 0 {
-		t.Fatalf("expected no migration warnings when whole-document PUT only has unrelated # codex: comment, got %v", warningsNote)
+		t.Fatalf("expected no migration warnings when whole-document PUT only has unrelated # former-feature: comment, got %v", warningsNote)
 	}
 
 	// Trailing whitespace (including Unicode spaces such as U+00A0) on an inline
 	// comment inside an unknown section is trimmed when archiving FootComment;
 	// PATCH must still emit one migration warning.
 	trailingPath := filepath.Join(t.TempDir(), "trailing-ws-config.yaml")
-	trailingRaw := "port: 18317\ncodex:\n  identity-confuse: false # note  \u00a0\n"
+	trailingRaw := "port: 18317\nformer-feature:\n  mode: old # note  \u00a0\n"
 	if errWriteTrailing := os.WriteFile(trailingPath, []byte(trailingRaw), 0o600); errWriteTrailing != nil {
 		t.Fatal(errWriteTrailing)
 	}
@@ -1319,8 +1323,8 @@ codex:
 	if trailingRec.Code != http.StatusOK {
 		t.Fatalf("PATCH trailing whitespace config: status=%d body=%s", trailingRec.Code, trailingRec.Body.String())
 	}
-	if warningsTrailing := migrationWarnings(); len(warningsTrailing) != 1 || !strings.Contains(warningsTrailing[0], `"codex"`) {
-		t.Fatalf("expected one migration warning for \"codex\" with trailing whitespace on PATCH, got %d: %v", len(warningsTrailing), warningsTrailing)
+	if warningsTrailing := migrationWarnings(); len(warningsTrailing) != 1 || !strings.Contains(warningsTrailing[0], `"former-feature"`) {
+		t.Fatalf("expected one migration warning for \"former-feature\" with trailing whitespace on PATCH, got %d: %v", len(warningsTrailing), warningsTrailing)
 	}
 
 	// Whole-document PUT discarding a null-valued unknown key ("retired-option:")
