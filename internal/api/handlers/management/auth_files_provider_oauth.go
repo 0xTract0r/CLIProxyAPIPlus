@@ -96,6 +96,16 @@ func bindOAuthSessionTarget(c *gin.Context, state string, respPayload gin.H) (oa
 	return sessionTarget, true
 }
 
+// oauthSessionIsTargeted reports whether a v8 targeted re-login target was bound
+// to this session (via bindOAuthSessionTarget). A device/callback flow uses it to
+// decide between the new-account save path and the target-pinned save path that
+// rejects a mismatched account/organization/email and updates the target file in
+// place (防串号：绝不把别的账号凭证写进目标账号文件).
+func oauthSessionIsTargeted(state string) bool {
+	target, ok := GetOAuthSessionTarget(state)
+	return ok && strings.TrimSpace(target.AuthID) != ""
+}
+
 func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	ctx := context.Background()
 	ctx = PopulateAuthContext(ctx, c)
@@ -109,6 +119,17 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	targetAuth, targetAuthName, errTarget := h.resolveOAuthReauthTarget(c, "claude")
 	if errTarget != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": errTarget.Error()})
+		return
+	}
+
+	// Fork (honor targeted OAuth re-login, #7204): a v8 targeted re-login (body
+	// name / auth_index, no v0 auth_name) runs a dedicated flow that binds the
+	// exchange to the mockable newClaudeOAuthService seam and pins the save to the
+	// session target with account_uuid / organization_uuid / email identity
+	// matching (防串号). The v0 auth_name re-auth and the new-account egress-gated
+	// flow below are left byte-for-byte unchanged.
+	if sessionTarget, hasSessionTarget := oauthSessionTargetFromContext(c); hasSessionTarget && targetAuth == nil {
+		h.requestAnthropicTokenV8Targeted(c, ctx, sessionTarget)
 		return
 	}
 
@@ -346,6 +367,136 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		}
 		fmt.Println("You can now use Claude services through this CLI")
 		CompleteOAuthSessionWithRecord(state, savedPath, record)
+	}()
+
+	c.JSON(200, respPayload)
+}
+
+// requestAnthropicTokenV8Targeted handles a v8 targeted Claude re-login (body
+// name / auth_index). It differs from the v0 auth_name re-auth only in the tested
+// v8 path: the exchange is built through the mockable newClaudeOAuthService seam,
+// and the final save is pinned to the session target by
+// commitAndCompleteBuiltinOAuthSession, which rejects any login whose
+// account_uuid / organization_uuid / email does not match the target and updates
+// the target credential in place. This is defense-in-depth against writing one
+// account's fresh tokens into another account's file; it never relaxes the v0 /
+// new-account egress fail-close, which stay intact in RequestAnthropicToken.
+func (h *Handler) requestAnthropicTokenV8Targeted(c *gin.Context, ctx context.Context, sessionTarget oauthRecoveryTarget) {
+	// The exchange keeps the target account's own proxy; a body proxy_url (if any)
+	// takes precedence. A re-login is not a new account, so the new-account egress
+	// gate does not apply, but the exchange still travels the target's proxy when
+	// one is configured (never a fabricated direct egress for a known account).
+	sessionProxyURL := oauthSessionProxyURLFromContext(c)
+	effectiveProxyURL := strings.TrimSpace(sessionProxyURL)
+	if effectiveProxyURL == "" && h.authManager != nil {
+		if targetAuthRecord, okTarget := h.authManager.GetByID(sessionTarget.AuthID); okTarget && targetAuthRecord != nil {
+			effectiveProxyURL = strings.TrimSpace(authProxyURL(targetAuthRecord))
+		}
+	}
+	cfg := h.oauthConfigWithProxy(effectiveProxyURL)
+	anthropicAuth := newClaudeOAuthService(cfg, effectiveProxyURL)
+
+	pkceCodes, err := claude.GeneratePKCECodes()
+	if err != nil {
+		log.Errorf("Failed to generate PKCE codes: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate PKCE codes"})
+		return
+	}
+	state, err := claude.GenerateState()
+	if err != nil {
+		log.Errorf("Failed to generate state parameter: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate state parameter"})
+		return
+	}
+
+	authURL, state, err := anthropicAuth.GenerateAuthURL(state, pkceCodes)
+	if err != nil {
+		log.Errorf("Failed to generate authorization URL: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
+		return
+	}
+
+	RegisterOAuthSessionWithProxy(state, "anthropic", effectiveProxyURL)
+	respPayload := gin.H{"status": "ok", "url": authURL, "state": state}
+	bindOAuthSessionTarget(c, state, respPayload)
+
+	isWebUI := isWebUIRequest(c)
+	var forwarder *callbackForwarder
+	if isWebUI {
+		targetURL, errTarget := h.managementCallbackURL("/anthropic/callback")
+		if errTarget != nil {
+			log.WithError(errTarget).Error("failed to compute anthropic callback target")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "callback server unavailable"})
+			return
+		}
+		var errStart error
+		if forwarder, errStart = startCallbackForwarder(anthropicCallbackPort, "anthropic", targetURL); errStart != nil {
+			log.WithError(errStart).Error("failed to start anthropic callback forwarder")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to start callback server"})
+			return
+		}
+	}
+
+	go func() {
+		if isWebUI {
+			defer stopCallbackForwarderInstance(anthropicCallbackPort, forwarder)
+		}
+
+		waitFile := filepath.Join(cfg.AuthDir, fmt.Sprintf(".oauth-anthropic-%s.oauth", state))
+		deadline := time.Now().Add(5 * time.Minute)
+		var resultMap map[string]string
+		for {
+			if !IsOAuthSessionPending(state, "anthropic") {
+				return
+			}
+			if time.Now().After(deadline) {
+				SetOAuthSessionError(state, "Timeout waiting for OAuth callback")
+				return
+			}
+			if m, okRead := readOAuthCallbackFile(waitFile); okRead {
+				resultMap = m
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if errStr := resultMap["error"]; errStr != "" {
+			SetOAuthSessionError(state, "Bad request")
+			return
+		}
+		if resultMap["state"] != state {
+			SetOAuthSessionError(state, "State code error")
+			return
+		}
+		code := strings.Split(resultMap["code"], "#")[0]
+
+		exchangeCtx, exchangeCancel := context.WithTimeout(ctx, anthropicOAuthExchangeTimeout)
+		if !SetOAuthSessionCancel(state, exchangeCancel) {
+			exchangeCancel()
+			return
+		}
+		bundle, errExchange := anthropicAuth.ExchangeCodeForTokens(exchangeCtx, code, state, pkceCodes)
+		exchangeCancel()
+		if errExchange != nil {
+			SetOAuthSessionError(state, oauthSessionErrorWithCause("Failed to exchange authorization code for tokens", errExchange))
+			return
+		}
+
+		// Build the record from the FRESH login tokens only (identity read from the
+		// login's own storage), so commitAndCompleteBuiltinOAuthSession matches the
+		// authenticated account against the session target instead of the target
+		// against itself. The target's proxy is re-applied via effectiveProxyURL.
+		tokenStorage := anthropicAuth.CreateTokenStorage(bundle)
+		record := buildClaudeOAuthTokenRecord(nil, tokenStorage)
+		savedPath, okSaved := h.commitAndCompleteBuiltinOAuthSession(ctx, state, "anthropic", effectiveProxyURL, record, "Failed to save authentication tokens", false)
+		if !okSaved {
+			return
+		}
+
+		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
+		if bundle.APIKey != "" {
+			fmt.Println("API key obtained and saved")
+		}
+		fmt.Println("You can now use Claude services through this CLI")
 	}()
 
 	c.JSON(200, respPayload)
@@ -1091,17 +1242,27 @@ func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 		// MERGE-DECISION: keep fork account-proxy+identity+failclose
 		// 把 setup 的 proxy_url 等字段写进落库 record，保证新账号 proxy_url 不为空。
 		h.applyOAuthAccountSetupToRecord(record, setup)
-		if errGuard := guardOAuthSessionPendingForSave(state, "antigravity"); errGuard != nil {
-			return
+		var savedPath string
+		if oauthSessionIsTargeted(state) {
+			// v8 定向重认证：把新 token 钉死到会话目标账号，邮箱/账号不匹配一律拒绝并就地
+			// 更新目标文件，绝不新建别的账号文件（防串号）。新账号落库路径保持不变。
+			var okSaved bool
+			if savedPath, okSaved = h.commitAndCompleteBuiltinOAuthSession(ctx, state, "antigravity", sessionProxyURL, record, "Failed to save token to file", false); !okSaved {
+				return
+			}
+		} else {
+			if errGuard := guardOAuthSessionPendingForSave(state, "antigravity"); errGuard != nil {
+				return
+			}
+			var errSave error
+			savedPath, errSave = h.saveTokenRecord(ctx, record)
+			if errSave != nil {
+				log.Errorf("Failed to save token to file: %v", errSave)
+				SetOAuthSessionError(state, "Failed to save token to file")
+				return
+			}
+			CompleteOAuthSessionWithRecord(state, savedPath, record)
 		}
-		savedPath, errSave := h.saveTokenRecord(ctx, record)
-		if errSave != nil {
-			log.Errorf("Failed to save token to file: %v", errSave)
-			SetOAuthSessionError(state, "Failed to save token to file")
-			return
-		}
-
-		CompleteOAuthSessionWithRecord(state, savedPath, record)
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
 		if projectID != "" {
 			fmt.Printf("Using GCP project: %s\n", util.HideAPIKey(projectID))
@@ -1129,7 +1290,9 @@ func (h *Handler) RequestXAIToken(c *gin.Context) {
 	state := fmt.Sprintf("xai-%d", time.Now().UnixNano())
 	// device flow 的 token 交换出站 HTTP 走账号自己的代理（configForOAuthSetup 用账号
 	// proxy 覆盖全局代理），不回退核心全局代理；setup 无 proxy 时等价于 h.cfg，行为不变。
-	authSvc := xaiauth.NewXAIAuth(h.configForOAuthSetup(setup))
+	// MERGE-DECISION: 经 newXAIOAuthService seam 构造；默认 NewXAIAuthWithProxyURL(cfg, "")
+	// 与旧的 NewXAIAuth(cfg) 等价（账号代理行为不变），仅让定向重认证单测可注入 stub。
+	authSvc := newXAIOAuthService(h.configForOAuthSetup(setup), "")
 	// sessionProxyURL retained from upstream only for OAuth session registration /
 	// redaction below; the xAI device flow needs no cfg.AuthDir callback file, so
 	// upstream's cfg / newXAIOAuthService are dropped under keep-fork.
@@ -1225,17 +1388,27 @@ func (h *Handler) RequestXAIToken(c *gin.Context) {
 		// MERGE-DECISION: keep fork account-proxy+identity+failclose
 		// 把 setup 的 proxy_url 等字段写进落库 record，保证新账号 proxy_url 不为空。
 		h.applyOAuthAccountSetupToRecord(record, setup)
-		if errGuard := guardOAuthSessionPendingForSave(state, "xai"); errGuard != nil {
-			return
+		var savedPath string
+		if oauthSessionIsTargeted(state) {
+			// v8 定向重认证：钉死到会话目标账号；邮箱/sub 不匹配（或冲突）一律拒绝并就地更新
+			// 目标文件，保留目标原有 email/sub（防串号）。新账号落库路径保持不变。
+			var okSaved bool
+			if savedPath, okSaved = h.commitAndCompleteBuiltinOAuthSession(ctx, state, "xai", sessionProxyURL, record, "Failed to save token to file", false); !okSaved {
+				return
+			}
+		} else {
+			if errGuard := guardOAuthSessionPendingForSave(state, "xai"); errGuard != nil {
+				return
+			}
+			var errSave error
+			savedPath, errSave = h.saveTokenRecord(ctx, record)
+			if errSave != nil {
+				log.Errorf("Failed to save xAI token to file: %v", errSave)
+				SetOAuthSessionError(state, "Failed to save token to file")
+				return
+			}
+			CompleteOAuthSessionWithRecord(state, savedPath, record)
 		}
-		savedPath, errSave := h.saveTokenRecord(ctx, record)
-		if errSave != nil {
-			log.Errorf("Failed to save xAI token to file: %v", errSave)
-			SetOAuthSessionError(state, "Failed to save token to file")
-			return
-		}
-
-		CompleteOAuthSessionWithRecord(state, savedPath, record)
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
 		fmt.Println("You can now use xAI services through this CLI")
 	}()
@@ -1434,7 +1607,10 @@ func (h *Handler) requestKimiTokenWithDomain(c *gin.Context, domain string) {
 	state := fmt.Sprintf("%s-%d", statePrefix, time.Now().UnixNano())
 	// device flow 的 token 交换出站 HTTP 走账号自己的代理（configForOAuthSetup 用账号 proxy
 	// 覆盖全局代理），不回退核心全局代理；setup 无 proxy 时等价于 h.cfg，行为不变。
-	kimiAuth := kimi.NewKimiAuth(h.configForOAuthSetup(setup))
+	// MERGE-DECISION: 经 newKimiOAuthService seam 构造，按当前 domain 绑定 device client
+	// （kimi.com 与旧 NewKimiAuth 等价；kimi-ai 对齐到已使用的 base_url），仅让定向重认证
+	// 单测可注入 stub。
+	kimiAuth := newKimiOAuthService(h.configForOAuthSetup(setup), domain)
 
 	// Generate authorization URL
 	deviceFlow, errStartDeviceFlow := kimiAuth.StartDeviceFlow(ctx)
@@ -1520,19 +1696,31 @@ func (h *Handler) requestKimiTokenWithDomain(c *gin.Context, domain string) {
 		// must use providerName or the kimi-ai save would abort as not-pending.
 		// 把 setup 的 proxy_url 等字段写进落库 record，保证新账号 proxy_url 不为空。
 		h.applyOAuthAccountSetupToRecord(record, setup)
-		if errGuard := guardOAuthSessionPendingForSave(state, providerName); errGuard != nil {
-			return
-		}
-		savedPath, errSave := h.saveTokenRecord(ctx, record)
-		if errSave != nil {
-			log.Errorf("Failed to save authentication tokens: %v", errSave)
-			SetOAuthSessionError(state, "Failed to save authentication tokens")
-			return
+		var savedPath string
+		if oauthSessionIsTargeted(state) {
+			// v8 定向重认证：钉死到会话目标账号（kimi 为无身份 provider，按目标文件就地更新，
+			// 不新建 kimi-<timestamp>.json），跨域由 StartOAuthV8 和 commit 守卫拒绝（防串号）。
+			// 新账号落库路径保持不变。
+			var okSaved bool
+			if savedPath, okSaved = h.commitAndCompleteBuiltinOAuthSession(ctx, state, providerName, sessionProxyURL, record, "Failed to save authentication tokens", false); !okSaved {
+				return
+			}
+		} else {
+			if errGuard := guardOAuthSessionPendingForSave(state, providerName); errGuard != nil {
+				return
+			}
+			var errSave error
+			savedPath, errSave = h.saveTokenRecord(ctx, record)
+			if errSave != nil {
+				log.Errorf("Failed to save authentication tokens: %v", errSave)
+				SetOAuthSessionError(state, "Failed to save authentication tokens")
+				return
+			}
+			CompleteOAuthSessionWithRecord(state, savedPath, record)
 		}
 
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
 		fmt.Printf("You can now use %s services through this CLI\n", displayName)
-		CompleteOAuthSessionWithRecord(state, savedPath, record)
 	}()
 
 	c.JSON(200, response)
