@@ -2,7 +2,6 @@ package management
 
 import (
 	"bytes"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,22 +16,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
-
-type claudeAuthorizationProbe struct {
-	*claude.ClaudeAuth
-	authURL string
-	state   string
-}
-
-func (p *claudeAuthorizationProbe) GenerateAuthURL(state string, pkceCodes *claude.PKCECodes) (string, string, error) {
-	authURL, returnedState, errGenerate := p.ClaudeAuth.GenerateAuthURL(state, pkceCodes)
-	if errGenerate != nil {
-		return "", "", errGenerate
-	}
-	p.authURL, p.state = authURL, returnedState
-	// Stop before starting a background callback waiter that could outlive this test.
-	return "", "", errors.New("authorization URL inspected")
-}
 
 func TestClaudeOAuthV8CallbackPreservesURLSafeState(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -101,12 +84,15 @@ func TestClaudeOAuthV8CallbackPreservesURLSafeState(t *testing.T) {
 
 func TestStartOAuthV8ClaudeUsesNativeAuthorizationParameters(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	probe := &claudeAuthorizationProbe{ClaudeAuth: &claude.ClaudeAuth{}}
-	originalFactory := newClaudeOAuthService
-	newClaudeOAuthService = func(*config.Config, string) claudeOAuthService { return probe }
-	defer func() { newClaudeOAuthService = originalFactory }()
-
-	handler := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, nil)
+	// Fork fail-close (fix-oauth-egress-anticorr): a new claude OAuth start needs a
+	// usable proxy to exchange through, so the start gate rejects a no-proxy start
+	// before generating a URL. A valid (unreachable) global proxy-url lets the gate
+	// pass so the real authorization URL is built; URL generation never dials, so
+	// the proxy is never contacted. The authorization parameters are then read from
+	// the start response body (status/url/state).
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	cfg.SDKConfig.ProxyURL = "http://127.0.0.1:9"
+	handler := NewHandlerWithoutConfigFilePath(cfg, nil)
 	router := gin.New()
 	router.POST("/v8/management/oauth/auth-url", handler.StartOAuthV8)
 
@@ -114,10 +100,13 @@ func TestStartOAuthV8ClaudeUsesNativeAuthorizationParameters(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusInternalServerError {
-		t.Fatalf("authorization probe status = %d, want 500: %s", response.Code, response.Body.String())
+	if response.Code != http.StatusOK {
+		t.Fatalf("start status = %d, want 200: %s", response.Code, response.Body.String())
 	}
-	state := probe.state
+	state := ojson.GetBytesNoCopy(response.Body.Bytes(), "state").String()
+	authURL := ojson.GetBytesNoCopy(response.Body.Bytes(), "url").String()
+	t.Cleanup(func() { CancelOAuthSession(state) })
+
 	if len(state) != 43 {
 		t.Errorf("state length = %d, want 43", len(state))
 	}
@@ -128,7 +117,7 @@ func TestStartOAuthV8ClaudeUsesNativeAuthorizationParameters(t *testing.T) {
 	if errValidate := ValidateOAuthState(state); errValidate != nil {
 		t.Errorf("generated state cannot be used by the callback handler: %v", errValidate)
 	}
-	parsed, errParse := url.Parse(probe.authURL)
+	parsed, errParse := url.Parse(authURL)
 	if errParse != nil {
 		t.Fatalf("parse authorization URL: %v", errParse)
 	}
@@ -143,20 +132,17 @@ func TestStartOAuthV8ClaudeUsesNativeAuthorizationParameters(t *testing.T) {
 
 func TestStartOAuthV8ClaudeOmitsCreateAPIKeyScopeWhenDisabled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	var probe *claudeAuthorizationProbe
-	originalFactory := newClaudeOAuthService
-	newClaudeOAuthService = func(cfg *config.Config, proxyURL string) claudeOAuthService {
-		probe = &claudeAuthorizationProbe{ClaudeAuth: claude.NewClaudeAuthWithProxyURL(cfg, proxyURL)}
-		return probe
-	}
-	defer func() { newClaudeOAuthService = originalFactory }()
-
-	handler := NewHandlerWithoutConfigFilePath(&config.Config{
+	// See TestStartOAuthV8ClaudeUsesNativeAuthorizationParameters: a valid,
+	// unreachable global proxy-url lets the fork fail-close start gate pass so the
+	// authorization URL is generated (without dialing) and read from the response.
+	cfg := &config.Config{
 		AuthDir: t.TempDir(),
 		Claude: config.ClaudeConfig{
 			OAuthIncludeCreateAPIKey: new(false),
 		},
-	}, nil)
+	}
+	cfg.SDKConfig.ProxyURL = "http://127.0.0.1:9"
+	handler := NewHandlerWithoutConfigFilePath(cfg, nil)
 	router := gin.New()
 	router.POST("/v8/management/oauth/auth-url", handler.StartOAuthV8)
 
@@ -164,13 +150,14 @@ func TestStartOAuthV8ClaudeOmitsCreateAPIKeyScopeWhenDisabled(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusInternalServerError {
-		t.Fatalf("authorization probe status = %d, want 500: %s", response.Code, response.Body.String())
+	if response.Code != http.StatusOK {
+		t.Fatalf("start status = %d, want 200: %s", response.Code, response.Body.String())
 	}
-	if probe == nil {
-		t.Fatal("expected newClaudeOAuthService to be called")
-	}
-	parsed, errParse := url.Parse(probe.authURL)
+	state := ojson.GetBytesNoCopy(response.Body.Bytes(), "state").String()
+	authURL := ojson.GetBytesNoCopy(response.Body.Bytes(), "url").String()
+	t.Cleanup(func() { CancelOAuthSession(state) })
+
+	parsed, errParse := url.Parse(authURL)
 	if errParse != nil {
 		t.Fatalf("parse authorization URL: %v", errParse)
 	}

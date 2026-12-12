@@ -1191,35 +1191,20 @@ func TestStartOAuthV8WithoutProxyPreservesDefaultBehaviorAndPersistedProxyRefres
 	router.POST("/v8/management/oauth/auth-url", h.StartOAuthV8)
 	router.GET("/status", h.GetAuthStatus)
 
-	// 1. Default behavior without proxy_url override
+	// 1. Fork fail-close (fix-oauth-egress-anticorr): a codex start with no proxy
+	//    anywhere is rejected (400) before any exchange dial, so there is no direct
+	//    fallback and no credential is written. Upstream previously completed the
+	//    exchange over a bare direct connection; the fork refuses that leak.
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v8/management/oauth/auth-url", strings.NewReader(`{"provider":"codex"}`)))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("start status = %d, body = %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("no-proxy codex start status = %d, want 400 (fail-close): %s", rec.Code, rec.Body.String())
 	}
-	var startResp struct {
-		State string `json:"state"`
+	if directHits.Load() != 0 || proxyHits.Load() != 0 {
+		t.Fatalf("rejected no-proxy codex start must not dial: directHits=%d proxyHits=%d, want 0 and 0", directHits.Load(), proxyHits.Load())
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &startResp)
-	t.Cleanup(func() { CancelOAuthSession(startResp.State) })
-	if _, errWrite := WriteOAuthCallbackFileForPendingSession(authDir, "codex", startResp.State, "no-proxy", ""); errWrite != nil {
-		t.Fatalf("write callback: %v", errWrite)
-	}
-	if status := waitForOAuthStatus(t, router, startResp.State); status.Status != "ok" {
-		t.Fatalf("status = %#v, want ok", status)
-	}
-	if directHits.Load() != 1 || proxyHits.Load() != 0 {
-		t.Fatalf("without override: directHits=%d proxyHits=%d, want 1 and 0", directHits.Load(), proxyHits.Load())
-	}
-	entries, _ := os.ReadDir(authDir)
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		raw, _ := os.ReadFile(filepath.Join(authDir, e.Name()))
-		if strings.Contains(string(raw), "proxy_url") {
-			t.Fatalf("credential without session proxy should not contain proxy_url: %s", string(raw))
-		}
+	if entries, _ := os.ReadDir(authDir); len(entries) != 0 {
+		t.Fatalf("rejected no-proxy codex start must not persist a credential, found: %v", entries)
 	}
 
 	// 2. End-to-end OAuth login with session proxy -> persist to disk -> synthesize from disk -> production RefreshAuth()
@@ -1300,8 +1285,8 @@ func TestStartOAuthV8WithoutProxyPreservesDefaultBehaviorAndPersistedProxyRefres
 		t.Fatalf("refresh-sso poll status = %#v, want ok", pollStatus)
 	}
 	hitsAfterLogin := proxyHits.Load()
-	if hitsAfterLogin != 1 || directHits.Load() != 1 {
-		t.Fatalf("after refresh-sso login: proxyHits=%d directHits=%d, want 1 and 1", hitsAfterLogin, directHits.Load())
+	if hitsAfterLogin != 1 || directHits.Load() != 0 {
+		t.Fatalf("after refresh-sso login: proxyHits=%d directHits=%d, want 1 and 0", hitsAfterLogin, directHits.Load())
 	}
 
 	// Load the saved credential file from disk with a blank global config and fresh plugin host (simulating server restart)
@@ -1336,7 +1321,7 @@ func TestStartOAuthV8WithoutProxyPreservesDefaultBehaviorAndPersistedProxyRefres
 	if refreshedAuth == nil || refreshedAuth.ProxyURL != proxyServer.URL {
 		t.Fatalf("refreshedAuth = %#v, want ProxyURL=%q", refreshedAuth, proxyServer.URL)
 	}
-	if proxyHits.Load() != hitsAfterLogin+1 || directHits.Load() != 1 {
-		t.Fatalf("expected production RefreshAuth to route via persisted proxy: proxyHits=%d (want %d), directHits=%d (want 1)", proxyHits.Load(), hitsAfterLogin+1, directHits.Load())
+	if proxyHits.Load() != hitsAfterLogin+1 || directHits.Load() != 0 {
+		t.Fatalf("expected production RefreshAuth to route via persisted proxy: proxyHits=%d (want %d), directHits=%d (want 0)", proxyHits.Load(), hitsAfterLogin+1, directHits.Load())
 	}
 }

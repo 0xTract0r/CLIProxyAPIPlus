@@ -211,7 +211,11 @@ func TestRequestCodexToken_PlanTypeSavedToAuthFile(t *testing.T) {
 			}()
 
 			authDir := filepath.Join(t.TempDir(), "auths")
-			handler := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, nil)
+			cfg := &config.Config{AuthDir: authDir}
+			// Fork fail-close egress: a no-parameter codex start requires a usable
+			// global proxy-url. The fake codex service never dials it.
+			cfg.SDKConfig.ProxyURL = "http://127.0.0.1:9"
+			handler := NewHandlerWithoutConfigFilePath(cfg, nil)
 			router := gin.New()
 			router.GET("/codex-auth-url", handler.RequestCodexToken)
 
@@ -286,7 +290,9 @@ func TestRequestCodexTokenLoginDoesNotRaceConfigV8Save(t *testing.T) {
 
 	authDir := t.TempDir()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if errWrite := os.WriteFile(path, []byte("auth-dir: "+authDir+"\nrequest-retry: 3\n"), 0o600); errWrite != nil {
+	// Fork fail-close egress: the anthropic / codex starts below need a usable
+	// global proxy-url. The fake services never dial it.
+	if errWrite := os.WriteFile(path, []byte("auth-dir: "+authDir+"\nproxy-url: http://127.0.0.1:9\nrequest-retry: 3\n"), 0o600); errWrite != nil {
 		t.Fatalf("write config: %v", errWrite)
 	}
 	cfg, errLoad := config.LoadConfig(path)
@@ -350,8 +356,13 @@ func TestRequestCodexTokenLoginDoesNotRaceConfigV8Save(t *testing.T) {
 		t.Fatal("timed out waiting for post-auth persist hook")
 	}
 	waitForOAuthSessionDone(t, state)
-	_, status, _, _, completed, ok := GetOAuthSessionDetails(state)
-	if !ok || !completed || status != "" {
-		t.Fatalf("expected completed codex session without error, got ok=%v completed=%v status=%q", ok, completed, status)
+	// Fork completion model (fix-oauth-egress-anticorr era): a saved built-in OAuth
+	// login is signaled by Status=="ok" (isOAuthSessionCompleteStatus) carrying the
+	// saved-credential summary, not the legacy Completed=true / empty-Status pair.
+	// Success means the session is present and reached that sentinel (an error would
+	// set Status to an error string instead).
+	_, status, _, _, _, ok := GetOAuthSessionDetails(state)
+	if !ok || !isOAuthSessionCompleteStatus(status) {
+		t.Fatalf("expected completed codex session without error, got ok=%v status=%q", ok, status)
 	}
 }

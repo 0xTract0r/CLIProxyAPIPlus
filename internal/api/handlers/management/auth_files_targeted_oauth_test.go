@@ -314,11 +314,22 @@ func TestStartOAuthV8TargetedSessionRegistrationAcrossBuiltinProviders(t *testin
 
 	for _, tc := range targets {
 		t.Run(tc.provider, func(t *testing.T) {
-			reqBody, _ := json.Marshal(map[string]any{
+			body := map[string]any{
 				"provider": tc.provider,
 				"name":     tc.fileName,
 				"verify":   true,
-			})
+			}
+			// Fork fail-close (fix-oauth-egress-anticorr): a claude / codex re-auth
+			// goes through the egress gate, which needs a usable proxy. Pass a valid
+			// (unreachable) session proxy only for those two providers so the gate
+			// passes; this test only registers the session target and cancels, so the
+			// proxy is never dialed. The device-flow providers (kimi/xai/meta) mock
+			// their endpoints via http.DefaultTransport and must not be routed through
+			// a proxy, so they keep the original no-proxy body.
+			if tc.provider == "claude" || tc.provider == "codex" {
+				body["proxy_url"] = "http://127.0.0.1:9"
+			}
+			reqBody, _ := json.Marshal(body)
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/v8/management/oauth/auth-url", strings.NewReader(string(reqBody)))
 			req.Header.Set("Content-Type", "application/json")
