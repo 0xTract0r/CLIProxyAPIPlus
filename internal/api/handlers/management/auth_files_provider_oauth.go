@@ -2299,6 +2299,25 @@ func (h *Handler) candidatePluginRecordPath(record *coreauth.Auth) string {
 	return ""
 }
 
+// pluginLoginRecordHasPersistableContent reports whether a plugin login record
+// carries anything to persist: a storage payload or non-empty metadata. A record
+// with neither (only an ID/provider, nil Storage and nil/empty Metadata) is
+// malformed. The FileTokenStore already rejects it with "nothing to persist", but
+// saveTokenRecord's first-auth farm auto-enrollment populates record.Metadata with
+// the enrollment flag before the store runs, which masks that guard and lets the
+// store write a credential-less placeholder file. savePluginLoginRecords applies
+// this check up front -- mirroring the store's own persistability precondition
+// before the auto-enroll side effect -- and rolls the whole batch back so one bad
+// poll result never leaves a stray or half-written credential on disk. Records
+// that legitimately carry provider identity only in metadata (e.g. gemini-cli
+// project records) still pass because their Metadata is non-empty.
+func pluginLoginRecordHasPersistableContent(record *coreauth.Auth) bool {
+	if record == nil {
+		return false
+	}
+	return record.Storage != nil || len(record.Metadata) > 0
+}
+
 func (h *Handler) savePluginLoginRecords(ctx context.Context, records []*coreauth.Auth) error {
 	if h != nil {
 		h.pluginLoginSaveMu.Lock()
@@ -2306,6 +2325,14 @@ func (h *Handler) savePluginLoginRecords(ctx context.Context, records []*coreaut
 	}
 	rollbacks := make([]savedPluginRecordRollback, 0, len(records))
 	for _, record := range records {
+		if !pluginLoginRecordHasPersistableContent(record) {
+			h.rollbackSavedPluginLoginRecords(ctx, rollbacks)
+			identity := "<nil>"
+			if record != nil {
+				identity = firstNonEmpty(strings.TrimSpace(record.ID), strings.TrimSpace(record.FileName), "<unnamed>")
+			}
+			return fmt.Errorf("plugin login record %s has no credential material to persist", identity)
+		}
 		var rb savedPluginRecordRollback
 		candidatePath := h.candidatePluginRecordPath(record)
 		if candidatePath != "" {
