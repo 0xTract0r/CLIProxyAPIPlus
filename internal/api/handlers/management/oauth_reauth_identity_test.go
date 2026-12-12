@@ -514,8 +514,8 @@ func TestRequestAnthropicTokenReauthFallbackStaysOnTargetProxy(t *testing.T) {
 	if primaryCalls.Load() == 0 {
 		t.Fatal("primary exchange was never attempted; fallback path not exercised")
 	}
-	if capture.target != "api.anthropic.com:443" {
-		t.Fatalf("fallback CONNECT = %q, want api.anthropic.com:443", capture.target)
+	if capture.target != "platform.claude.com:443" {
+		t.Fatalf("fallback CONNECT = %q, want platform.claude.com:443", capture.target)
 	}
 	// Let the exchange goroutine finish (the fake proxy never completes TLS, so
 	// it ends in a session error) before the test returns; otherwise it would

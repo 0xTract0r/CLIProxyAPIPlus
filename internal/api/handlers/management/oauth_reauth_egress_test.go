@@ -356,8 +356,8 @@ func TestRequestAnthropicTokenReauthUsesTargetAccountProxy(t *testing.T) {
 	if !ok {
 		t.Fatalf("token exchange never reached the target account proxy within %s; global sentinel CONNECTs=%v (the exchange used the core global proxy instead of auth_name's account proxy)", egressWaitTimeout, globalSentinel.connects())
 	}
-	if capture.target != "api.anthropic.com:443" {
-		t.Fatalf("target proxy CONNECT = %q, want api.anthropic.com:443", capture.target)
+	if capture.target != "platform.claude.com:443" {
+		t.Fatalf("target proxy CONNECT = %q, want platform.claude.com:443", capture.target)
 	}
 	if got := globalSentinel.connects(); len(got) != 0 {
 		t.Fatalf("global proxy must not be used for a card re-auth exchange, got CONNECTs=%v", got)
