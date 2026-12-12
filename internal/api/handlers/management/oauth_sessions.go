@@ -540,14 +540,22 @@ func (s *oauthSessionStore) claimCommit(state, provider string) bool {
 // upstream guard is preserved so an already completed/errored/status-bearing session is left
 // untouched (a completed "ok" tombstone must not be clobbered into "cancelled").
 //
-// MERGE-REVIEW: upstream's Cancel (85225381d) additionally gated on Committing/SIWCCommitting
-// and interrupted an in-flight SIWC bind (session.SIWC.cancel(); delete session). This fork
-// tombstone preserves cancelled-status reporting but does NOT interrupt a SIWC commit or clear
-// SIWC state; verify whether SIWC cancellation must be ported into this tombstone path.
+// SIWC binding (upstream d50a1995c): a SIWC session shares a per-session gate
+// (flow.mu) with its completion/commit path. Cancel takes that gate before the
+// store lock so a cancel that wins the gate interrupts the bind and removes the
+// session (a late callback is then rejected as unknown state), while a cancel
+// that loses to a committed bind becomes a no-op (Completed/Status already set).
+// The fork "cancelled" tombstone is kept only for ordinary OAuth sessions below.
 func (s *oauthSessionStore) Cancel(state string) bool {
 	state = strings.TrimSpace(state)
 	if state == "" {
 		return false
+	}
+	// Serialize SIWC cancel against the flow's exchange/commit via the per-session
+	// gate before touching the store, matching the completion path's lock order.
+	if session, ok := s.Get(state); ok && session.SIWC != nil {
+		session.SIWC.mu.Lock()
+		defer session.SIWC.mu.Unlock()
 	}
 	now := time.Now()
 	var cancel context.CancelFunc
@@ -558,6 +566,17 @@ func (s *oauthSessionStore) Cancel(state string) bool {
 	if !ok || session.Completed || session.Status != "" {
 		s.mu.Unlock()
 		return false
+	}
+	// Upstream SIWC cancel: interrupt the in-flight bind and delete the session so
+	// a subsequent callback is rejected as unknown/expired state rather than
+	// accepted. A durable commit already holding flow.mu cannot race here because
+	// this cancel holds the same gate and would observe Completed/Status above.
+	if session.SIWC != nil {
+		session.SIWC.cancel()
+		session.SIWC.pkce = nil
+		delete(s.sessions, state)
+		s.mu.Unlock()
+		return true
 	}
 	cancel = session.cancel
 	session.cancel = nil
