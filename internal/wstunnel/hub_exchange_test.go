@@ -236,6 +236,35 @@ func TestHubExchange_InvalidUTF8ControlNeverExecutesListServers(t *testing.T) {
 	}
 }
 
+// waitServerPeersRegistered blocks until the hub has committed exactly want
+// server peers into the tenant realm for key. A WebSocket handshake returns as
+// soon as the upgrade completes, but the hub's commitPeer publishes the peer
+// into the realm topology asynchronously, so a client dialing immediately after
+// the server handshakes could capture an initial server_list snapshot missing
+// the last-registered server. Polling the hub's own topology (realm.sortedServers,
+// the same source the control protocol serializes) is a readiness barrier that
+// makes every subsequently-connected client's initial snapshot deterministic
+// without racing on commitPeer completion.
+func waitServerPeersRegistered(t *testing.T, hub *Hub, key string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		hub.mu.RLock()
+		got := 0
+		if tenant := hub.realms[key]; tenant != nil {
+			got = len(tenant.sortedServers())
+		}
+		hub.mu.RUnlock()
+		if got == want {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("timed out waiting for %d server peers to register in %q (got %d)", want, key, got)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 func TestHubExchange_ManyToManyFullDuplexMultiplexing(t *testing.T) {
 	hub := NewHub(Options{})
 	hub.UpdateAllowedAPIKeys([]string{"key-mesh"})
@@ -249,6 +278,11 @@ func TestHubExchange_ManyToManyFullDuplexMultiplexing(t *testing.T) {
 	for s := 0; s < numPeers; s++ {
 		servers[s] = dialRole(t, srv.URL, "key-mesh", RoleServer, fmt.Sprintf("srv-%d", s), fmt.Sprintf("Server %d", s))
 	}
+
+	// Barrier: ensure every server is committed into the hub topology before any
+	// client connects, so each client's initial server_list snapshot below is
+	// complete rather than racing commitPeer. See waitServerPeersRegistered.
+	waitServerPeersRegistered(t, hub, "key-mesh", numPeers)
 
 	clients := make([]*websocket.Conn, numPeers)
 	clientWriteMu := make([]sync.Mutex, numPeers)
