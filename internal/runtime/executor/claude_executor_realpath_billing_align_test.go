@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	xxHash64 "github.com/pierrec/xxHash/xxHash64"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -38,8 +38,8 @@ import (
 // validation.
 
 const (
-	realPathClientVersion = "2.1.158" // below the frozen floor 2.1.211
-	realPathHighWater     = "2.1.211" // defaultClaudeFingerprintUserAgent floor / V
+	realPathClientVersion = "2.1.158" // below the frozen floor 2.1.321
+	realPathHighWater     = "2.1.321" // defaultClaudeFingerprintUserAgent floor / V
 	realPathBuildSeg      = "a1b"     // arbitrary 3-char INPUT build; now recomputed for V, not preserved
 )
 
@@ -94,6 +94,12 @@ func billingBodyWithVersion(t *testing.T, version, build, cch string) []byte {
 	return body
 }
 
+// claudeBillingHeaderCCHPattern matches the 5-hex-digit cch placeholder inside the
+// billing header. The main package dropped its regexp-based cch normalizer when the
+// signer was refactored to byte-scanning; this test keeps the identical pattern so
+// recomputeExpectedCCH can independently normalize the cch before re-hashing.
+var claudeBillingHeaderCCHPattern = regexp.MustCompile(`\bcch=([0-9a-f]{5});`)
+
 // recomputeExpectedCCH independently reproduces signAnthropicMessagesBody's hash
 // step (normalize the billing-header cch to 00000, then xxHash64 the whole body
 // with the shared seed) so a test can prove the emitted cch corresponds to the
@@ -107,7 +113,20 @@ func recomputeExpectedCCH(t *testing.T, body []byte) string {
 	if err != nil {
 		t.Fatalf("zero cch: %v", err)
 	}
-	return fmt.Sprintf("%05x", xxHash64.Checksum(zeroedBody, claudeCCHSeed)&0xFFFFF)
+	// Match the real signer (signAnthropicMessagesBody): it normalizes the CCH hash
+	// input via normalizeClaudeCCHInput — empties model string values and omits
+	// dispatch-only members (max_tokens/fallbacks/fallback_credit_token) — BEFORE the
+	// xxHash64. A naive whole-body hash only agrees with the signer when the body has
+	// no normalizable fields; a real serving body carries a non-empty model and
+	// metadata.user_id, so the recompute must apply the same normalization to
+	// reproduce the exact bytes the signer hashes. This aligns the test oracle with
+	// the real algorithm; it does NOT weaken the cch binding (the recompute still
+	// hashes the full rewritten body, just through the signer's canonical view).
+	normalized, err := normalizeClaudeCCHInput(zeroedBody)
+	if err != nil {
+		t.Fatalf("normalize cch input: %v", err)
+	}
+	return fmt.Sprintf("%05x", xxHash64.Checksum(normalized, claudeCCHSeed)&0xFFFFF)
 }
 
 func ccVersionSegment(t *testing.T, body []byte) string {
@@ -133,7 +152,7 @@ func ccBuildSegment(t *testing.T, body []byte) string {
 }
 
 // (a) build RECOMPUTE + untouched fields: flag ON, a below-high-water body
-// cc_version 2.1.158.<oldBuild> becomes 2.1.211.<recomputedBuild>. BOTH the
+// cc_version 2.1.158.<oldBuild> becomes 2.1.321.<recomputedBuild>. BOTH the
 // <version> and <build> segments change: the build is recomputed for V over the
 // first user message (computeFingerprint), NOT passed through. cc_entrypoint,
 // cch, system[1], messages and tools stay byte-identical.
@@ -207,7 +226,10 @@ func TestAlignRealPathBillingVersion_ReSignCoversRewrittenBodyExactlyOnce(t *tes
 		t.Fatal("expected changed=true")
 	}
 	// Mirror the executor: exactly one re-sign after the alignment.
-	signed := signAnthropicMessagesBody(aligned)
+	signed, errSign := signAnthropicMessagesBody(aligned)
+	if errSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errSign)
+	}
 
 	emitted := cchFromBody(t, signed)
 	if wantOverRewritten := recomputeExpectedCCH(t, signed); emitted != wantOverRewritten {
@@ -219,7 +241,11 @@ func TestAlignRealPathBillingVersion_ReSignCoversRewrittenBodyExactlyOnce(t *tes
 		t.Fatalf("emitted cch %q matches the un-floored body hash %q; cch is not bound to the rewritten version", emitted, overOriginal)
 	}
 	// Exactly-once: re-signing the already-signed body is idempotent.
-	if reSigned := cchFromBody(t, signAnthropicMessagesBody(signed)); reSigned != emitted {
+	reSignedBody, errReSign := signAnthropicMessagesBody(signed)
+	if errReSign != nil {
+		t.Fatalf("signAnthropicMessagesBody() error = %v", errReSign)
+	}
+	if reSigned := cchFromBody(t, reSignedBody); reSigned != emitted {
 		t.Fatalf("signing not idempotent: %q -> %q", emitted, reSigned)
 	}
 }
@@ -334,6 +360,9 @@ func runRealPathExecuteCapture(t *testing.T, align *bool, apiKey string, payload
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "align-real-path-exec", Attributes: map[string]string{
 		"api_key":  apiKey,
 		"base_url": server.URL,
+	}, Metadata: map[string]any{
+		// Synthetic account UUID for the credential metadata rebuild; fixture-only.
+		"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 	}}
 	ctx := ginContextWithUA("claude-cli/" + realPathClientVersion + " (external, cli)")
 	if _, err := executor.Execute(ctx, auth, cliproxyexecutor.Request{
@@ -427,6 +456,9 @@ func TestClaudeExecutorExecuteStream_RealPathFloorsBodyBillingVersionWhenEnabled
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "align-real-path-stream", Attributes: map[string]string{
 		"api_key":  "sk-ant-oat-real-path-stream",
 		"base_url": server.URL,
+	}, Metadata: map[string]any{
+		// Synthetic account UUID for the credential metadata rebuild; fixture-only.
+		"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 	}}
 	ctx := ginContextWithUA("claude-cli/" + realPathClientVersion + " (external, cli)")
 	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{
@@ -473,7 +505,10 @@ func TestApplyCloaking_CloakedPathStillInjectsAndFloors(t *testing.T) {
 	payload := []byte(`{"system":"third party system","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 	ctx := ctxWithUserAgent("some-third-party-agent/1.0")
 
-	out := applyCloaking(ctx, cfg, auth, payload, "claude-3-5-sonnet-20241022", "key-cloak", realPathHighWater)
+	out, _, errCloak := applyCloaking(ctx, cfg, auth, payload, "key-cloak", false, false)
+	if errCloak != nil {
+		t.Fatalf("applyCloaking() error = %v", errCloak)
+	}
 
 	system := gjson.GetBytes(out, "system")
 	if !system.IsArray() {

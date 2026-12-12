@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // validFarmClaudeDeviceID is a well-formed 64-hex claude_device_id override,
@@ -161,20 +161,25 @@ func TestResolveClaudeDeviceProfile_FarmBoundVersionRaiseKeepsLinux(t *testing.T
 	}
 }
 
-// TestApplyClaudeLegacyDeviceHeaders_FarmAgnostic pins "stabilize off 行为不变":
-// the legacy emitter used when stabilize-device-profile is disabled takes no auth,
-// so the TR3 farm platform split can never reach it. It always emits the
-// runtime-derived platform, identical to pre-TR3 behavior. Asserting against the
-// same runtime mappers (not a hardcoded OS) keeps this deterministic regardless of
-// the CI host GOOS/GOARCH.
+// TestApplyClaudeLegacyDeviceHeaders_FarmAgnostic pins the FarmAgnostic invariant
+// under the fork(anticorr) 88b453652 fixed-disguise behavior: the legacy emitter
+// used when stabilize-device-profile is disabled takes no auth, so the TR3 farm
+// platform split can never reach it — a non-farm (auth-less) caller ignores any farm
+// binding. With an empty config it emits the FIXED default-disguise platform
+// (defaultClaudeFingerprintOS / defaultClaudeFingerprintArch), and it must NEVER fall
+// back to the host runtime mapStainlessOS()/mapStainlessArch(): on the 201 Linux
+// server the host-derived path would leak "Linux" and de-anonymize the server,
+// whereas the fixed default pins "MacOS"/"arm64". Asserting the default constants
+// keeps this sharp on Linux CI (host Linux != MacOS), so a regression to the
+// host-derived platform turns it red there.
 func TestApplyClaudeLegacyDeviceHeaders_FarmAgnostic(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil)
-	ApplyClaudeLegacyDeviceHeaders(r, nil, &config.Config{})
+	ApplyClaudeLegacyDeviceHeaders(r, nil, &config.Config{}, false)
 
-	if got, want := r.Header.Get("X-Stainless-Os"), MapStainlessOS(); got != want {
-		t.Fatalf("legacy X-Stainless-Os = %q, want runtime-derived %q (must ignore farm binding)", got, want)
+	if got, want := r.Header.Get("X-Stainless-Os"), defaultClaudeFingerprintOS; got != want {
+		t.Fatalf("legacy X-Stainless-Os = %q, want fixed default-disguise %q (must ignore farm binding and never use host runtime)", got, want)
 	}
-	if got, want := r.Header.Get("X-Stainless-Arch"), MapStainlessArch(); got != want {
-		t.Fatalf("legacy X-Stainless-Arch = %q, want runtime-derived %q", got, want)
+	if got, want := r.Header.Get("X-Stainless-Arch"), defaultClaudeFingerprintArch; got != want {
+		t.Fatalf("legacy X-Stainless-Arch = %q, want fixed default-disguise %q (must never leak host arch)", got, want)
 	}
 }

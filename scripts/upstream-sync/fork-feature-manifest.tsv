@@ -29,10 +29,10 @@
 #   上游重构导致路径迁移时同步更新路径,而不是删掉这条守护。
 
 # === 反关联/指纹核心符号(21) ===
-反关联-uTLS客户端	NewUtlsHTTPClient	symbol	^func NewUtlsHTTPClient\(	internal/runtime/executor/helps/utls_client.go
-反关联-uTLS客户端	NewUtlsHTTPClientForProfile	symbol	^func NewUtlsHTTPClientForProfile\(	internal/runtime/executor/helps/utls_client.go
-反关联-uTLS客户端	utlsProtectedHosts	symbol	^var utlsProtectedHosts 	internal/runtime/executor/helps/utls_client.go
-反关联-Codex指纹	CodexRustlsClientHelloProfileID	symbol	^const CodexRustlsClientHelloProfileID 	internal/runtime/executor/helps/utls_client.go
+反关联-uTLS客户端	NewUtlsHTTPClient	symbol	^func NewUtlsHTTPClient\(	internal/runtime/executor/helps/utls_client_shim.go
+反关联-uTLS客户端	NewUtlsHTTPClientForProfile	symbol	^func NewUtlsHTTPClientForProfile\(	internal/runtime/executor/helps/utls_client_shim.go
+反关联-uTLS客户端	utlsProtectedHosts	symbol	^var utlsProtectedHosts 	internal/runtime/executor/helps/utlsclient/utls_client.go
+反关联-Codex指纹	CodexRustlsClientHelloProfileID	symbol	^const CodexRustlsClientHelloProfileID 	internal/runtime/executor/helps/utlsclient/utls_client.go
 反关联-设备指纹注入	InjectAccountDeviceID	symbol	^func InjectAccountDeviceID\(	internal/runtime/executor/helps/synthetic_device_id.go
 反关联-Claude设备画像	resolveClaudeDeviceProfileForRequest	symbol	^func resolveClaudeDeviceProfileForRequest\(	internal/runtime/executor/claude_executor_request.go
 反关联-Claude设备画像	applyClaudeManagedHeaders	symbol	^func applyClaudeManagedHeaders\(	internal/runtime/executor/claude_executor_request.go
@@ -41,7 +41,9 @@
 反关联-真实路径计费对齐	firstNonMetaUserMessageText	symbol	^func firstNonMetaUserMessageText\(	internal/runtime/executor/claude_executor_cloaking.go
 反关联-真实路径计费对齐	fingerprintSalt	pattern	^const fingerprintSalt = "59cf53e54c78"	internal/runtime/executor/claude_executor_cloaking.go
 反关联-代理留白拦截	blockingRoundTripper	symbol	^type blockingRoundTripper struct	internal/runtime/executor/helps/proxy_helpers.go
-反关联-OAuth刷新传输	NewOAuthRefreshUtlsHTTPClient	symbol	^func NewOAuthRefreshUtlsHTTPClient\(	internal/runtime/executor/helps/utls_client.go
+反关联-OAuth刷新传输	NewOAuthRefreshUtlsHTTPClient	symbol	^func NewOAuthRefreshUtlsHTTPClient\(	internal/runtime/executor/helps/utlsclient/utls_client.go
+反关联-serving传输test-only拦截	newProxyAwareHTTPClient的production-nil测试override分流(production永不设置,uTLS字节不变;丢失=serving回归测试被uTLS绕过)	pattern	servingTransportTestOverride\(ctx\)	internal/runtime/executor/helps/proxy_helpers.go
+反关联-OAuth刷新test-only拦截	NewOAuthRefreshUtlsHTTPClient的production-nil测试override分流(production永不设置,uTLS字节不变;丢失=refresh回归测试被uTLS绕过)	pattern	testOnlyRefreshTransport != nil	internal/runtime/executor/helps/utlsclient/utls_client.go
 反关联-管理API出站	apiCallUtlsRoundTripper	symbol	^func \(h \*Handler\) apiCallUtlsRoundTripper\(	internal/api/handlers/management/api_tools.go
 反关联-TLS探针	RunProviderTLSProbe	symbol	^func RunProviderTLSProbe\(	internal/runtime/executor/helps/provider_tls_probe.go
 反关联-TLS探针	CaptureSyntheticProviderSNIEvidence	symbol	^func CaptureSyntheticProviderSNIEvidence\(	internal/runtime/executor/helps/tls_evidence_capture.go
@@ -87,6 +89,14 @@
 反关联-farm死代理熔断	熔断非饿死兜底接线到调度器	pattern	pickDialBreakerFallbackLocked	sdk/cliproxy/auth/scheduler.go
 反关联-farm死代理熔断	farm_dial_breaker.go	file	-	sdk/cliproxy/auth/farm_dial_breaker.go
 
+# === T041 调度层出站代理闸「无全局代理且账号无 proxy_url 则踢出调度」result 路径回归(1) ===
+# 背景(T041 / v8 三路拆分回归):单一 upsertAuthLocked 被拆成 lifecycle/rebuild/result 三条调度
+#   插入路径,fail-closed 闸(!globalProxyConfigured && authMissingProxyURL → removeAuthLocked)只
+#   搬进前两条,result 路径(每次请求结果回写 conductor_cooldown MarkResult → upsertAuthResult)
+#   曾漏搬,导致 in-flight 期间 proxy_url 被 reload 清掉的账号经结果回写被重新放回调度 → 直连 IP
+#   暴露。这里钉 result 路径专属行为回归测试,确保该测试不被静默删除(闸被删则该测试 go test 变红)。
+反关联-调度代理闸	result路径T041出站闸回归	symbol	^func TestScheduler_SkipsAuthWithoutProxyURLOnResultPathWhenNoGlobalProxy\(	sdk/cliproxy/auth/scheduler_test.go
+
 # === G1 关键回退守护(2 条必须成对读:一条必须命中,一条必须不命中) ===
 G1-反关联回退守护	codex_openai_images使用uTLS客户端	pattern	helps\.NewUtlsHTTPClient	internal/runtime/executor/codex_openai_images.go
 G1-反关联回退守护	codex_openai_images禁止裸ProxyAware回退	pattern_absent	helps\.NewProxyAwareHTTPClient	internal/runtime/executor/codex_openai_images.go
@@ -112,7 +122,7 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 反关联-内建OAuth代理接线	claude绑账号代理	pattern	prepareOAuthSetupRuntimeAuth\("claude"	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	codex合成账号身份	pattern	prepareOAuthSetupRuntimeAuth\("codex"	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	codex交换走账号代理	pattern	oauthIdentityHTTPClient\(ctx, "auth\.openai\.com"	internal/api/handlers/management/auth_files_provider_oauth.go
-反关联-内建OAuth代理接线	antigravity绑账号代理	pattern	NewAntigravityAuth\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
+反关联-内建OAuth代理接线	antigravity绑账号代理	pattern	newAntigravityOAuthService\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	xai绑账号代理	pattern	NewXAIAuth\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	kimi绑账号代理	pattern	NewKimiAuth\(h\.configForOAuthSetup\(setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
 反关联-内建OAuth代理接线	proxy写落库record	pattern	applyOAuthAccountSetupToRecord\(record, setup\)	internal/api/handlers/management/auth_files_provider_oauth.go
@@ -151,6 +161,100 @@ fork路由-管理端点	logs-compress-after-days	route	/logs-compress-after-days
 反关联-管理端api-call	codex托管头复用serving构造	pattern	applyCodexHeaders\(probe, auth, "", false, e\.cfg\)	internal/runtime/executor/codex_executor_request.go
 反关联-管理端api-call	codex auto委派托管头	pattern	e\.httpExec\.ManagedIdentityHeaders\(target, auth\)	internal/runtime/executor/codex_websockets_executor.go
 
+# === Claude serving 头构造「X-App/managed-header 回钉」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬):a8ac0c20 的 serving 收尾(applyClaudeHeaders)在
+#   util.ApplyCustomHeadersFromAttrs 之后调用 applyClaudeManagedHeaders 回钉 X-App=cli /
+#   恢复结构化 managed-header 快照。重构成 applyClaudeHeadersWithNativeProfile 后符号仍
+#   在(见核心符号段的 applyClaudeManagedHeaders),但 serving 构造器丢了这个调用点,导致
+#   账号 header:X-App=browser 经 serving 出站泄漏(defined-but-not-called 漏搬)。这里钉
+#   serving 构造器里的回钉调用点本身,不是符号定义。execute/stream/count_tokens 三路径均走
+#   applyClaudeHeadersWithNativeProfile。行为由 claude_executor_test.go 的
+#   TestApplyClaudeHeaders_ManagedServingRepinsManagedHeadersAfterCustomHeaders 守护。
+反关联-Claude-serving头	X-App/managed回钉调用点	pattern	applyClaudeManagedHeaders\(r, auth, managedHeaderSnapshot\)	internal/runtime/executor/claude_executor_request.go
+# === Claude serving 头构造「caller-owned anthropic-base X-App=cli 回钉」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬 #2):上游 caller-owned #5047(f1b0431c7,"keep API keys
+#   caller-owned by default")的早返回分支在 api.anthropic.com 上直接 return nil,从不
+#   回钉 X-App,使纯 api_key 账号的 client/operator X-App(如 browser)泄漏到第一方
+#   Anthropic(低熵 A 类去匿名锚点)。fix 在该分支内仅对 isAnthropicBase 强制 X-App=cli
+#   并经 applyClaudeManagedHeaders 回钉(结构化 account_settings 账号另恢复 managed 快照),
+#   非 anthropic 第三方网关保留上游 caller-owned 不动。与 managedHeaderSnapshot 的 serving
+#   主路径调用点区分靠变量名 callerOwnedManagedSnapshot。行为由 claude_executor_test.go /
+#   claude_count_tokens_normalize_and_xapp_test.go 的 ForcesXAppCliRegardlessOfClient /
+#   NonStructuredOperatorXAppCannotLeakNonCli / StructuredAccountSettingsKeepsManagedHeadersAuthoritative 守护。
+反关联-Claude-serving头	caller-owned anthropic X-App回钉调用点	pattern	applyClaudeManagedHeaders\(r, auth, callerOwnedManagedSnapshot\)	internal/runtime/executor/claude_executor_request.go
+# === Claude serving 头构造「caller-owned anthropic-base dangerous-direct 回补」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬 #2b,与上一条 X-App 同根):上游 caller-owned #5047 的早返回
+#   分支在该分支内只恢复了 X-App=cli,却把 Anthropic-Dangerous-Direct-Browser-Access 留给了
+#   函数底部的 identity 路径(identityHeader),而早返回永远到不了那里。于是纯 api_key 打
+#   api.anthropic.com 出站成「X-App=cli 但缺 dangerous-direct」的半 claude-cli 形状——真
+#   claude-cli 2.1.220 在第一方 /v1/messages 两者恒一起发(低熵 A 类去匿名锚点)。fix 在该分支内
+#   对 isAnthropicBase 且 useAPIKey(或开了 wire-header-order replay 的 OAuth)回补该头,复刻
+#   a8ac0c20 的 `useAPIKey || replay` 门,非 anthropic 第三方网关保留 caller-owned 不动。与
+#   identity 路径的 identityHeader 调用区分靠 misc.EnsureHeader + incomingHeaders 形参。行为由
+#   claude_dangerous_direct_oauth_test.go 的 TestApplyClaudeHeaders_DangerousDirect_OAuthGatedByReplayFlag 守护。
+反关联-Claude-serving头	caller-owned anthropic dangerous-direct回补调用点	pattern	misc\.EnsureHeader\(r\.Header, incomingHeaders, "Anthropic-Dangerous-Direct-Browser-Access"	internal/runtime/executor/claude_executor_request.go
+# === Claude serving 头构造「caller-owned anthropic dangerous-direct 的 !Uncloak 门」守护(1) ===
+# 背景(v8 生产优先重建,修 e07131d64 太宽):上一条 dangerous-direct 回补(e07131d64)在 caller-owned
+#   早返回分支内无条件 EnsureHeader 回钉 dangerous-direct,连 cloak=never/uncloak(operator 显式退出
+#   claude-cli 身份)也照钉,于是 uncloak 出站成「dangerous-direct 但其余 CLI 身份已剥离」的反向半
+#   shape(copyClaudeCallerFingerprintHeaders 在 uncloak 下本已丢弃该头,这里又钉回)。fix 给回钉加
+#   !wirePolicy.Uncloak 门:默认 cloak 仍钉(与无条件的 X-App=cli 一起作为 claude-cli 身份锚),
+#   uncloak 则整体不钉、尊重 operator 退出。X-App=cli 仍无条件(通用第一方锚点)。行为由
+#   claude_fingerprint_policy_test.go 的 OfficialAPIKeyCloakNeverStripsClaudeCodeIdentity(5 子测试)与
+#   claude_dangerous_direct_oauth_test.go 的 DangerousDirect_OAuthGatedByReplayFlag 守护。
+反关联-Claude-serving头	caller-owned anthropic dangerous-direct !Uncloak门	pattern	if !wirePolicy\.Uncloak && \(useAPIKey \|\| helps\.ClaudeWireHeaderOrderReplayEnabled\(cfg\)\)	internal/runtime/executor/claude_executor_request.go
+# === Claude serving 头构造「caller-owned anthropic claude-cli beta floor 回补」调用点守护(1) ===
+# 背景(v8 生产优先重建合并漏搬 #2c,与 X-App / dangerous-direct 同根):上游 caller-owned #5047 的
+#   早返回把 x-api-key→anthropic 的 betas 改成原样透传 caller(baseBetas=incomingBetas),caller 没发
+#   就发空,于是出站成「CLI 身份头 X-App=cli + dangerous-direct,但 anthropic-beta 空/窄」的半
+#   claude-cli 形状(低熵 A 类去匿名锚点)。a8ac0c20(applyClaudeHeaders:542)是把 claude-cli floor 与
+#   caller betas 取 UNION(only-up never-down,client-only 保留)。fix 在该分支内复刻 union,但用动态
+#   claudeCodeCLIBetas(非 oauth 变体,随 body 条件派生)而非 a8ac0c20 过时固定 7-beta。门:
+#   preserveCallerFingerprint && !preserveThreadCapabilities && isAnthropicBase && useAPIKey && !Uncloak
+#   && 无 operator beta strip/append(operator 显式 override 优先、跳 floor)。非 anthropic/OAuth/Thread/
+#   uncloak 均不补。行为由 claude_executor_test.go 的 AnthropicBetaFloorWithoutClient /
+#   AnthropicBetaUnionsClientWithFloor / DefaultPreservesCallerBetas 与 claude_executor_beta_policy_test.go
+#   的 UnknownBodyBetaPreservedOnAnthropic / KnownBodyBetaStillPlacedOnAnthropic / OperatorBetaStrip 守护。
+反关联-Claude-serving头	caller-owned anthropic claude-cli beta floor回补调用点	pattern	for _, floorBeta := range strings\.Split\(claudeCodeCLIBetas\(body, requestedMap, useOAuthBetas\), ","\)	internal/runtime/executor/claude_executor_request.go
+
+# === count_tokens 非 anthropic 网关 device_id 归一【调用点】守护(1) ===
+# 背景(v8 生产优先重建合并漏搬 #3):上游 caller-owned #5047 把 count_tokens 重构成 doc
+#   管线后,非 anthropic 网关 + 非 claude-code-cli 画像 api_key 的 else 分支丢了 a8ac0c20
+#   的 device_id 归一调用(降级成 MERGE-REVIEW 注释),使客户端自带 metadata.user_id.device_id
+#   透传出站:serving 路径(F1)已对该账号归一 device_id、count_tokens 却透传,构成跨端点
+#   指纹 tell + 客户端可控跨账号关联向量。live caller 是 Kimi(直接进 countTokensUpstream)。
+#   fix 在 else 分支恢复 InjectAccountDeviceIDDoc(fabricate=false,仅归一已存在 device_id、
+#   不伪造)。这里钉该调用点本身(非符号定义,符号由 InjectAccountDeviceID 条目守护);
+#   serving 调用点用 deviceIDAuthDir/true 区分,本条用 countTokensAuthDir/false。行为由
+#   claude_count_tokens_device_id_wiring_test.go 守护。
+反关联-设备指纹注入	count_tokens非anthropic device_id归一调用点	pattern	helps\.InjectAccountDeviceIDDoc\(doc, countTokensAuthDir, auth, apiKey, false\)	internal/runtime/executor/claude_executor_tokens.go
+
+# === cloak UA/计费/会话自洽(去匿名 tell)守护 ===
+# 背景(v8 生产优先重建):cloak 合成出站时 UA 后缀 entrypoint / UA 版本 / body session 必须与
+#   billing cc_entrypoint / billing cc_version / X-Claude-Code-Session-Id header 分别自洽,任一
+#   发散=真 claude-code 从不产生的组合=去匿名破绽。本条守护 Item2:stabilize 关时 legacy 路径把
+#   出站 UA floor 到设备画像 UA(默认 (external, cli))并丢弃入站后缀,故 cloak body cc_entrypoint
+#   必须从 floor UA 派生而非入站 UA;靠 helps.DefaultClaudeFingerprintUserAgent 取 floor。不改全局
+#   floor 常量。行为由 claude_executor_test.go TestClaudeExecutor_AgentSDKEntrypointWithStrongSignalsUsesCLICloak 守护。
+反关联-UA计费会话自洽	cloak-legacy-floor-entrypoint	pattern	cloakEntrypoint = parseEntrypointFromUA\(cfg, helps\.DefaultClaudeFingerprintUserAgent\(cfg\)\)	internal/runtime/executor/claude_executor_cloaking.go
+反关联-UA计费会话自洽	DefaultClaudeFingerprintUserAgent-floor取值器	symbol	^func DefaultClaudeFingerprintUserAgent\(	internal/runtime/executor/helps/claude_device_profile.go
+# Item3a:账号存 saved managed User-Agent 时该头权威决定出站 UA 版本(applyClaudeManagedHeaders
+#   把它盖到 floor 上),故 cloak billing cc_version 必须优先取 saved 版本(复刻生产基线 a8ac0c20
+#   resolveClaudeBillingVersion 的 saved-header 优先),否则 2.1.77 UA 配 2.1.321 floor cc_version=
+#   一个账号两版本 tell。不改全局 floor。由 TestClaudeExecutor_AlignsBillingVersionWithSavedManagedUserAgent 守护。
+反关联-UA计费会话自洽	cloak-saved-managed-billing-version优先	pattern	savedManagedVersion, savedManagedOK = helps\.ClaudeVersionFromUserAgent\(claudeManagedHeaderValue\(auth, "User-Agent"\)\)	internal/runtime/executor/claude_executor_cloaking.go
+# Item4:伪造缺失 metadata.user_id 时 session 必须取 CachedSessionID(apiKey) 稳定值,与 header
+#   会话(X-Claude-Code-Session-Id,同 apiKey 缓存)同源,禁止 uuid.New() 随机——否则 body session
+#   与 header session 为两个不同 UUID=真 claude-code 从不产生的两 session tell。
+#   由 TestClaudeExecutor_NonClaudeRequestUsesClaudeCode220CLIFingerprint 守护。
+反关联-UA计费会话自洽	fabricated-session-from-CachedSessionID	pattern	buildSyntheticUserID\(deviceID, "", CachedSessionID\(apiKey\)\)	internal/runtime/executor/helps/synthetic_device_id.go
+# Item6:websocket 兜底 prompt_cache_key(客户端未带时)必须按账号派生,而非账号无关的
+#   helps.ProviderSessionUUID——否则同一会话经账号轮换路由到两个账号会命中同一
+#   prompt_cache_key(body + session-id/Conversation_id 头),把两账号在上游跨账号串联=封号面。
+#   codexIdentityConfuseUUID 种子含 auth.ID,每(账号×会话)唯一;底层 session 为空时不写任何头。
+#   由 TestApplyCodexPromptCacheHeadersFallbackDerivesPerAccount 守护。
+反关联-WS兜底prompt_cache跨账号	WS兜底prompt_cache_key按账号派生	pattern	codexIdentityConfuseUUID\(authID, "prompt-cache-session", sessionUUID\)	internal/runtime/executor/codex_websockets_request.go
+
 # === fork 自定义模块/反关联支撑文件存在性(19) ===
 fork文件-amp模块	internal/api/modules/amp/	file	-	internal/api/modules/amp
 fork文件-反关联支撑	provider_tls_probe.go(helps)	file	-	internal/runtime/executor/helps/provider_tls_probe.go
@@ -158,7 +262,7 @@ fork文件-反关联支撑	tls_evidence_capture.go	file	-	internal/runtime/execu
 fork文件-反关联支撑	codex_client_profile.go	file	-	internal/runtime/executor/helps/codex_client_profile.go
 fork文件-反关联支撑	synthetic_device_id.go	file	-	internal/runtime/executor/helps/synthetic_device_id.go
 fork文件-反关联支撑	claude_device_profile.go	file	-	internal/runtime/executor/helps/claude_device_profile.go
-fork文件-反关联支撑	utls_client.go	file	-	internal/runtime/executor/helps/utls_client.go
+fork文件-反关联支撑	utls_client.go	file	-	internal/runtime/executor/helps/utlsclient/utls_client.go
 fork文件-反关联支撑	transport_profile.go	file	-	internal/runtime/executor/helps/transport_profile.go
 fork文件-反关联支撑	proxy_helpers.go	file	-	internal/runtime/executor/helps/proxy_helpers.go
 fork文件-反关联支撑	auth_files_anticorr.go	file	-	internal/api/handlers/management/auth_files_anticorr.go
@@ -185,7 +289,7 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 #   握手(JA3 03117a8e...)。上游同步若删掉工厂或任一处接线,出站会回退裸 Go TLS 指纹
 #   泄漏——仅靠符号存在性发现不了整条接线被拆,这里额外断言工厂符号与两处调用点仍在。
 #   两处调用点用 "(dialer," 精确匹配【调用】而非函数定义("(dialer *websocket.Dialer")。
-反关联-Codex WS uTLS工厂	NewCodexRustlsTLSDialer	symbol	^func NewCodexRustlsTLSDialer\(	internal/runtime/executor/helps/utls_client.go
+反关联-Codex WS uTLS工厂	NewCodexRustlsTLSDialer	symbol	^func NewCodexRustlsTLSDialer\(	internal/runtime/executor/helps/utlsclient/utls_client.go
 反关联-Codex WS uTLS接线	applyCodexRustlsWebsocketTLS@ws_connection	pattern	applyCodexRustlsWebsocketTLS\(dialer,	internal/runtime/executor/codex_websockets_connection.go
 反关联-Codex sideband uTLS接线	applyCodexRustlsSidebandTLS@sideband	pattern	applyCodexRustlsSidebandTLS\(dialer,	internal/client/codex/live/sideband.go
 
@@ -200,10 +304,23 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 反关联-Codex fast service_tier账号策略	applyCodexServiceTierPolicy	symbol	^func applyCodexServiceTierPolicy\(	internal/runtime/executor/codex_websockets_fast.go
 反关联-Codex fast service_tier策略@ws_execute	applyCodexServiceTierPolicy@ws_execute	pattern	applyCodexServiceTierPolicy\(upstreamBody, fastEnabled\)	internal/runtime/executor/codex_websockets_execute.go
 反关联-Codex fast service_tier策略@ws_stream	applyCodexServiceTierPolicy@ws_stream	pattern	applyCodexServiceTierPolicy\(upstreamBody, fastEnabled\)	internal/runtime/executor/codex_websockets_stream.go
-反关联-Codex fast service_tier策略@http_execute	applyCodexServiceTierPolicy@http_execute	pattern	applyCodexServiceTierPolicy\(body, codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_execute.go
-反关联-Codex fast service_tier策略@http_stream	applyCodexServiceTierPolicy@http_stream	pattern	applyCodexServiceTierPolicy\(body, codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_stream.go
+反关联-Codex fast service_tier策略@http_execute	applyCodexServiceTierPolicy@http_execute	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_execute.go
+反关联-Codex fast service_tier策略@http_stream	applyCodexServiceTierPolicy@http_stream	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_stream.go
 反关联-Codex fast管理面视图	accountSettingsFastEnabled	symbol	^func accountSettingsFastEnabled\(	internal/api/handlers/management/auth_files_anticorr.go
 反关联-Codex fast管理面写入	applyAuthFastModelsMetadata	symbol	^func applyAuthFastModelsMetadata\(	internal/api/handlers/management/auth_files_anticorr.go
+
+# === Codex 非 fast 出站帧 service_tier 降级(封号面)守护(4) ===
+# 补硬:非 fast(且非 SIWC)账号的 WS 出站帧必须发 post-policy body——service_tier 从客户端
+#   priority/fast 降级为 default + installation_id 归一——否则非 fast 账号对上游声称 priority
+#   层 = 指纹异常 + 盗刷 premium credit。v8 采上游 Doc 管线后一度回退成发 pre-policy body
+#   (frameCodexWebsocketRequestBody(body)/(clientBody)),被 TestCodexAutoExecutorWebsocketsWithoutFast
+#   逮到。这里断言 execute/stream 两条 WS 出站路径发的是 post-policy outboundBody,且 execute 侧把
+#   service_tier 策略应用在 FinalizePayloadDoc 之后(override 规则不能把 priority 重新写回);
+#   stream 侧 outboundBody 取自已应用策略的 upstreamBody。SIWC 用自身凭据保留 pre-policy body,不在此守护内。
+反关联-Codex非fast出站帧post-policy@ws_execute	frameCodexWebsocketRequestBody@outboundBody@ws_execute	pattern	frameCodexWebsocketRequestBody\(outboundBody\)	internal/runtime/executor/codex_websockets_execute.go
+反关联-Codex非fast出站帧post-policy@ws_stream	frameCodexWebsocketRequestBody@outboundBody@ws_stream	pattern	frameCodexWebsocketRequestBody\(outboundBody\)	internal/runtime/executor/codex_websockets_stream.go
+反关联-Codex非fast降级outboundBody@ws_execute	applyCodexServiceTierPolicy@outboundBody@ws_execute	pattern	applyCodexServiceTierPolicy\(outboundBody, fastEnabled\)	internal/runtime/executor/codex_websockets_execute.go
+反关联-Codex非fast出站body接post-policy@ws_stream	outboundBody-from-upstreamBody@ws_stream	pattern	outboundBody := upstreamBody	internal/runtime/executor/codex_websockets_stream.go
 
 # === Codex fast 完整流程(prewarm -> main turn 链接)守护(3) ===
 # 补硬:完整流程是拿 priority 的必要条件(孤立 response.create 拿不到)。prewarm
@@ -328,6 +445,12 @@ fork文件-反关联支撑	farm_liveness_probe.go	file	-	internal/api/handlers/m
 #   入跨账号全局高水位池。上游同步若删掉 farmBound 的 floor-up 绕过分支,下面 pattern 不再命中即红。
 反关联-farm版本对齐	农场号跳过floor-up直出容器candidate版本	pattern	!farmBound && !shouldUpgradeClaudeDeviceProfile\(candidate,	internal/runtime/executor/helps/claude_device_profile.go
 
+# === agent-sdk 高水位 seeding(claude device profile): equal-claude-cli 版本时把 agent-sdk
+#   纳入高水位 tiebreaker,confirmed claude-vscode/Agent SDK 号的 agent-sdk/<ver> 身份不被
+#   unify-to-high-water 丢回 baseline(否则 narrow-Align 出站 "(external, ENTRYPOINT)" 丢 agent-sdk)。
+#   上游同步若把 shouldUpgradeClaudeDeviceProfile 回退成只比 claude-cli 版本,下面 pattern 不再命中即红。
+反关联-agent-sdk高水位	设备画像agent-sdk版本纳入equal-claude-cli版本高水位tiebreaker	pattern	return compareClaudeAgentSDKHighWater\(candidate, current\) > 0	internal/runtime/executor/helps/claude_device_profile.go
+
 # === 二期加固: 账号调度限流器加固(harden-account-scheduling-limiter)fork 新增守护(18) ===
 # 补硬:限流器加固在自适应调度基础上新增四类纯 core 后端硬门/观测/token 维度接线(无 serving/
 #   出站指纹改动),均属【调度策略/账号新鲜度/账号卫生】,非指纹反关联,category 标"调度层"。
@@ -366,7 +489,10 @@ fork文件-反关联支撑	farm_liveness_probe.go	file	-	internal/api/handlers/m
 # Warm-up serving reserve: opt-in routing, guarded stickiness and bounded migration.
 scheduling-warmup-reserve	pick-entry	pattern	s\.pickWithWarmupServing\(	sdk/cliproxy/auth/adaptive_selector.go
 scheduling-warmup-reserve	guarded-keep	pattern	state\.protected.*s\.isMature\(boundAuth	sdk/cliproxy/auth/warmup_serving.go
+scheduling-warmup-reserve	child-agent-blind-root	pattern	primaryID == "claude:"\+headerRoot\+":agent:"\+agentID	sdk/cliproxy/auth/warmup_serving.go
+scheduling-warmup-reserve	child-body-root-identity-conflict	pattern	ClaudeMetadataSessionID\(opts\.OriginalRequest\)	sdk/cliproxy/auth/warmup_serving.go
 scheduling-warmup-reserve	mixed-manager-regression	symbol	^func TestWarmupServingManagerMixedClaudeRoute\(	sdk/cliproxy/auth/warmup_serving_test.go
+scheduling-warmup-reserve	invalidate-no-redraw-marker	symbol	^func TestWarmupServingInvalidationRetainsNoRedrawMarker\(	sdk/cliproxy/auth/warmup_serving_wait_test.go
 
 scheduling-warmup-reserve	execution-admission	pattern	m\.admitWarmupExecution\(	sdk/cliproxy/auth/conductor_execution.go
 scheduling-warmup-reserve	stream-admission	pattern	m\.admitWarmupExecution\(	sdk/cliproxy/auth/conductor_stream.go
@@ -380,6 +506,7 @@ scheduling-warmup-pacing	execute-count-hook	pattern	m\.executePacingAttempt\(	sd
 scheduling-warmup-pacing	stream-hook	pattern	m\.pacingSendContext\(	sdk/cliproxy/auth/conductor_stream.go
 scheduling-warmup-pacing	safety-usage	pattern	coreauth\.RecordAccountPacingUsage\(	internal/usage/logger_plugin.go
 scheduling-warmup-pacing	actual-http-hook	pattern	helps\.BeginClaudeHTTPAttempt\(	internal/runtime/executor/claude_transport_retry.go
+scheduling-warmup-pacing	native-send-http-hook	pattern	helps\.BeginClaudeHTTPAttempt\(	internal/runtime/executor/claude_executor_request.go
 scheduling-warmup-pacing	read-only-snapshot	symbol	^func \(p \*WarmupPacer\) Snapshot\(	sdk/cliproxy/auth/warmup_pacing_snapshot.go
 scheduling-warmup-pacing	manager-snapshot	symbol	^func \(m \*Manager\) WarmupTrafficPacingSnapshot\(	sdk/cliproxy/auth/warmup_pacing_snapshot.go
 scheduling-warmup-pacing	management-snapshot	pattern	view\["warmup_traffic_pacing"\] = h\.authManager\.WarmupTrafficPacingSnapshot	internal/api/handlers/management/auth_files_adaptive_scheduling.go
@@ -425,7 +552,7 @@ codex-credits-cooldown	credits-skip-realtime-reject	pattern	creditsUsable := cod
 codex-credits-cooldown	no-cool-regression	symbol	^func TestManager_ExecuteSuccessCodexExhaustedHeaderWithCreditsDoesNotCool\(	sdk/cliproxy/auth/codex_credits_cooldown_test.go
 codex-credits-cooldown	CodexCreditsUsable-export	symbol	^func CodexCreditsUsable\(	sdk/cliproxy/auth/conductor_fork_ext.go
 codex-credits-cooldown	credits-aware-429-classifier	symbol	^func codexHeaderRetryAfterFor429\(	internal/runtime/executor/codex_executor_terminal.go
-codex-credits-cooldown	credits-aware-429-wiring	pattern	codexHeaderRetryAfterFor429\(respHeaders, explicitLimit, now\)	internal/runtime/executor/codex_executor_terminal.go
+codex-credits-cooldown	credits-aware-429-wiring	pattern	codexHeaderRetryAfterFor429\(headers, explicitLimit, now\)	internal/runtime/executor/codex_executor_terminal.go
 codex-credits-cooldown	credits-aware-429-regression	symbol	^func TestCodexExecutor_Capacity429WithCredits_NoMultiDayCooldown\(	internal/runtime/executor/codex_executor_429_credits_test.go
 codex-credits-cooldown	explicit-limit-backstop	pattern	if explicitLimit \|\| !cliproxyauth\.CodexCreditsUsable\(headers\) \{	internal/runtime/executor/codex_executor_terminal.go
 codex-credits-cooldown	credits-aware-429-unit-regression	symbol	^func TestNewCodexStatusErr_CreditsAware429\(	internal/runtime/executor/codex_executor_429_credits_test.go
@@ -438,3 +565,53 @@ request-log-archive	reader-regression	symbol	^func TestRequestLogArchiveReadAndL
 # Codex client catalog: synthesized non-GPT models (claude-*, grok-*, ...) must stay selectable in API-key mode even when the upstream remote gpt-5.5 template says supported_in_api=false.
 codex-client-catalog	non-template-supported-in-api	pattern	entry\["supported_in_api"\] = true	internal/client/codex/models/models.go
 codex-client-catalog	non-template-supported-in-api-regression	symbol	^func TestCodexClientModelsResponse_NonTemplateModelsSupportedInAPI\(	internal/client/codex/models/models_test.go
+
+# === R5-1b: claude invalid_grant 终态分类 + retain-aware reauth 升级守护(2) ===
+# 补硬:上游同步曾静默把 claude 账号的 refresh-token-death invalid_grant(如 Anthropic 的
+#   "Refresh token not found or invalid")漏判成可重试,导致死 refresh token 被 5 分钟循环重试(烧号);
+#   且 reauth_required 升级被做成无条件触发+只落磁盘不落内存,既误伤仍有有效 access_token 的号
+#   (破坏 9812b1e76 retain),又让内存态与磁盘态背离。两条断言 anchor 住:① isTerminalRefreshGrantMessage
+#   里把该 Anthropic 死 token 措辞纳入终态(漏了它 claude 就回退成循环重试烧号);② conductor_refresh.go
+#   的 reauth 升级门控仍是"终态 && 非禁用 && 非401 && 无任何 access_token"(漏了 authAccessToken=="" 门
+#   就会把仍有有效/过期 access_token 的 retain 号也 escalate 掉)。仅靠符号存在性发现不了措辞被删或门控被放宽。
+反关联-刷新终态分类	anthropic死refresh_token措辞判终态	pattern	"refresh token not found or invalid"	sdk/cliproxy/auth/conductor_cooldown.go
+反关联-刷新终态分类	reauth升级retain-aware门控	pattern	terminalRefresh && !isDisabled && !unauthorized && authAccessToken\(current\) == ""	sdk/cliproxy/auth/conductor_refresh.go
+
+# === C3: 终态未授权(dead refresh token)不被 auto-quarantine 吞没(封号面:过度隔离) ===
+# 补硬:v8 生产优先重建里 MarkResult 的 quarantine 评估(evaluateAutoQuarantineLocked)在终态
+#   刷新失败把号判为 terminal-unauthorized 后,仍被并发 401 的 terminal-auth streak 再路由进
+#   quarantine 状态机——把本该显式 reauth-required 的号隐进通用 quarantine 状态(过度隔离、
+#   掩盖重认证信号)。修复:调用点用 `if !hasUnauthorizedAuthFailure(auth)` 门住 quarantine 评估,
+#   终态号避开 quarantine。该门控语句行(`!hasUnauthorizedAuthFailure`)在本文件非唯一,逐行 grep
+#   无法 anchor 住具体调用点,故守护落在并发屏障回归测试本身:anchor 住该测试函数,防上游同步静默
+#   删掉这条不变量测试(门控被移除则该测试在 CI 转红,与 1687ed6e 的 C1/C5 行为测试同一护法)。
+反关联-自动隔离	终态未授权不被quarantine吞没-并发回归	symbol	^func TestManager_ConcurrentUnauthorized_BarrierExecutionPreservesTerminalState\(	sdk/cliproxy/auth/conductor_unauthorized_refresh_test.go
+反关联-Claude-serving头	gin-context UA 在 wire-policy 解析前回填(a8:520 gin-at-top 恢复)	pattern	fork\(anticorr\) gin-at-top	internal/runtime/executor/claude_executor_request.go
+反关联-Claude设备画像	每请求无条件单次设备画像观测记录(a8:522 顶部 resolve 恢复)	pattern	fork\(anticorr\) unconditional device-profile observation	internal/runtime/executor/claude_executor_request.go
+
+# === v8生产优先重建:transport瞬态重试+count高水位回归修复存活锚点(本批次) ===
+# 背景:v8 send-boundary refactor(doClaudeUpstreamRequest)丢了 a8ac0c20 的瞬态代理
+#   transport 重试与 502 映射;count_tokens 本地估算路径丢了设备高水位观测+持久化。
+#   均为 a8 过 v8 挂的真回归,已恢复接线。以下 anchor 防上游同步再次静默删除。
+反关联-设备高水位	persistClaudeDeviceHighWater符号	symbol	^func \(e \*ClaudeExecutor\) persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor.go
+反关联-设备高水位	persistClaudeDeviceHighWater@execute	pattern	e\.persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor_execute.go
+反关联-设备高水位	persistClaudeDeviceHighWater@stream	pattern	e\.persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor_stream.go
+反关联-设备高水位	persistClaudeDeviceHighWater@count_tokens	pattern	e\.persistClaudeDeviceHighWater\(	internal/runtime/executor/claude_executor_tokens.go
+反关联-设备高水位	count本地估算设备观测回钉(本批恢复)	pattern	helps\.ResolveClaudeDeviceProfile\(auth, apiKey, opts\.Headers, e\.cfg\)	internal/runtime/executor/claude_executor_tokens.go
+transport-瞬态代理重试	isRetryableClaudeProxyTransportError分类器	symbol	^func isRetryableClaudeProxyTransportError\(	internal/runtime/executor/claude_transport_retry.go
+transport-瞬态代理重试	发送边界重试接线(本批恢复)	pattern	shouldRetryClaudeTransportError\(ctx, req, err, attempt\)	internal/runtime/executor/claude_executor_request.go
+transport-瞬态代理重试	刷新路径重试接线	pattern	shouldRetryClaudeTransportError\(ctx, req, err, attempt\)	internal/runtime/executor/claude_transport_retry.go
+transport-瞬态代理重试	claudeUpstreamTransportError-502映射符号	symbol	^func claudeUpstreamTransportError\(	internal/runtime/executor/claude_executor.go
+transport-瞬态代理重试	502映射接线@execute(本批恢复)	pattern	claudeUpstreamTransportError\(err\)	internal/runtime/executor/claude_executor_execute.go
+transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claudeUpstreamTransportError\(err\)	internal/runtime/executor/claude_executor_stream.go
+#
+# ── SSE 直通 invoke 修复(2026-12 v8 生产优先重建批次恢复)─────────────
+# a8 的 Claude→Claude 直通流式用 invokeRepairer 逐行发 chunk(per-line invoke-repair
+#   + cwd-restore 反关联);v8 重建改成按事件块合并再整块发,丢了逐行发送与 invoke 修复
+#   接线(claude-cli 把 tool_use 误写成 <invoke> 文本时不再结构化还原)。符号仍在
+#   claude_invoke_repair.go 但不再被 stream 调用——典型"验符号过、验接线挂"。以下
+#   anchor 同时钉符号与 @stream 直通接线,防上游同步再次静默删除。
+反关联-SSE直通invoke修复	newClaudeInvokeRepairer符号	symbol	^func newClaudeInvokeRepairer\(	internal/runtime/executor/claude_invoke_repair.go
+反关联-SSE直通invoke修复	ProcessLine符号	symbol	^func \(r \*claudeInvokeRepairer\) ProcessLine\(	internal/runtime/executor/claude_invoke_repair.go
+反关联-SSE直通invoke修复	逐行invoke修复接线@stream直通(本批恢复)	pattern	invokeRepairer\.ProcessLine\(line\)	internal/runtime/executor/claude_executor_stream.go
+反关联-SSE直通invoke修复	Flush接线@stream直通(本批恢复)	pattern	invokeRepairer\.Flush\(\)	internal/runtime/executor/claude_executor_stream.go

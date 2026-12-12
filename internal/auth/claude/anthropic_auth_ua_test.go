@@ -1,4 +1,4 @@
-package claude
+package claude_test
 
 import (
 	"context"
@@ -7,28 +7,80 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 )
 
+// This file is an EXTERNAL test package (claude_test) on purpose. It must import
+// helps to assert the Claude OAuth User-Agent floor against the serving
+// device-profile floor, but package claude is itself imported by helps at runtime
+// (helps/claude_cli_identity_seed.go -> auth/claude). An internal (package claude)
+// test that imports helps therefore forms a test-time import cycle
+// ("import cycle not allowed in test"). Running from claude_test breaks the cycle.
+//
+// The trade-off: the unexported claudeOAuthUserAgent constant and the
+// ClaudeAuth.userAgent / ClaudeAuth.httpClient fields are no longer reachable, so
+// every anti-correlation / identity assertion below is driven through the exported
+// API (NewClaudeAuthWithHTTPClient / WithUserAgent / RefreshTokens) and the real
+// outbound User-Agent captured on the wire. No UA-suffix / version / identity
+// assertion is weakened; they are re-sourced from the exported surface instead of
+// package internals.
+
+// roundTripFunc is a local http.RoundTripper adapter for the capturing transports
+// below. It is duplicated here (not shared with the package claude internal
+// roundTripFunc) because this is a different package.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// oauthFloorUserAgent reconstructs the deliberately duplicated Claude OAuth floor
+// User-Agent from the exported device-profile floor, mirroring exactly how the
+// claude package builds its internal claudeOAuthUserAgent constant:
+// "claude-cli/" + <device-profile floor version> + " (external, cli)". Asserting
+// the wire User-Agent against this reconstruction keeps the two floors in lockstep
+// without reaching the unexported constant.
+func oauthFloorUserAgent() string {
+	return "claude-cli/" + helps.DefaultClaudeVersion(nil) + " (external, cli)"
+}
+
+// newCapturingClaudeAuth builds a ClaudeAuth whose refresh transport records the
+// outbound User-Agent into *captured and returns a canned success response.
+func newCapturingClaudeAuth(captured *string) *claude.ClaudeAuth {
+	return claude.NewClaudeAuthWithHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			*captured = req.Header.Get("User-Agent")
+			return okClaudeRefreshResponse(req, "ua-cap-access", "ua-cap-refresh"), nil
+		}),
+	})
+}
+
 // TestClaudeOAuthUserAgentMatchesDeviceProfileFloor is the anti-drift guard for
-// the deliberately duplicated Claude floor User-Agent. claudeOAuthUserAgent is a
-// local copy of the serving device-profile floor
-// (helps.defaultClaudeFingerprintUserAgent), duplicated only because importing the
-// executor package here would create an import cycle. This test crosses that
-// boundary from the safe direction (package claude already imports helps) and fails
-// if the two floors ever diverge — e.g. the device-profile floor is modernized but
-// the OAuth refresh/token path is left emitting a stale version.
+// the deliberately duplicated Claude floor User-Agent. A freshly constructed
+// ClaudeAuth defaults its OAuth User-Agent to the internal claudeOAuthUserAgent
+// floor, so the wire User-Agent of a refresh IS exactly that floor. This test
+// crosses the helps<->auth/claude boundary from the safe direction and fails if
+// the OAuth floor ever diverges from the serving device-profile floor — e.g. the
+// device-profile floor is modernized but the OAuth refresh/token path is left
+// emitting a stale version.
 func TestClaudeOAuthUserAgentMatchesDeviceProfileFloor(t *testing.T) {
-	got, ok := helps.ClaudeVersionFromUserAgent(claudeOAuthUserAgent)
+	var captured string
+	auth := newCapturingClaudeAuth(&captured)
+	if _, err := auth.RefreshTokens(context.Background(), "ua-floor-refresh-token"); err != nil {
+		t.Fatalf("refresh tokens: %v", err)
+	}
+
+	got, ok := helps.ClaudeVersionFromUserAgent(captured)
 	if !ok {
-		t.Fatalf("claudeOAuthUserAgent %q does not parse as a claude-cli User-Agent", claudeOAuthUserAgent)
+		t.Fatalf("outbound OAuth User-Agent %q does not parse as a claude-cli User-Agent", captured)
 	}
 	want := helps.DefaultClaudeVersion(nil)
 	if got != want {
-		t.Fatalf("claudeOAuthUserAgent version = %q, device-profile floor version = %q; keep the two floors in lockstep", got, want)
+		t.Fatalf("outbound OAuth User-Agent version = %q, device-profile floor version = %q; keep the two floors in lockstep", got, want)
 	}
-	if wantUA := "claude-cli/" + want + " (external, cli)"; claudeOAuthUserAgent != wantUA {
-		t.Fatalf("claudeOAuthUserAgent = %q, want %q (reconstructed from the device-profile floor)", claudeOAuthUserAgent, wantUA)
+	if wantUA := oauthFloorUserAgent(); captured != wantUA {
+		t.Fatalf("outbound OAuth User-Agent = %q, want %q (reconstructed from the device-profile floor)", captured, wantUA)
 	}
 }
 
@@ -40,12 +92,7 @@ func TestClaudeOAuthUserAgentMatchesDeviceProfileFloor(t *testing.T) {
 // floor so egress never falls back to the Go stdlib default.
 func TestNewClaudeAuthWithHTTPClientDefaultsToOAuthFloorUserAgent(t *testing.T) {
 	var captured string
-	auth := NewClaudeAuthWithHTTPClient(&http.Client{
-		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			captured = req.Header.Get("User-Agent")
-			return okClaudeRefreshResponse(req, "floor-access", "floor-refresh"), nil
-		}),
-	})
+	auth := newCapturingClaudeAuth(&captured)
 
 	if _, err := auth.RefreshTokens(context.Background(), "ua-floor-refresh-token"); err != nil {
 		t.Fatalf("refresh tokens: %v", err)
@@ -57,8 +104,8 @@ func TestNewClaudeAuthWithHTTPClientDefaultsToOAuthFloorUserAgent(t *testing.T) 
 	if captured == "Go-http-client/1.1" {
 		t.Fatalf("outbound User-Agent regressed to the Go net/http default: %q", captured)
 	}
-	if captured != claudeOAuthUserAgent {
-		t.Fatalf("outbound User-Agent = %q, want the OAuth floor %q", captured, claudeOAuthUserAgent)
+	if want := oauthFloorUserAgent(); captured != want {
+		t.Fatalf("outbound User-Agent = %q, want the OAuth floor %q", captured, want)
 	}
 }
 
@@ -69,12 +116,7 @@ func TestClaudeAuthWithUserAgentOverridesFloor(t *testing.T) {
 	const highWaterUA = "claude-cli/2.1.209 (external, cli)"
 
 	var captured string
-	auth := NewClaudeAuthWithHTTPClient(&http.Client{
-		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			captured = req.Header.Get("User-Agent")
-			return okClaudeRefreshResponse(req, "hw-access", "hw-refresh"), nil
-		}),
-	}).WithUserAgent(highWaterUA)
+	auth := newCapturingClaudeAuth(&captured).WithUserAgent(highWaterUA)
 
 	if _, err := auth.RefreshTokens(context.Background(), "ua-highwater-refresh-token"); err != nil {
 		t.Fatalf("refresh tokens: %v", err)
@@ -85,47 +127,33 @@ func TestClaudeAuthWithUserAgentOverridesFloor(t *testing.T) {
 	}
 }
 
-// TestClaudeAuthWithUserAgentEmptyDoesNotOverrideFloor verifies that an
-// empty (or whitespace-only) argument to WithUserAgent leaves the existing
-// User-Agent value untouched, so callers that read a missing/blank
-// high-water User-Agent can call WithUserAgent unconditionally without
-// risking a downgrade to an empty User-Agent header.
+// TestClaudeAuthWithUserAgentEmptyDoesNotOverrideFloor verifies that an empty (or
+// whitespace-only) argument to WithUserAgent leaves the existing User-Agent (the
+// claudeOAuthUserAgent floor) untouched, so callers that read a missing/blank
+// high-water User-Agent can call WithUserAgent unconditionally without risking a
+// downgrade to an empty / Go-default User-Agent. Verified at the wire level
+// because the unexported userAgent field is not reachable from the external test
+// package.
 func TestClaudeAuthWithUserAgentEmptyDoesNotOverrideFloor(t *testing.T) {
-	auth := NewClaudeAuthWithHTTPClient(&http.Client{})
+	wantFloor := oauthFloorUserAgent()
 
-	if got := auth.userAgent; got != claudeOAuthUserAgent {
-		t.Fatalf("precondition failed: userAgent = %q, want floor %q", got, claudeOAuthUserAgent)
-	}
-
-	auth.WithUserAgent("")
-	if got := auth.userAgent; got != claudeOAuthUserAgent {
-		t.Fatalf("WithUserAgent(\"\") overrode the floor: userAgent = %q, want %q", got, claudeOAuthUserAgent)
-	}
-
-	auth.WithUserAgent("   ")
-	if got := auth.userAgent; got != claudeOAuthUserAgent {
-		t.Fatalf("WithUserAgent(\"   \") overrode the floor: userAgent = %q, want %q", got, claudeOAuthUserAgent)
-	}
-
-	// Also verify at the wire level for good measure.
-	var captured string
-	auth = auth.WithUserAgent("")
-	auth.httpClient = &http.Client{
-		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			captured = req.Header.Get("User-Agent")
-			return okClaudeRefreshResponse(req, "blank-access", "blank-refresh"), nil
-		}),
-	}
-	if _, err := auth.RefreshTokens(context.Background(), "ua-blank-refresh-token"); err != nil {
-		t.Fatalf("refresh tokens: %v", err)
-	}
-	if captured != claudeOAuthUserAgent {
-		t.Fatalf("outbound User-Agent = %q, want floor %q to survive an empty WithUserAgent call", captured, claudeOAuthUserAgent)
+	for _, arg := range []string{"", "   "} {
+		var captured string
+		auth := newCapturingClaudeAuth(&captured).WithUserAgent(arg)
+		if _, err := auth.RefreshTokens(context.Background(), "ua-blank-refresh-token"); err != nil {
+			t.Fatalf("refresh tokens after WithUserAgent(%q): %v", arg, err)
+		}
+		if captured == "" {
+			t.Fatalf("WithUserAgent(%q) left an empty outbound User-Agent", arg)
+		}
+		if captured != wantFloor {
+			t.Fatalf("WithUserAgent(%q) overrode the floor: outbound User-Agent = %q, want %q", arg, captured, wantFloor)
+		}
 	}
 }
 
-// okClaudeRefreshResponse builds a minimal successful token-refresh HTTP
-// response for the capturing RoundTripper tests above.
+// okClaudeRefreshResponse builds a minimal successful token-refresh HTTP response
+// for the capturing RoundTripper tests above.
 func okClaudeRefreshResponse(req *http.Request, accessToken, refreshToken string) *http.Response {
 	body := `{
 		"access_token":"` + accessToken + `",

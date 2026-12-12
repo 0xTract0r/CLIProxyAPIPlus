@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 const dangerousDirectHeaderName = "Anthropic-Dangerous-Direct-Browser-Access"
@@ -59,7 +59,7 @@ func TestApplyClaudeHeaders_DangerousDirect_OAuthGatedByReplayFlag(t *testing.T)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			req := newClaudeHeaderTestRequest(t, http.Header{})
-			applyClaudeHeaders(req, tc.auth, tc.key, false, nil, tc.cfg)
+			applyClaudeHeaders(req, tc.auth, tc.key, false, nil, nil, tc.cfg, nil, false)
 			got := req.Header.Get(dangerousDirectHeaderName) == "true"
 			if got != tc.want {
 				t.Fatalf("dangerous-direct present = %v, want %v (headers: %v)",

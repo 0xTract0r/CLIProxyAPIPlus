@@ -8,8 +8,9 @@ import (
 	"strings"
 	"time"
 
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
 
 const warmupServingCapacity = 4096
@@ -251,6 +252,35 @@ func (s *AdaptiveSelector) pickWithWarmupServing(ctx context.Context, provider, 
 	headerRoot := sessionHeaderValue(opts.Headers, "X-Claude-Code-Session-Id")
 	if headerRoot != "" && (primaryID == "" || strings.HasPrefix(primaryID, "msg:") || strings.HasPrefix(primaryID, "derived:")) {
 		primaryID, fallbackID = "claude:"+headerRoot, ""
+	}
+	// The session extractor folds the agent id into the primary session id
+	// ("claude:<sid>:agent:<agent>"), but warmup parent-key derivation and the
+	// identityConflict guard must stay agent-blind so a child still reserves a cold
+	// warmup account instead of inheriting the parent's mature one. The agent is
+	// re-attached out of band via warmupChildKey(primaryID, agentID) below.
+	if agentID != "" && headerRoot != "" && primaryID == "claude:"+headerRoot+":agent:"+agentID {
+		primaryID = "claude:" + headerRoot
+	}
+	// The merged header-first session derivation (upstream 5755d00b1, via
+	// ExtractSessionInfo) collapses a body-vs-header root disagreement onto the
+	// header root, which silently defeats the fork identityConflict guard
+	// (#110 140e487ef / #113 816bd0214): a warming subagent whose body session root
+	// (metadata.user_id.session_id) diverges from its X-Claude-Code-Session-Id header
+	// is a suspicious/inconsistent signal, so the guard keeps it conservatively
+	// parent-affine on the already-known (parent) account rather than letting it draw
+	// a fresh cold warming reserve (fresh suppressed, pacingReliable=false). That stops
+	// forged or churned inconsistent signals from burning the cold warming pool; only
+	// consistent signals (body == header) reserve a cold warming account. Folding the
+	// disagreement onto the header root makes identityConflict always false, which
+	// defeats the guard and wrongly lets a divergent child grab a cold reserve. When
+	// such a child carries a body-derived root that disagrees with the header root,
+	// bias the warmup primaryID back to the body root so identityConflict fires exactly
+	// as it did at production baseline a8ac0c20. This only rewrites the warmup reserve
+	// derivation; selector.go's header-first folding and fallbackID are left untouched.
+	if agentID != "" && headerRoot != "" {
+		if bodyRoot := cliproxysession.ClaudeMetadataSessionID(opts.OriginalRequest); bodyRoot != "" && bodyRoot != headerRoot {
+			primaryID = "claude:" + bodyRoot
+		}
 	}
 	identityConflict := headerRoot != "" && primaryID != "claude:"+headerRoot
 	if !s.sessionAffinity || s.cache == nil || primaryID == "" {

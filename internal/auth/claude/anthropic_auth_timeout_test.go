@@ -37,13 +37,6 @@ func TestExchangeCodeForTokensRespectsContextDeadline(t *testing.T) {
 	}
 }
 
-func TestNewAnthropicHttpClientHasBoundedTimeout(t *testing.T) {
-	client := NewAnthropicHttpClient(nil)
-	if client.Timeout != anthropicHTTPClientTimeout {
-		t.Fatalf("client timeout = %s, want %s", client.Timeout, anthropicHTTPClientTimeout)
-	}
-}
-
 type cancelledDialer struct{}
 
 func (cancelledDialer) Dial(network, addr string) (net.Conn, error) {

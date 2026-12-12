@@ -9,11 +9,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/google/uuid"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // syntheticDeviceSaltFileName is the file under the auth directory that holds the
@@ -244,9 +244,15 @@ func InjectAccountDeviceIDWithOptions(payload []byte, authDir string, auth *clip
 
 	// Missing metadata.user_id (when fabrication is allowed) or an unexpected value
 	// (legacy flat string / object): set a synthetic JSON string. account_uuid stays
-	// empty per the device-id design; the session_id is regenerated since the prior
-	// value (if any) is not reusable here.
-	synthetic := buildSyntheticUserID(deviceID, "", uuid.New().String())
+	// empty per the device-id design; the session_id is taken from the stable
+	// per-apiKey cache (CachedSessionID), NOT a fresh random UUID, so a fabricated
+	// body session matches the X-Claude-Code-Session-Id header this request emits
+	// (the header path resolves the same cached session). A fresh random here diverged
+	// from the header session — the two-sessions anti-correlation tell a real
+	// claude-code client never produces (its body user_id session and header session
+	// are identical). An unexpected-object/legacy value had no reusable session, and an
+	// empty apiKey falls back to a random UUID inside CachedSessionID.
+	synthetic := buildSyntheticUserID(deviceID, "", CachedSessionID(apiKey))
 	if synthetic == "" {
 		return payload
 	}
@@ -255,4 +261,64 @@ func InjectAccountDeviceIDWithOptions(payload []byte, authDir string, auth *clip
 		return payload
 	}
 	return updated
+}
+
+// InjectAccountDeviceIDDoc is the ojson.Doc-native equivalent of
+// InjectAccountDeviceIDWithOptions. The executor cloaking path already carries a
+// parsed ojson.Doc, so this variant rewrites device_id in place without a
+// []byte round-trip on every serving request. It upholds the same contract: only
+// the device_id inside metadata.user_id is rewritten, metadata.user_id stays a
+// JSON *string* whose content is JSON (an object form 400s at Anthropic), and any
+// mutation failure is a safe no-op so a request is never rejected. See
+// InjectAccountDeviceIDWithOptions for the full behavior rationale.
+//
+// It returns whether it wrote metadata.user_id, so a caller that short-circuits on
+// a non-cloak path (the []byte applyCloaking wrapper returns the original payload
+// unless the doc changed) can report the mutation and emit the rewritten body.
+func InjectAccountDeviceIDDoc(doc *ojson.Doc, authDir string, auth *cliproxyauth.Auth, apiKey string, fabricateIfMissing bool) bool {
+	if doc == nil {
+		return false
+	}
+
+	deviceID := SyntheticDeviceID(authDir, auth, apiKey)
+
+	userID := doc.Get("metadata.user_id")
+	if userID.Exists() && userID.Type == ojson.String {
+		// The wire value is a string whose content is expected to be JSON text such
+		// as {"device_id":...,"account_uuid":...,"session_id":...}. Parse the inner
+		// JSON, swap device_id only, then write the re-serialized JSON back as a
+		// string value (doc.Set with a Go string quotes/escapes it).
+		inner := userID.String()
+		if gjson.Valid(inner) && gjson.Get(inner, "device_id").Exists() {
+			rewritten, err := sjson.Set(inner, "device_id", deviceID)
+			if err != nil {
+				return false
+			}
+			return doc.Set("metadata.user_id", rewritten) == nil
+		}
+		// A string that is not the expected JSON shape (legacy flat string): fall
+		// through to replace it wholesale with a synthetic JSON string.
+	}
+
+	// metadata.user_id is missing or not a parseable JSON string.
+	if !userID.Exists() && !fabricateIfMissing {
+		// Do not fabricate metadata.user_id: passing through keeps our request shape
+		// identical to a real client that omitted the field.
+		return false
+	}
+
+	// Fabricate a synthetic metadata.user_id. The session_id comes from the stable
+	// per-apiKey cache (CachedSessionID), not a fresh random UUID, so this fabricated
+	// body session matches the X-Claude-Code-Session-Id header the same request emits
+	// (the header path resolves the identical cached session). A fresh random UUID here
+	// produced a body session that never matched the header session — the two-sessions
+	// anti-correlation tell real claude-code never emits. injectFakeUserIDDoc runs after
+	// this and preserves an existing valid user_id, so fabricating the right session
+	// here is what actually egresses. An empty apiKey falls back to a random UUID inside
+	// CachedSessionID.
+	synthetic := buildSyntheticUserID(deviceID, "", CachedSessionID(apiKey))
+	if synthetic == "" {
+		return false
+	}
+	return doc.Set("metadata.user_id", synthetic) == nil
 }

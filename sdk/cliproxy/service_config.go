@@ -5,12 +5,43 @@ import (
 	"strings"
 	"time"
 
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/watcher/synthesizer"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	log "github.com/sirupsen/logrus"
 )
+
+func (s *Service) currentConfig() *config.Config {
+	if s == nil {
+		return nil
+	}
+	s.cfgMu.RLock()
+	cfg := s.cfg
+	s.cfgMu.RUnlock()
+	return cfg
+}
+
+func (s *Service) currentWatcher() *WatcherWrapper {
+	if s == nil {
+		return nil
+	}
+	s.cfgMu.RLock()
+	w := s.watcher
+	s.cfgMu.RUnlock()
+	return w
+}
+
+func (s *Service) setWatcher(w *WatcherWrapper) {
+	if s == nil {
+		return
+	}
+	s.cfgMu.Lock()
+	s.watcher = w
+	s.cfgMu.Unlock()
+}
 
 func (s *Service) applyConfigUpdate(newCfg *config.Config) {
 	s.applyConfigUpdateWithAuthSynthesis(context.Background(), newCfg, true)
@@ -26,9 +57,12 @@ type configCommit struct {
 }
 
 type routingRuntimeState struct {
-	strategy           string
-	sessionAffinity    bool
-	sessionAffinityTTL time.Duration
+	// MERGE-DECISION: keep-both — union fork accountScheduling + 上游 sessionAffinitySubagents/RebindOn 字段
+	strategy                 string
+	sessionAffinity          bool
+	sessionAffinityTTL       time.Duration
+	sessionAffinitySubagents bool
+	sessionAffinityRebindOn  string
 
 	// accountScheduling is the AccountSchedulingConfig snapshot captured for
 	// this commit (openspec/changes/add-adaptive-account-scheduling). It only
@@ -49,22 +83,30 @@ type routingRuntimeState struct {
 // accountScheduling field doc for why that field is intentionally excluded
 // from this comparison.
 func (a routingRuntimeState) selectorShapeEqual(b routingRuntimeState) bool {
+	// MERGE-DECISION: 会话亲和 wiring 比较纳入上游 sessionAffinitySubagents/RebindOn，仍排除 accountScheduling(live 重读)
 	return a.strategy == b.strategy &&
 		a.sessionAffinity == b.sessionAffinity &&
-		a.sessionAffinityTTL == b.sessionAffinityTTL
+		a.sessionAffinityTTL == b.sessionAffinityTTL &&
+		a.sessionAffinitySubagents == b.sessionAffinitySubagents &&
+		a.sessionAffinityRebindOn == b.sessionAffinityRebindOn
 }
 
 func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 	state := routingRuntimeState{
-		strategy:           "round-robin",
-		sessionAffinityTTL: time.Hour,
-		accountScheduling:  internalconfig.DefaultAccountSchedulingConfig(),
+		// MERGE-DECISION: keep-both — fork accountScheduling 默认 + 上游会话亲和默认
+		strategy:                 "round-robin",
+		sessionAffinityTTL:       time.Hour,
+		accountScheduling:        internalconfig.DefaultAccountSchedulingConfig(),
+		sessionAffinitySubagents: true,
+		sessionAffinityRebindOn:  coreauth.SessionAffinityRebindOnAny,
 	}
 	if cfg == nil {
 		return state
 	}
 
 	switch strings.ToLower(strings.TrimSpace(cfg.Routing.Strategy)) {
+	case "weighted-round-robin", "weightedroundrobin", "wrr":
+		state.strategy = "weighted-round-robin"
 	case "fill-first", "fillfirst", "ff":
 		state.strategy = "fill-first"
 	case internalconfig.RoutingStrategyAdaptive:
@@ -78,14 +120,29 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 	state.sessionAffinity = cfg.Routing.ClaudeCodeSessionAffinity || cfg.Routing.SessionAffinity
 	if ttl := strings.TrimSpace(cfg.Routing.SessionAffinityTTL); ttl != "" {
 		if parsed, errParse := time.ParseDuration(ttl); errParse == nil && parsed > 0 {
+			if parsed < time.Second {
+				parsed = time.Second
+			}
 			state.sessionAffinityTTL = parsed
 		}
 	}
+	// MERGE-DECISION: keep-both — fork accountScheduling 快照 + 上游会话亲和 subagents/rebindOn 解析
 	// internal/config/account_scheduling.go's DefaultAccountSchedulingConfig
 	// is already merged into cfg.AccountScheduling by every config-load path
 	// (config_load.go / parse.go) before YAML unmarshal, so this is always a
 	// fully-defaulted snapshot, never a caller-constructed zero value.
 	state.accountScheduling = cfg.AccountScheduling
+	if state.sessionAffinity && cfg.Routing.SessionAffinitySubagents != nil {
+		state.sessionAffinitySubagents = *cfg.Routing.SessionAffinitySubagents
+	}
+	if state.sessionAffinity {
+		switch strings.ToLower(strings.TrimSpace(cfg.Routing.SessionAffinityRebindOn)) {
+		case coreauth.SessionAffinityRebindOnQuota:
+			state.sessionAffinityRebindOn = coreauth.SessionAffinityRebindOnQuota
+		case coreauth.SessionAffinityRebindOnNever:
+			state.sessionAffinityRebindOn = coreauth.SessionAffinityRebindOnNever
+		}
+	}
 	return state
 }
 
@@ -98,6 +155,7 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 // re-reads AccountSchedulingConfig on every Pick without ever needing to be
 // rebuilt.
 func newRoutingSelector(state routingRuntimeState) coreauth.Selector {
+	// MERGE-DECISION: 保 fork newRoutingSelectorWithLiveScheduling(adaptive 实时调度接线)，弃上游 newRoutingSelectorWithExisting（其唯一调用点在下方 SetSelector，一并取 fork）
 	return newRoutingSelectorWithLiveScheduling(state, nil)
 }
 
@@ -118,9 +176,16 @@ func newRoutingSelector(state routingRuntimeState) coreauth.Selector {
 // session-affinity-wrapping code below it.
 func newRoutingSelectorWithLiveScheduling(state routingRuntimeState, live func() internalconfig.AccountSchedulingConfig) coreauth.Selector {
 	var selector coreauth.Selector
-	if state.strategy == "fill-first" {
+	switch state.strategy {
+	case "weighted-round-robin":
+		// The fork drops upstream's newRoutingSelectorWithExisting variant, so
+		// this function is never handed a prior selector to reuse (both callers
+		// pass only state/live). Cursor continuity is preserved instead by
+		// selectorShapeEqual avoiding a rebuild when the strategy is unchanged.
+		selector = &coreauth.WeightedRoundRobinSelector{}
+	case "fill-first":
 		selector = &coreauth.FillFirstSelector{}
-	} else {
+	default:
 		selector = &coreauth.RoundRobinSelector{}
 	}
 	if state.strategy == internalconfig.RoutingStrategyAdaptive {
@@ -143,9 +208,12 @@ func newRoutingSelectorWithLiveScheduling(state routingRuntimeState, live func()
 		}, opts...)
 	}
 	if state.sessionAffinity {
+		subagents := state.sessionAffinitySubagents
 		selector = coreauth.NewSessionAffinitySelectorWithConfig(coreauth.SessionAffinityConfig{
-			Fallback: selector,
-			TTL:      state.sessionAffinityTTL,
+			Fallback:         selector,
+			TTL:              state.sessionAffinityTTL,
+			SubagentAffinity: &subagents,
+			RebindOn:         state.sessionAffinityRebindOn,
 		})
 	}
 	return selector
@@ -182,7 +250,8 @@ func (s *Service) applyConfigUpdateWithAuthSynthesis(ctx context.Context, newCfg
 }
 
 // commitConfigUpdate applies only in-memory configuration state. Runtime work that
-// may block on plugins, models, storage, or networking is deliberately deferred.
+// may block on plugins, storage, or networking is deliberately deferred. Catalog
+// source generations change here so an older commit cannot restart stale readers.
 func (s *Service) commitConfigUpdate(newCfg *config.Config) configCommit {
 	if s == nil {
 		return configCommit{}
@@ -199,11 +268,24 @@ func (s *Service) commitConfigUpdate(newCfg *config.Config) configCommit {
 	if newCfg == nil {
 		return configCommit{}
 	}
+	if errValidate := newCfg.ValidateCredentialWeights(); errValidate != nil {
+		log.WithError(errValidate).Warn("rejected config update with invalid credential weights")
+		return configCommit{}
+	}
 
+	if errValidate := newCfg.Models.Validate(); errValidate != nil {
+		log.WithError(errValidate).Warn("rejected invalid model catalog sources")
+		return configCommit{}
+	}
+	// Clone before assigning the generation: callers may still hold the input snapshot.
+	newCfg = newCfg.CloneForRuntime()
+	helps.AdvanceProxyPoolGeneration(s.proxyPoolPublisher, newCfg)
 	s.cfgMu.Lock()
 	s.cfg = newCfg
 	s.cfgMu.Unlock()
+	s.cancelStaleAntigravityProbes("")
 	s.configSequence++
+	registry.UpdateModelCatalogSources(newCfg.Models, newCfg.Home.Enabled)
 	return configCommit{cfg: newCfg, sequence: s.configSequence}
 }
 
@@ -242,6 +324,10 @@ func (s *Service) applyConfigRuntime(ctx context.Context, commit configCommit, s
 	}
 	if !s.applyPprofConfigContext(ctx, cfg) {
 		return false
+	}
+	s.applyDiscoveryConfigContext(ctx, cfg)
+	if s.kvStoreManaged.Load() {
+		s.applyKVStoreConfig(cfg)
 	}
 	if errContext := ctx.Err(); errContext != nil {
 		return false
@@ -285,6 +371,9 @@ func (s *Service) applyConfigRuntime(ctx context.Context, commit configCommit, s
 		return false
 	}
 	s.syncPluginModelRuntime(registrationCtx)
+	if ctx.Err() == nil && s.hooks.OnConfigApplied != nil {
+		s.hooks.OnConfigApplied(s, cfg)
+	}
 	return ctx.Err() == nil
 }
 
@@ -299,6 +388,7 @@ func (s *Service) applyManagerConfig(ctx context.Context, commit configCommit) b
 		return false
 	}
 	routingState := normalizedRoutingRuntimeState(commit.cfg)
+	// MERGE-DECISION: 保 fork — selectorShapeEqual（routingRuntimeState 含 slice 不可 != 比较）+ newRoutingSelectorWithLiveScheduling 实时调度接线
 	if s.appliedRoutingState == nil || !s.appliedRoutingState.selectorShapeEqual(routingState) {
 		s.coreManager.SetSelector(newRoutingSelectorWithLiveScheduling(routingState, s.liveAccountSchedulingConfig))
 		s.appliedRoutingState = &routingState
@@ -326,10 +416,11 @@ func (s *Service) updateServerClientsContext(ctx context.Context, cfg *config.Co
 }
 
 func (s *Service) reloadConfigFromWatcher() bool {
-	if s == nil || s.watcher == nil {
+	w := s.currentWatcher()
+	if w == nil {
 		return false
 	}
-	return s.watcher.ReloadConfigIfChanged()
+	return w.ReloadConfigIfChanged()
 }
 
 func (s *Service) registerConfigAPIKeyAuths(ctx context.Context, cfg *config.Config) {
@@ -385,8 +476,9 @@ func forceHomeRuntimeConfig(cfg *config.Config) {
 	cfg.UsageStatisticsEnabled = true
 	cfg.DisableCooling = true
 	cfg.SaveCooldownStatus = false
-	cfg.WebsocketAuth = false
+	cfg.WebsocketAuth = true
 	cfg.RemoteManagement.AllowRemote = false
 	cfg.RemoteManagement.DisableControlPanel = true
 	cfg.Plugins.StoreAuth = nil
+	cfg.KVStore.Disabled = true
 }

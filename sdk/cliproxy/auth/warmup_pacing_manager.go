@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/util"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -245,6 +245,20 @@ func (m *Manager) finishPacingHistory(ctx context.Context, txn *pacingHistoryTra
 	m.refreshWarmupPacingLocked()
 }
 
+// abortPacingHistory 中止一个 pacing 事务：仅释放 beginPacingHistory 取得的
+// pacingMu，不记录任何 legacy pacing 历史（RecordLegacy）、也不触发
+// refreshWarmupPacingLocked。用于 markWarmupResultOnce 中采自上游的
+// isStaleExecutionResult 早返回分支：stale 结果来自被取代的凭据版本、应被忽略，
+// 记录它的 pacing 窗口增量会污染真实 pacing 业务语义；此处只需把锁还回去。
+// 语义上与 finishPacingHistory 在 pacer==nil / gate==nil 时的"仅解锁、不落账"
+// 早返回路径一致。txn 为 nil 时表示未持有锁（纯防御），直接返回。
+func (m *Manager) abortPacingHistory(txn *pacingHistoryTransaction) {
+	if txn == nil {
+		return
+	}
+	m.pacingMu.Unlock()
+}
+
 func (m *Manager) persistCurrentPacingAuth(ctx context.Context, id string) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -254,7 +268,11 @@ func (m *Manager) persistCurrentPacingAuth(ctx context.Context, id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if a := m.auths[id]; a != nil {
-		_ = m.persist(context.WithoutCancel(ctx), a)
+		// persist re-acquires m.mu (RLock to read m.store); sync.RWMutex is
+		// non-reentrant, so a caller holding m.mu.Lock() must go through
+		// persistLocked, which releases m.mu across the store I/O and merges the
+		// delta back instead of self-deadlocking.
+		_ = m.persistLocked(context.WithoutCancel(ctx), a)
 	}
 }
 

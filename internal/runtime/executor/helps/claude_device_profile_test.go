@@ -4,8 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	// MERGE-DECISION: 丢上游 home-KV 测试后，context/errors/net/http/MoeForge-json/homekv 不再使用，移除以保编译。
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // TestResolveClaudeDeviceProfile_OnlineRegistryNeverExceedsRealObservation
@@ -52,29 +53,29 @@ func TestResolveClaudeDeviceProfile_OnlineRegistryNeverExceedsRealObservation(t 
 		ID:       "claude-zero-observation-auth",
 		Provider: "claude",
 	}, "", nil, cfg)
-	if got := zeroObs.VersionString(); got != "2.1.211" {
-		t.Fatalf("zero-observation version = %q, want static floor 2.1.211 (npm must not be a ceiling)", got)
+	if got := zeroObs.VersionString(); got != "2.1.321" {
+		t.Fatalf("zero-observation version = %q, want static floor 2.1.321 (npm must not be a ceiling)", got)
 	}
-	if got := zeroObs.UserAgent; !strings.Contains(got, "claude-cli/2.1.211") {
+	if got := zeroObs.UserAgent; !strings.Contains(got, "claude-cli/2.1.321") {
 		t.Fatalf("zero-observation UserAgent = %q, want static floor, not npm latest", got)
 	}
 
 	// Now observe a real first-party client above the floor but below npm latest on
 	// a different account; npm must be capped to that real observed high-water
-	// (2.1.220), never lifted to npm latest 2.9.9.
+	// (2.1.330, rebased above the 2.1.321 floor), never lifted to npm latest 2.9.9.
 	_ = ResolveClaudeDeviceProfile(&cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-real-client-auth",
 		Provider: "claude",
 	}, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.220 (external, cli)"},
+		"User-Agent": {"claude-cli/2.1.330 (external, cli)"},
 	}, cfg)
 
 	cappedFallback := ResolveClaudeDeviceProfile(&cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-zero-observation-auth",
 		Provider: "claude",
 	}, "", nil, cfg)
-	if got := cappedFallback.VersionString(); got != "2.1.220" {
-		t.Fatalf("fallback version = %q, want global observed high-water 2.1.220 (npm capped to real)", got)
+	if got := cappedFallback.VersionString(); got != "2.1.330" {
+		t.Fatalf("fallback version = %q, want global observed high-water 2.1.330 (npm capped to real)", got)
 	}
 	// Platform/software fingerprint stays pinned to the static baseline.
 	if got := cappedFallback.OS; got != defaultClaudeFingerprintOS {
@@ -85,6 +86,13 @@ func TestResolveClaudeDeviceProfile_OnlineRegistryNeverExceedsRealObservation(t 
 	}
 }
 
+// MERGE-DECISION: 取 fork 侧测试；丢上游侧新增（claudeDeviceHeaders 辅助 + resolveClaudeDeviceProfileLocal 测试
+// + home-KV 测试），因为它们依赖已丢弃的 home-KV 后端与合并树中未定义的符号
+// （resolveClaudeDeviceProfileLocal / fakeClaudeDeviceProfileKVClient / claudeDeviceProfileKVValue /
+// claudeDeviceProfileLockTTL / mustClaudeDeviceProfileJSON），无法编译。
+// MERGE-REVIEW: 本文件版本 fixture 仍为 2.1.2xx floor 时代（floor 曾为 2.1.211）；版本三元组已改取上游 2.1.321。
+// 配合 fork 的 floor-up 逻辑，低于 2.1.321 的观测会被 floor-up，故多处断言运行时会失败，需用
+// `go test ./internal/runtime/executor/helps/ -run TestResolveClaudeDeviceProfile` 驱动做 fixture rebase 到 2.1.32x+。
 func TestResolveClaudeDeviceProfile_PrefersObservedClaudeCLIOverNewerOnlineFallback(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	resetManagedHeaderOnlineProfileCacheForTests()
@@ -95,7 +103,7 @@ func TestResolveClaudeDeviceProfile_PrefersObservedClaudeCLIOverNewerOnlineFallb
 			return managedHeaderOnlineVersion{}, false
 		}
 		return managedHeaderOnlineVersion{
-			Version: "2.1.264",
+			Version: "2.1.364",
 			ManagedHeaderProfileSource: ManagedHeaderProfileSource{
 				Source:       managedHeaderProfileSourceNPM,
 				SourceURL:    claudeCodeNPMURL,
@@ -110,13 +118,14 @@ func TestResolveClaudeDeviceProfile_PrefersObservedClaudeCLIOverNewerOnlineFallb
 		resetManagedHeaderOnlineProfileCacheForTests()
 	})
 
-	// Observed real client (2.1.262) is above the floor but below npm latest
-	// (2.1.264); the observed version must be preferred over the newer online value.
+	// Observed real client (2.1.362, rebased above the 2.1.321 floor) is above the
+	// floor but below npm latest (2.1.364); the observed version must be preferred
+	// over the newer online value.
 	profile := ResolveClaudeDeviceProfile(&cliproxyauth.Auth{ProxyURL: "direct",
 		ID:       "claude-observed-auth",
 		Provider: "claude",
 	}, "", map[string][]string{
-		"User-Agent":                  {"claude-cli/2.1.262 (external, cli)"},
+		"User-Agent":                  {"claude-cli/2.1.362 (external, cli)"},
 		"X-Stainless-Package-Version": {"0.80.0"},
 		"X-Stainless-Runtime-Version": {"v24.5.0"},
 		"X-Stainless-Os":              {"Linux"},
@@ -127,7 +136,7 @@ func TestResolveClaudeDeviceProfile_PrefersObservedClaudeCLIOverNewerOnlineFallb
 		},
 	})
 
-	if got := profile.UserAgent; got != "claude-cli/2.1.262 (external, cli)" {
+	if got := profile.UserAgent; got != "claude-cli/2.1.362 (external, cli)" {
 		t.Fatalf("UserAgent = %q, want observed local Claude CLI version", got)
 	}
 	if got := profile.PackageVersion; got != "0.80.0" {
@@ -351,10 +360,10 @@ func TestClaudeDeviceProfileObservations_GlobalFallbackForUnidentifiedAuth(t *te
 }
 
 // TestResolveClaudeDeviceProfile_HighWaterCapsToObservedNotNpm covers requirement
-// ⑥ plan A case (a): an account whose only real observation is claude-cli/2.1.293
-// has a high-water of exactly 2.1.293. Even with online-update enabled and npm
-// latest ahead (2.5.0), the cached high-water must NOT be inflated past the real
-// observed value on subsequent requests.
+// ⑥ plan A case (a): an account whose only real observation is claude-cli/2.1.393
+// (rebased above the 2.1.321 floor) has a high-water of exactly 2.1.393. Even with
+// online-update enabled and npm latest ahead (2.5.0), the cached high-water must
+// NOT be inflated past the real observed value on subsequent requests.
 func TestResolveClaudeDeviceProfile_HighWaterCapsToObservedNotNpm(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	resetManagedHeaderOnlineProfileCacheForTests()
@@ -383,28 +392,28 @@ func TestResolveClaudeDeviceProfile_HighWaterCapsToObservedNotNpm(t *testing.T) 
 	}
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-293-auth", Provider: "claude"}
 
-	// First request: real client 2.1.293 is observed and becomes the high-water.
+	// First request: real client 2.1.393 is observed and becomes the high-water.
 	first := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.293 (external, cli)"},
+		"User-Agent": {"claude-cli/2.1.393 (external, cli)"},
 	}, cfg)
-	if got := first.VersionString(); got != "2.1.293" {
-		t.Fatalf("first request version = %q, want observed 2.1.293", got)
+	if got := first.VersionString(); got != "2.1.393" {
+		t.Fatalf("first request version = %q, want observed 2.1.393", got)
 	}
 
-	// Subsequent request without a client UA: must reuse the cached 2.1.293
+	// Subsequent request without a client UA: must reuse the cached 2.1.393
 	// high-water, never the newer npm latest 2.5.0.
 	cached := ResolveClaudeDeviceProfile(auth, "", nil, cfg)
-	if got := cached.VersionString(); got != "2.1.293" {
-		t.Fatalf("cached version = %q, want observed high-water 2.1.293 (npm must not inflate)", got)
+	if got := cached.VersionString(); got != "2.1.393" {
+		t.Fatalf("cached version = %q, want observed high-water 2.1.393 (npm must not inflate)", got)
 	}
 
-	// A second real client at 2.1.290 (older, still above floor) must not lower the
+	// A second real client at 2.1.390 (older, still above floor) must not lower the
 	// high-water.
 	lower := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.290 (external, cli)"},
+		"User-Agent": {"claude-cli/2.1.390 (external, cli)"},
 	}, cfg)
-	if got := lower.VersionString(); got != "2.1.293" {
-		t.Fatalf("after older client, version = %q, want high-water 2.1.293 (only-up)", got)
+	if got := lower.VersionString(); got != "2.1.393" {
+		t.Fatalf("after older client, version = %q, want high-water 2.1.393 (only-up)", got)
 	}
 }
 
@@ -433,8 +442,8 @@ func TestResolveClaudeDeviceProfile_ZeroObservationDoesNotReportNpmLatest(t *tes
 	}
 
 	profile := ResolveClaudeDeviceProfile(&cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-empty-auth", Provider: "claude"}, "", nil, cfg)
-	if got := profile.VersionString(); got != "2.1.211" {
-		t.Fatalf("zero-observation version = %q, want static floor 2.1.211, never npm latest", got)
+	if got := profile.VersionString(); got != "2.1.321" {
+		t.Fatalf("zero-observation version = %q, want static floor 2.1.321, never npm latest", got)
 	}
 }
 
@@ -460,12 +469,14 @@ func TestResolveClaudeDeviceProfile_OnlineUpdateDisabledByDefaultBehavior(t *tes
 	// online-update left unset (nil) => disabled, matching the new loader default.
 	cfg := &config.Config{}
 
+	// MERGE-DECISION: 取 fork（用 ResolveClaudeDeviceProfile + consulted 断言），与下方共享尾部 profile.VersionString() 一致；
+	// 丢上游 home-KV 变体（ResolveClaudeDeviceProfileRequired + claudeDeviceHeaders，依赖已丢弃的 home-KV 后端）。
 	profile := ResolveClaudeDeviceProfile(&cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-default-auth", Provider: "claude"}, "", nil, cfg)
 	if consulted {
 		t.Fatalf("online registry must not be consulted when online-update is disabled")
 	}
-	if got := profile.VersionString(); got != "2.1.211" {
-		t.Fatalf("version = %q, want static floor 2.1.211 with online-update off", got)
+	if got := profile.VersionString(); got != "2.1.321" {
+		t.Fatalf("version = %q, want static floor 2.1.321 with online-update off", got)
 	}
 }
 
@@ -480,28 +491,28 @@ func TestResolveClaudeDeviceProfile_OnlyUpStillHoldsForNewerRealClient(t *testin
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-onlyup-auth", Provider: "claude"}
 
 	if got := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.220 (external, cli)"},
-	}, cfg).VersionString(); got != "2.1.220" {
-		t.Fatalf("version = %q, want 2.1.220", got)
+		"User-Agent": {"claude-cli/2.1.330 (external, cli)"},
+	}, cfg).VersionString(); got != "2.1.330" {
+		t.Fatalf("version = %q, want 2.1.330", got)
 	}
 
 	// Newer real client raises the high-water.
 	if got := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.300 (external, cli)"},
-	}, cfg).VersionString(); got != "2.1.300" {
-		t.Fatalf("version = %q, want raised high-water 2.1.300", got)
+		"User-Agent": {"claude-cli/2.1.400 (external, cli)"},
+	}, cfg).VersionString(); got != "2.1.400" {
+		t.Fatalf("version = %q, want raised high-water 2.1.400", got)
 	}
 
 	// Older real client must not lower it.
 	if got := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.270 (external, cli)"},
-	}, cfg).VersionString(); got != "2.1.300" {
-		t.Fatalf("version = %q, want retained high-water 2.1.300", got)
+		"User-Agent": {"claude-cli/2.1.370 (external, cli)"},
+	}, cfg).VersionString(); got != "2.1.400" {
+		t.Fatalf("version = %q, want retained high-water 2.1.400", got)
 	}
 
 	// No-client fallback keeps the high-water.
-	if got := ResolveClaudeDeviceProfile(auth, "", nil, cfg).VersionString(); got != "2.1.300" {
-		t.Fatalf("fallback version = %q, want retained high-water 2.1.300", got)
+	if got := ResolveClaudeDeviceProfile(auth, "", nil, cfg).VersionString(); got != "2.1.400" {
+		t.Fatalf("fallback version = %q, want retained high-water 2.1.400", got)
 	}
 }
 
@@ -518,23 +529,23 @@ func TestResolveClaudeDeviceProfile_PerAccountHighWaterNotLiftedByGlobal(t *test
 	authB := &cliproxyauth.Auth{ProxyURL: "direct", ID: "acct-b", Provider: "claude"}
 
 	_ = ResolveClaudeDeviceProfile(authA, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.220 (external, cli)"},
+		"User-Agent": {"claude-cli/2.1.330 (external, cli)"},
 	}, cfg)
 	_ = ResolveClaudeDeviceProfile(authB, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.300 (external, cli)"},
+		"User-Agent": {"claude-cli/2.1.400 (external, cli)"},
 	}, cfg)
 
-	// Account A's fallback must stay at its own high-water 2.1.220, never the
-	// higher 2.1.300 observed on account B.
-	if got := ResolveClaudeDeviceProfile(authA, "", nil, cfg).VersionString(); got != "2.1.220" {
-		t.Fatalf("acct-a fallback = %q, want own high-water 2.1.220 (not global 2.1.300)", got)
+	// Account A's fallback must stay at its own high-water 2.1.330 (rebased above the
+	// 2.1.321 floor), never the higher 2.1.400 observed on account B.
+	if got := ResolveClaudeDeviceProfile(authA, "", nil, cfg).VersionString(); got != "2.1.330" {
+		t.Fatalf("acct-a fallback = %q, want own high-water 2.1.330 (not global 2.1.400)", got)
 	}
 
 	// A brand-new account with no observation of its own DOES use the global
-	// observed high-water (2.1.300) as a safe fallback ceiling.
+	// observed high-water (2.1.400) as a safe fallback ceiling.
 	authNew := &cliproxyauth.Auth{ProxyURL: "direct", ID: "acct-new", Provider: "claude"}
-	if got := ResolveClaudeDeviceProfile(authNew, "", nil, cfg).VersionString(); got != "2.1.300" {
-		t.Fatalf("acct-new fallback = %q, want global observed high-water 2.1.300", got)
+	if got := ResolveClaudeDeviceProfile(authNew, "", nil, cfg).VersionString(); got != "2.1.400" {
+		t.Fatalf("acct-new fallback = %q, want global observed high-water 2.1.400", got)
 	}
 }
 
@@ -555,8 +566,8 @@ func TestResolveClaudeDeviceProfile_SanityCeilingRejectsFabricatedHighUA(t *test
 	forged := ResolveClaudeDeviceProfile(attacker, "", map[string][]string{
 		"User-Agent": {"claude-cli/999.0.0 (external, cli)"},
 	}, cfg)
-	if got := forged.VersionString(); got != "2.1.211" {
-		t.Fatalf("forged 999.0.0 outbound version = %q, want static floor 2.1.211 (must be rejected)", got)
+	if got := forged.VersionString(); got != "2.1.321" {
+		t.Fatalf("forged 999.0.0 outbound version = %q, want static floor 2.1.321 (must be rejected)", got)
 	}
 
 	// Forged version must not be recorded into this account's observations.
@@ -567,15 +578,15 @@ func TestResolveClaudeDeviceProfile_SanityCeilingRejectsFabricatedHighUA(t *test
 	// Forged version must not pollute the global observed high-water: a fresh
 	// account with no observation of its own must NOT inherit 999.x.
 	fresh := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-fresh-after-forgery-auth", Provider: "claude"}
-	if got := ResolveClaudeDeviceProfile(fresh, "", nil, cfg).VersionString(); got != "2.1.211" {
-		t.Fatalf("fresh account fallback = %q, want static floor 2.1.211 (forged global high-water must not leak)", got)
+	if got := ResolveClaudeDeviceProfile(fresh, "", nil, cfg).VersionString(); got != "2.1.321" {
+		t.Fatalf("fresh account fallback = %q, want static floor 2.1.321 (forged global high-water must not leak)", got)
 	}
 }
 
 // TestResolveClaudeDeviceProfile_SanityCeilingAcceptsRealRecentVersion covers
-// sanity-ceiling case (b): a genuine recent version (2.1.300), comfortably below
-// the static sanity ceiling, is accepted normally — the ceiling must not
-// false-reject real clients.
+// sanity-ceiling case (b): a genuine recent version (2.1.400, rebased above the
+// 2.1.321 floor), comfortably below the static sanity ceiling, is accepted
+// normally — the ceiling must not false-reject real clients.
 func TestResolveClaudeDeviceProfile_SanityCeilingAcceptsRealRecentVersion(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	t.Cleanup(ResetClaudeDeviceProfileCache)
@@ -584,21 +595,21 @@ func TestResolveClaudeDeviceProfile_SanityCeilingAcceptsRealRecentVersion(t *tes
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-real-recent-auth", Provider: "claude"}
 
 	real := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.300 (external, cli)"},
+		"User-Agent": {"claude-cli/2.1.400 (external, cli)"},
 	}, cfg)
-	if got := real.VersionString(); got != "2.1.300" {
-		t.Fatalf("real recent 2.1.300 version = %q, want accepted 2.1.300 (no false reject)", got)
+	if got := real.VersionString(); got != "2.1.400" {
+		t.Fatalf("real recent 2.1.400 version = %q, want accepted 2.1.400 (no false reject)", got)
 	}
 
 	// It must be recorded as the account's observed high-water.
 	obs := ClaudeDeviceProfileObservations(auth, "")
-	if len(obs) != 1 || obs[0].Version != "2.1.300" {
-		t.Fatalf("observations = %#v, want exactly [2.1.300] recorded", obs)
+	if len(obs) != 1 || obs[0].Version != "2.1.400" {
+		t.Fatalf("observations = %#v, want exactly [2.1.400] recorded", obs)
 	}
 
 	// And it must survive as the cached high-water on a no-client request.
-	if got := ResolveClaudeDeviceProfile(auth, "", nil, cfg).VersionString(); got != "2.1.300" {
-		t.Fatalf("cached fallback = %q, want retained high-water 2.1.300", got)
+	if got := ResolveClaudeDeviceProfile(auth, "", nil, cfg).VersionString(); got != "2.1.400" {
+		t.Fatalf("cached fallback = %q, want retained high-water 2.1.400", got)
 	}
 }
 
@@ -606,9 +617,10 @@ func TestResolveClaudeDeviceProfile_SanityCeilingAcceptsRealRecentVersion(t *tes
 // sanity-ceiling case (c): when npm latest is available it raises the validation
 // ceiling (here npm latest 4.1.0, above the hardcoded static 4.0.0), but npm is
 // used ONLY as an upper bound — it never pushes the outbound version up. With a
-// real observation of 2.1.293 the outbound version stays 2.1.293, not npm latest.
-// A client at the npm-raised ceiling (4.1.0, above the static 4.0.0 bound) is then
-// accepted, proving npm widened acceptance without inflating the floor.
+// real observation of 2.1.393 (rebased above the 2.1.321 floor) the outbound version
+// stays 2.1.393, not npm latest. A client at the npm-raised ceiling (4.1.0, above
+// the static 4.0.0 bound) is then accepted, proving npm widened acceptance without
+// inflating the floor.
 func TestResolveClaudeDeviceProfile_SanityCeilingLiftedByNpmStillNotPushed(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	resetManagedHeaderOnlineProfileCacheForTests()
@@ -637,17 +649,17 @@ func TestResolveClaudeDeviceProfile_SanityCeilingLiftedByNpmStillNotPushed(t *te
 	}
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-npm-ceiling-auth", Provider: "claude"}
 
-	// Real observation 2.1.293 with npm latest 4.1.0 available: npm is a ceiling
-	// reference only, so the outbound version stays at the real observed 2.1.293
+	// Real observation 2.1.393 with npm latest 4.1.0 available: npm is a ceiling
+	// reference only, so the outbound version stays at the real observed 2.1.393
 	// (npm must not push the floor up to 4.1.0).
 	first := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
-		"User-Agent": {"claude-cli/2.1.293 (external, cli)"},
+		"User-Agent": {"claude-cli/2.1.393 (external, cli)"},
 	}, cfg)
-	if got := first.VersionString(); got != "2.1.293" {
-		t.Fatalf("first version = %q, want observed 2.1.293 (npm must not push up)", got)
+	if got := first.VersionString(); got != "2.1.393" {
+		t.Fatalf("first version = %q, want observed 2.1.393 (npm must not push up)", got)
 	}
-	if got := ResolveClaudeDeviceProfile(auth, "", nil, cfg).VersionString(); got != "2.1.293" {
-		t.Fatalf("cached version = %q, want 2.1.293 (npm 4.1.0 must not inflate outbound)", got)
+	if got := ResolveClaudeDeviceProfile(auth, "", nil, cfg).VersionString(); got != "2.1.393" {
+		t.Fatalf("cached version = %q, want 2.1.393 (npm 4.1.0 must not inflate outbound)", got)
 	}
 
 	// The npm-raised sanity ceiling the helper computes must be npm latest 4.1.0,
@@ -663,7 +675,7 @@ func TestResolveClaudeDeviceProfile_SanityCeilingLiftedByNpmStillNotPushed(t *te
 	// A genuine client exactly at the npm-raised ceiling (4.1.0), which would be
 	// rejected by the static 4.0.0 bound alone, is now accepted because npm widened
 	// the validation ceiling. (This account becomes its own high-water at 4.1.0;
-	// the earlier account stays pinned at its own observed 2.1.173.)
+	// the earlier account stays pinned at its own observed 2.1.393.)
 	edge := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-npm-edge-auth", Provider: "claude"}
 	if got := ResolveClaudeDeviceProfile(edge, "", map[string][]string{
 		"User-Agent": {"claude-cli/4.1.0 (external, cli)"},
@@ -708,8 +720,8 @@ func TestResolveClaudeDeviceProfile_SanityCeilingOfflineConstantApplies(t *testi
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-offline-ceiling-auth", Provider: "claude"}
 	if got := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
 		"User-Agent": {"claude-cli/999.0.0 (external, cli)"},
-	}, cfg).VersionString(); got != "2.1.211" {
-		t.Fatalf("offline forged 999.0.0 = %q, want static floor 2.1.211 (rejected by offline ceiling)", got)
+	}, cfg).VersionString(); got != "2.1.321" {
+		t.Fatalf("offline forged 999.0.0 = %q, want static floor 2.1.321 (rejected by offline ceiling)", got)
 	}
 	if obs := ClaudeDeviceProfileObservations(auth, ""); len(obs) != 0 {
 		t.Fatalf("offline forged 999.0.0 recorded %#v, want none", obs)
@@ -728,7 +740,7 @@ func TestResolveClaudeDeviceProfile_SanityCeilingOfflineConstantApplies(t *testi
 // confirms the floor-up EMIT gate covers nonsensical sub-2.0 versions (0.x/1.x),
 // which no genuine native-generation claude-cli emits: 1.5.0 is far below the
 // baseline high-water, so it is a non-upgrade — floored to the static baseline
-// (2.1.211) on egress rather than emitted verbatim. Recording is decoupled from
+// (2.1.321) on egress rather than emitted verbatim. Recording is decoupled from
 // emission and carries no lower bound (only the sanity ceiling), so the raw 1.5.0
 // observation is still logged into the diagnostic history even though it is never
 // emitted.
@@ -742,8 +754,8 @@ func TestResolveClaudeDeviceProfile_SubTwoZeroFabricatedVersionFlooredToBaseline
 	profile := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
 		"User-Agent": {"claude-cli/1.5.0 (external, cli)"},
 	}, cfg)
-	if got := profile.VersionString(); got != "2.1.211" {
-		t.Fatalf("sub-2.0 forged 1.5.0 version = %q, want floored to baseline 2.1.211 (garbage low version floored up, never emitted)", got)
+	if got := profile.VersionString(); got != "2.1.321" {
+		t.Fatalf("sub-2.0 forged 1.5.0 version = %q, want floored to baseline 2.1.321 (garbage low version floored up, never emitted)", got)
 	}
 	// Emission floors up, but the raw observation is still recorded for diagnostics
 	// (recording is gated only by the sanity ceiling, with no lower bound).

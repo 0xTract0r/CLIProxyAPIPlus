@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
 // TestSeedClaudeObservedHighWaterFromLoadedAuths_WarmsGlobalFallbackAcrossRestart
@@ -20,8 +20,16 @@ func TestSeedClaudeObservedHighWaterFromLoadedAuths_WarmsGlobalFallbackAcrossRes
 	helps.ResetClaudeDeviceProfileCache()
 	t.Cleanup(helps.ResetClaudeDeviceProfileCache)
 
-	// A real current-generation version, comfortably above the hardcoded floor.
-	const persistedVersion = "2.1.230"
+	// A real current-generation version, comfortably ABOVE the hardcoded device
+	// floor. The claude device version is part of the outbound fingerprint, so the
+	// high-water is strictly only-up: it never claims a version lower than one a
+	// real client here has actually sent. The floor was deliberately raised to
+	// 2.1.321 from the 2026-11-09 on-wire capture (anthropic_auth.go MERGE-DECISION),
+	// so to genuinely demonstrate that startup seeding WARMS the global fallback the
+	// seed must be strictly above that floor; a value below the floor would be
+	// correctly refused by the only-up high-water and prove nothing about warming.
+	// 2.1.400 is above the floor and well under the 4.0.0 sanity ceiling.
+	const persistedVersion = "2.1.400"
 
 	service := &Service{
 		cfg:         &config.Config{},
@@ -76,6 +84,16 @@ func TestSeedClaudeObservedHighWaterFromLoadedAuths_WarmsGlobalFallbackAcrossRes
 	)
 	if got := after.VersionString(); got != persistedVersion {
 		t.Fatalf("post-seed zero-observation version = %q, want persisted current version %q (startup seed must warm the global fallback across restart)", got, persistedVersion)
+	}
+	// Monotonic only-up warming proof (not a floor coincidence): the seed is
+	// strictly above the hardcoded floor, so the fallback moving from the floor
+	// (before) up to the persisted version (after) is exactly the upward warm this
+	// test demonstrates — never a lowering, never a no-op that merely happens to
+	// equal the floor. If a future floor bump ever reaches or passes this seed, the
+	// after-assertion above would silently go vacuous; this guard fails loudly
+	// instead so the warming path stays genuinely exercised.
+	if floor := helps.DefaultClaudeVersion(nil); after.VersionString() == floor {
+		t.Fatalf("post-seed version == floor %q: seed %q must stay strictly above the floor to prove warming (did the floor move up to/past the seed?)", floor, persistedVersion)
 	}
 	// The whole triple is inherited atomically from the same persisted observation,
 	// never spliced with stale baseline constants.

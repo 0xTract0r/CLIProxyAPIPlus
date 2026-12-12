@@ -8,10 +8,10 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 // This file pins scenario D.1(1): on the REAL serving path (genuine interactive
@@ -69,6 +69,11 @@ func runRealPathServingCapture(t *testing.T, stabilize, align bool, inboundUA, a
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "realpath-consistency", Attributes: map[string]string{
 		"api_key":  apiKey,
 		"base_url": server.URL,
+	}, Metadata: map[string]any{
+		// Synthetic (non-real) account UUID so the serving path's upstream credential
+		// metadata rebuild (applyClaudeCredentialMetadata) has the account_uuid it now
+		// requires. Fixture-only; does not relax the main-package enforcement.
+		"account_uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 	}}
 	ctx := ginContextWithUA(inboundUA)
 	if _, err := executor.Execute(ctx, auth, cliproxyexecutor.Request{
