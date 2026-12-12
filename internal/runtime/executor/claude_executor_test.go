@@ -13495,7 +13495,16 @@ func hasTTLOrderingViolation(payload []byte) bool {
 	return violates
 }
 
-func TestApplyClaudeHeaders_LegacyModeFallsBackToRuntimeOSArchWhenMissing(t *testing.T) {
+// TestApplyClaudeHeaders_LegacyModeUsesConfiguredOSArchWhenMissing pins the
+// fork(anticorr) 88b453652 fixed-disguise behavior: on the EXPLICIT legacy path
+// (stabilize-device-profile OFF) an unconfirmed caller with no inbound X-Stainless
+// platform headers egresses the operator-CONFIGURED OS/Arch, NOT the server's host
+// runtime platform. The config pins Windows/x64 — deliberately different from every
+// CI host (mac dev runner and the 201 Linux server) — so the assertion is
+// platform-independent and stays sharp: if production regressed to the host-derived
+// mapStainlessOS()/mapStainlessArch() it would emit the host platform (Linux on 201)
+// and leak the real server OS, turning this test red.
+func TestApplyClaudeHeaders_LegacyModeUsesConfiguredOSArchWhenMissing(t *testing.T) {
 	resetClaudeDeviceProfileCache()
 
 	stabilize := false
@@ -13504,27 +13513,35 @@ func TestApplyClaudeHeaders_LegacyModeFallsBackToRuntimeOSArchWhenMissing(t *tes
 			UserAgent:              "claude-cli/2.1.60 (external, cli)",
 			PackageVersion:         "0.70.0",
 			RuntimeVersion:         "v22.0.0",
-			OS:                     "MacOS",
-			Arch:                   "arm64",
+			OS:                     "Windows",
+			Arch:                   "x64",
 			StabilizeDeviceProfile: &stabilize,
 		},
 	}
 	auth := &cliproxyauth.Auth{ProxyURL: "direct",
-		ID: "auth-legacy-runtime-os-arch",
+		ID: "auth-legacy-configured-os-arch",
 		Attributes: map[string]string{
-			"api_key": "key-legacy-runtime-os-arch",
+			"api_key": "key-legacy-configured-os-arch",
 		},
 	}
 
 	req := newClaudeHeaderTestRequest(t, http.Header{
 		"User-Agent": []string{"curl/8.7.1"},
 	})
-	applyClaudeHeaders(req, auth, "key-legacy-runtime-os-arch", false, nil, nil, cfg, nil, false)
+	applyClaudeHeaders(req, auth, "key-legacy-configured-os-arch", false, nil, nil, cfg, nil, false)
 
-	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", helps.MapStainlessOS(), helps.MapStainlessArch())
+	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", "Windows", "x64")
 }
 
-func TestApplyClaudeHeaders_UnsetStabilizationAlsoUsesLegacyRuntimeOSArchFallback(t *testing.T) {
+// TestApplyClaudeHeaders_UnsetStabilizationAlsoUsesConfiguredOSArchFallback pins
+// the same fork(anticorr) 88b453652 fixed-disguise behavior for the case where
+// StabilizeDeviceProfile is left UNSET (nil) rather than explicitly false: the
+// request still takes the legacy emitter and an unconfirmed caller with no inbound
+// X-Stainless platform headers egresses the CONFIGURED OS/Arch. Windows/x64 is again
+// chosen to differ from every CI host, so a regression to the host-derived
+// mapStainlessOS()/mapStainlessArch() (which would leak the 201 Linux platform) turns
+// this red on any runner.
+func TestApplyClaudeHeaders_UnsetStabilizationAlsoUsesConfiguredOSArchFallback(t *testing.T) {
 	resetClaudeDeviceProfileCache()
 
 	cfg := &config.Config{
@@ -13532,23 +13549,23 @@ func TestApplyClaudeHeaders_UnsetStabilizationAlsoUsesLegacyRuntimeOSArchFallbac
 			UserAgent:      "claude-cli/2.1.60 (external, cli)",
 			PackageVersion: "0.70.0",
 			RuntimeVersion: "v22.0.0",
-			OS:             "MacOS",
-			Arch:           "arm64",
+			OS:             "Windows",
+			Arch:           "x64",
 		},
 	}
 	auth := &cliproxyauth.Auth{ProxyURL: "direct",
-		ID: "auth-unset-runtime-os-arch",
+		ID: "auth-unset-configured-os-arch",
 		Attributes: map[string]string{
-			"api_key": "key-unset-runtime-os-arch",
+			"api_key": "key-unset-configured-os-arch",
 		},
 	}
 
 	req := newClaudeHeaderTestRequest(t, http.Header{
 		"User-Agent": []string{"curl/8.7.1"},
 	})
-	applyClaudeHeaders(req, auth, "key-unset-runtime-os-arch", false, nil, nil, cfg, nil, false)
+	applyClaudeHeaders(req, auth, "key-unset-configured-os-arch", false, nil, nil, cfg, nil, false)
 
-	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", helps.MapStainlessOS(), helps.MapStainlessArch())
+	assertClaudeFingerprint(t, req.Header, "claude-cli/2.1.60 (external, cli)", "0.70.0", "v22.0.0", "Windows", "x64")
 }
 
 func TestApplyClaudeToolPrefix_NestedToolReference(t *testing.T) {
