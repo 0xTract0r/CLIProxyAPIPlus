@@ -1810,6 +1810,21 @@ func preserveNewerTokenOwnedFields(incoming, existing *Auth) bool {
 	if !hasTokenMaterial(existing) || !hasTokenMaterial(incoming) {
 		return false
 	}
+	// Narrow exception: an explicit upload that switches a Codex credential from
+	// its nested SIWC section back to a plain outer-token grant must be allowed to
+	// win. For a use_siwc record tokenOwnedFreshness reads ExpirationTime() from the
+	// nested SIWC access token (far in the future, e.g. 2035), so the SIWC-bound
+	// existing record out-ranks the admin's plain upload and this guard would
+	// otherwise preserve the stale outer token, silently rolling the upload back in
+	// memory. This matches only a deliberate SIWC->plain mode switch carrying a
+	// complete outer access+refresh token of its own; it does NOT relax the #155
+	// stale-writeback guard, which only ever sees same-mode records (a stale clone
+	// of a use_siwc record stays use_siwc, and a non-SIWC refresh writeback keeps the
+	// existing record non-SIWC), so this branch never triggers for an automatic
+	// refresh/writeback rollback.
+	if isSIWCToPlainUploadSwitch(incoming, existing) {
+		return false
+	}
 	if !tokenOwnedFreshness(existing).After(tokenOwnedFreshness(incoming)) {
 		return false
 	}
@@ -1827,6 +1842,23 @@ func preserveNewerTokenOwnedFields(incoming, existing *Auth) bool {
 		incoming.LastRefreshedAt = existing.LastRefreshedAt
 	}
 	return true
+}
+
+// isSIWCToPlainUploadSwitch reports whether incoming is an explicit replacement
+// that switches existing from a nested-SIWC Codex credential back to a plain
+// outer-token grant: existing has use_siwc enabled, incoming does not, and
+// incoming carries a complete outer access+refresh token of its own. It is the
+// single narrow case where preserveNewerTokenOwnedFields must let a legacy/plain
+// upload win over the SIWC record's far-future nested expiry, without otherwise
+// relaxing the stale-writeback rollback guard (#155).
+func isSIWCToPlainUploadSwitch(incoming, existing *Auth) bool {
+	if incoming == nil || existing == nil {
+		return false
+	}
+	if !IsCodexUseSIWC(existing) || IsCodexUseSIWC(incoming) {
+		return false
+	}
+	return authOuterAccessToken(incoming) != "" && authRefreshToken(incoming) != ""
 }
 
 func metadataObject(raw any) (map[string]any, bool) {
