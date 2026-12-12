@@ -444,6 +444,13 @@ func TestRequestCodexTokenReauthSameAccountPreservesSettings(t *testing.T) {
 	var saved map[string]any
 	entries, _ := os.ReadDir(fx.authDir)
 	for _, entry := range entries {
+		// Only consider credential JSON files, the way production credential
+		// discovery (sdk/auth FileTokenStore.List) does. Codex persistence holds an
+		// inter-process flock, leaving a sibling <file>.lock next to the credential;
+		// it is a safety artifact, not a credential, and must not be decoded here.
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
 		if strings.Contains(entry.Name(), "target@example.test") {
 			saved = savedCredential(t, fx.authDir, entry.Name())
 		}

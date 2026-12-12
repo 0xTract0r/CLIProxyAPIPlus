@@ -457,8 +457,19 @@ func TestSaveTokenRecord_SubjectOnlyReloginKeepsEmailCredential(t *testing.T) {
 	if errReadDir != nil {
 		t.Fatalf("ReadDir error: %v", errReadDir)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("auth dir holds %d files, want the single canonical credential", len(entries))
+	// Count only credential JSON files, the way production credential discovery
+	// (sdk/auth FileTokenStore.List) does. Overwriting the pre-existing canonical
+	// file also writes a .history rolling backup directory, which is a deliberate
+	// recovery safeguard rather than a stray duplicate credential.
+	credentialFiles := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		credentialFiles++
+	}
+	if credentialFiles != 1 {
+		t.Fatalf("auth dir holds %d credential files, want the single canonical credential", credentialFiles)
 	}
 }
 
