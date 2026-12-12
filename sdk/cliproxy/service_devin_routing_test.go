@@ -127,9 +127,25 @@ func TestDevinPublishedModelRoutes(t *testing.T) {
 
 			list := httptest.NewRecorder()
 			router.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+			// /v1/models aggregates every client registered in the shared global
+			// registry, so other Service tests that leave codex/copilot/etc. clients
+			// behind would otherwise leak their models into this list. This test only
+			// cares about the routes THIS Devin auth published, so restrict the
+			// assertion to the model IDs registered under this test's own client. A
+			// string-namespace filter is not safe here: copilot tests also use the
+			// "team" prefix and the alias "team/chat" deliberately overlaps it, so the
+			// authoritative per-client registration set is the only residue-proof basis.
+			publishedByAuth := make(map[string]struct{})
+			for _, info := range reg.GetModelsForClient(auth.ID) {
+				publishedByAuth[info.ID] = struct{}{}
+			}
 			var listed []string
 			for _, entry := range ojson.GetBytesNoCopy(list.Body.Bytes(), "data").Array() {
-				listed = append(listed, entry.Get("id").String())
+				id := entry.Get("id").String()
+				if _, ok := publishedByAuth[id]; !ok {
+					continue
+				}
+				listed = append(listed, id)
 			}
 			if !slices.Equal(slices.Sorted(slices.Values(listed)), slices.Sorted(slices.Values(tc.listed))) {
 				t.Fatalf("listed models = %v, want %v", listed, tc.listed)
