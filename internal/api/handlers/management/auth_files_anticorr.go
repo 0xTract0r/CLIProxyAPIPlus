@@ -2901,6 +2901,44 @@ func isReauthRuntimeMetadataKey(key string) bool {
 	return false
 }
 
+// withoutReauthRuntimeMetadata returns existingMap without the derived quota
+// runtime keys (reauthRuntimeMetadataKeys). mergeExistingAuthFileMetadata merges
+// prior on-disk / in-memory metadata onto a freshly re-authenticated record via
+// the SDK coreauth.MergeExistingAuthMetadata, which has no knowledge of these
+// management-package runtime keys and would otherwise copy a stale
+// quota_refresh_status (e.g. reauth_required) forward onto the recovered
+// credential -- the exact T008 regression where a reconnected Claude account kept
+// showing "needs re-auth" on the Quota page. Filtering them here restores the a8
+// guarantee (which had no such pre-merge) and matches the DropsStale re-auth
+// contract: mergeUserDefinedAuthMetadataInto already skips these keys, but it runs
+// after this merge and only adds absent keys, so it cannot remove what the merge
+// already pulled in. The caller's map is never mutated (it may be the auth
+// manager's live metadata) and is returned unchanged when it holds no runtime keys
+// so the common path does not allocate.
+func withoutReauthRuntimeMetadata(existingMap map[string]any) map[string]any {
+	if len(existingMap) == 0 {
+		return existingMap
+	}
+	hasRuntime := false
+	for key := range existingMap {
+		if isReauthRuntimeMetadataKey(key) {
+			hasRuntime = true
+			break
+		}
+	}
+	if !hasRuntime {
+		return existingMap
+	}
+	filtered := make(map[string]any, len(existingMap))
+	for key, value := range existingMap {
+		if isReauthRuntimeMetadataKey(key) {
+			continue
+		}
+		filtered[key] = value
+	}
+	return filtered
+}
+
 // mergeUserDefinedAuthMetadataInto copies operator-controlled metadata from the
 // previous auth record onto the new record without overwriting OAuth/token
 // owned keys. The new record retains precedence whenever it already has a

@@ -1121,7 +1121,7 @@ func (h *Handler) mergeExistingAuthFileMetadata(record *coreauth.Auth) {
 	}
 
 	if len(existingMap) > 0 {
-		coreauth.MergeExistingAuthMetadata(record, existingMap)
+		coreauth.MergeExistingAuthMetadata(record, withoutReauthRuntimeMetadata(existingMap))
 	}
 }
 
