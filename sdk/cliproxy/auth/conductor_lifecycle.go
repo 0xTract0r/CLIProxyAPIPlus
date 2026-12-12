@@ -795,6 +795,25 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 				auth.Status = existing.Status
 			}
 		}
+		// Invariant: never leave a self-contradictory "quarantined but active"
+		// persisted view. The reconcile branches above (Path A's
+		// Unavailable/Status reset at the clearedAuthGrantRetry else-if, and
+		// Path B's reconcileAuthGrantCooldownAfterRefresh success path) may clear
+		// Status/Unavailable after a successful token refresh. But a successful
+		// refresh only proves the refresh_token is still renewable -- it is NOT
+		// one of the two sanctioned signals that lift the automatic terminal-auth
+		// quarantine lock (a real successful request via MarkResult, or a
+		// completed re-auth). While AutoQuarantined is still set, keep the derived
+		// status fields in sync with the lock the selector actually gates on
+		// (selector.go isAuthBlockedForModel). One guard at the end of this
+		// non-disabled reconcile branch covers every sub-path above. Mirrors
+		// markAutoQuarantine and the management anticorr sync-back guard
+		// (a8ac0c20).
+		if auth.AutoQuarantined {
+			auth.Status = StatusQuarantined
+			auth.StatusMessage = AutoQuarantineStatusMessage
+			auth.Unavailable = true
+		}
 	} else {
 		applyPreservedRejectedTokens(existing, auth, mode == updateModeRefresh)
 		applyPreservedRenewalState(existing, auth, mode, now)
