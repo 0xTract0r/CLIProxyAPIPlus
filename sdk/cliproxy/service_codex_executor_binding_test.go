@@ -247,16 +247,22 @@ func TestApplyWatcherConfigUpdate_PreservesExistingWebsocketConnections(t *testi
 		name     string
 		provider string
 		model    string
+		// plan is the codex subscription plan the test auth advertises. The fork
+		// plan-gates codex route models (authAllowsCodexRouteModel): a config reload
+		// re-publishes the plan-gated catalog, so a no-plan codex account would drop
+		// the premium "gpt-6-astra" from /v1/models and make the turn-2 continuation
+		// unschedulable. Upstream has no plan-gating, so its fixture needed no plan;
+		// here the codex account must carry a plan that serves gpt-6-astra for this
+		// test to exercise websocket-session preservation (not plan-gating). xai has
+		// no plan-gating and ignores this field.
+		plan string
 	}{
-		{name: "codex", provider: "codex", model: "gpt-6-astra"},
+		{name: "codex", provider: "codex", model: "gpt-6-astra", plan: "pro"},
 		{name: "xai", provider: "xai", model: "grok-4.6"},
 	}
 
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.provider == "codex" {
-				t.Skip("v8 reintegration KNOWN GAP: 上游跨重载保留既有 ws 会话 (引入 commit 1e37b52b2) 对 codex 腿未完全接通；a8 无此行为；xai 子测保留绿；随 known-gap defer，待后续接通后恢复。")
-			}
 			upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 			var connections atomic.Int32
 			var closedConnections atomic.Int32
@@ -316,6 +322,9 @@ func TestApplyWatcherConfigUpdate_PreservesExistingWebsocketConnections(t *testi
 					"access_token": "test-token",
 					"websockets":   true,
 				},
+			}
+			if tt.plan != "" {
+				auth.Attributes["plan_type"] = tt.plan
 			}
 			if _, errReg := manager.Register(context.Background(), auth); errReg != nil {
 				t.Fatalf("register auth: %v", errReg)
@@ -389,7 +398,7 @@ func TestApplyWatcherConfigUpdate_PreservesExistingWebsocketConnections(t *testi
 
 			newSessionID := sessionID + "-new"
 			t.Cleanup(func() { manager.CloseExecutionSession(newSessionID) })
-			_, errNewStream := manager.ExecuteStream(
+			resultNew, errNewStream := manager.ExecuteStream(
 				wsCtx,
 				[]string{tt.provider},
 				cliproxyexecutor.Request{Model: tt.model, Payload: []byte(`{"model":"` + tt.model + `","input":[{"type":"message","role":"user","content":"new session"}]}`)},
@@ -403,7 +412,30 @@ func TestApplyWatcherConfigUpdate_PreservesExistingWebsocketConnections(t *testi
 					},
 				},
 			)
-			if errNewStream == nil {
+			if tt.provider == "codex" {
+				// codex ws dials through the fork uTLS dialer (anti-correlation),
+				// which only applies the proxy on the TLS (wss://) path
+				// (applyCodexRustlsWebsocketTLS wires the proxy into
+				// NetDialTLSContext and nils dialer.Proxy). Against this non-TLS
+				// (ws://) httptest server the reloaded proxy is therefore bypassed
+				// and the dial succeeds, so codex cannot reproduce the xai
+				// http-proxy dialer's dial failure here. Making codex proxy ws://
+				// too would change the codex ws transport/fingerprint, which is out
+				// of scope. We still assert the reload's intent: a brand-new
+				// execution session does NOT reuse the preserved upstream connection
+				// but opens a fresh one under the reloaded config.
+				if errNewStream != nil {
+					t.Fatalf("codex new session ExecuteStream error = %v", errNewStream)
+				}
+				for chunk := range resultNew.Chunks {
+					if chunk.Err != nil {
+						t.Fatalf("codex new session chunk error = %v", chunk.Err)
+					}
+				}
+				if got := connections.Load(); got != 2 {
+					t.Fatalf("connections after new session = %d, want 2 (fresh connection, not reused)", got)
+				}
+			} else if errNewStream == nil {
 				t.Fatal("expected new session after config hot reload to use new proxy configuration and fail to dial 127.0.0.1:1")
 			}
 		})

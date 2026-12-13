@@ -243,7 +243,7 @@ func (e *CodexWebsocketsExecutor) acquireSessionLease(ctx context.Context, sessi
 	if store == nil {
 		store = globalCodexWebsocketSessionStore
 	}
-	proxy := codexWebsocketEffectiveProxyURL(e.cfg, auth)
+	proxy := codexWebsocketSessionKeyProxyURL(auth)
 	baseKey := codexWebsocketSessionStoreKey(sessionID, auth, wsURL, proxy)
 	targetKey := codexWebsocketSessionStoreKey("fast-concurrent-target", auth, wsURL, proxy)
 	started := time.Now()
@@ -1045,7 +1045,7 @@ func (e *CodexWebsocketsExecutor) getOrCreateSession(sessionID string, keyArgs .
 	}
 	storeKey := sessionID
 	if hasIsolationKey {
-		storeKey = codexWebsocketSessionStoreKey(sessionID, auth, wsURL, codexWebsocketEffectiveProxyURL(e.cfg, auth))
+		storeKey = codexWebsocketSessionStoreKey(sessionID, auth, wsURL, codexWebsocketSessionKeyProxyURL(auth))
 	}
 	if sess, ok := store.sessions[storeKey]; ok && sess != nil {
 		return sess
@@ -1507,6 +1507,16 @@ func closeCodexWebsocketSession(sess *codexWebsocketSession, reason string) {
 // sessionID never collapse onto one upstream websocket (cross-account correlation
 // + wrong-account routing). Taking upstream's bare-sessionID key would reintroduce
 // that leak.
+//
+// The proxy component must be the per-account proxy (codexWebsocketSessionKeyProxyURL),
+// NOT the global-resolved effective proxy: a global proxy_url hot-reload must not
+// re-key an existing session off its stored entry (which would orphan the live
+// upstream connection and force a spurious HTTP replay on the next turn — the exact
+// regression the upstream session-preservation fix 1e37b52b2 / effectiveConfig
+// addresses). The per-account proxy is the anti-correlation-critical isolator and is
+// stable across global reloads; a global proxy change is still enforced at the
+// connection layer (websocketSessionTargetMatches + detachMismatchedWebsocketSessionConn
+// redial a new session, effectiveConfig keeps a continuation on its original egress).
 func codexWebsocketSessionStoreKey(sessionID string, auth *cliproxyauth.Auth, wsURL string, proxyURLOverride ...string) string {
 	baseSessionID := strings.TrimSpace(sessionID)
 	if baseSessionID == "" {
@@ -1554,6 +1564,20 @@ func codexWebsocketEffectiveProxyURL(cfg *config.Config, auth *cliproxyauth.Auth
 		return strings.TrimSpace(cfg.ProxyURL)
 	}
 	return ""
+}
+
+// codexWebsocketSessionKeyProxyURL returns the proxy component used only for the
+// session STORE KEY (session isolation / reuse). It is intentionally the per-account
+// proxy, not codexWebsocketEffectiveProxyURL: the latter resolves the global proxy
+// fallback, which changes on a config hot-reload and would re-key (orphan) an existing
+// session. The actual outbound dial proxy is unchanged — dialing still uses
+// codexWebsocketEffectiveProxyURL (global fallback included), so anti-correlation
+// egress selection and the per-connection proxy match are unaffected.
+func codexWebsocketSessionKeyProxyURL(auth *cliproxyauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	return strings.TrimSpace(auth.ProxyURL)
 }
 
 func sessionObjectKind(sess *codexWebsocketSession) string {
