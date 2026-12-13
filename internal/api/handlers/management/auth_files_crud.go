@@ -780,6 +780,27 @@ func (h *Handler) upsertAuthRecord(ctx context.Context, auth *coreauth.Auth) err
 	}
 	if existing, ok := h.authManager.GetByID(auth.ID); ok {
 		auth.CreatedAt = existing.CreatedAt
+		// Operator upload of a genuinely NEW credential is a sanctioned recovery
+		// signal for core's automatic terminal-auth quarantine (see
+		// markAutoQuarantine / ClearAutoQuarantine): lift the lock so the
+		// replacement credential becomes schedulable immediately without a
+		// restart (免重启恢复), mirroring the completed-reauth and operator
+		// re-enable recovery paths.
+		//
+		// Strictly gated so routine same-credential rewrites never un-quarantine:
+		//   - existing.AutoQuarantined: only act when there is a live lock to lift.
+		//   - CredentialsChanged: only on a real token/key change. A same-credential
+		//     re-upload (or the ~3.5min quota-poll token-json rewrite, which keeps
+		//     the same access_token) leaves the lock untouched.
+		// This runs only on operator management upload paths; automatic token
+		// refresh (updateModeRefresh) and background quota-poll rewrites (watcher
+		// reload) never reach upsertAuthRecord, so no automatic un-quarantine is
+		// introduced. ClearAutoQuarantine stamps quarantineStateAt so
+		// preserveQuarantineFieldsOnStaleWriteback treats this as the current
+		// operator intent rather than a stale clone of the pre-quarantine record.
+		if existing.AutoQuarantined && coreauth.CredentialsChanged(existing, auth) {
+			auth.ClearAutoQuarantine()
+		}
 		_, err := h.authManager.Update(ctx, auth)
 		return err
 	}

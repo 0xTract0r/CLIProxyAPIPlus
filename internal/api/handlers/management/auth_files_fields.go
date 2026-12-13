@@ -394,7 +394,24 @@ func (h *Handler) PatchAuthFileFields(c *gin.Context) {
 	}
 
 	updatedAuth, committed, errModify := h.authManager.Modify(ctx, targetAuth.ID, targetAuth.RegistrationEpoch, func(current *coreauth.Auth) error {
-		return applyAuthFileFieldsPatch(current, req, requestRetryPatch)
+		before := current.Clone()
+		if errPatch := applyAuthFileFieldsPatch(current, req, requestRetryPatch); errPatch != nil {
+			return errPatch
+		}
+		// Operator PATCH of a genuinely NEW credential (e.g. a fresh
+		// access_token/id_token) is a sanctioned recovery signal for core's
+		// automatic terminal-auth quarantine, exactly like an operator file
+		// upload or re-enable: lift the lock so the fresh credential is
+		// schedulable immediately (免重启恢复). Gated on CredentialsChanged so a
+		// non-credential field edit (note/weight/proxy_url/headers/...) -- or a
+		// re-PATCH carrying the same token -- leaves the live quarantine
+		// untouched. This runs only on the operator PATCH path; routine
+		// quota-poll token-json rewrites and automatic token refresh never reach
+		// it, so no automatic un-quarantine is introduced.
+		if current.AutoQuarantined && coreauth.CredentialsChanged(before, current) {
+			current.ClearAutoQuarantine()
+		}
+		return nil
 	})
 	if errModify != nil {
 		var patchErr *authFileFieldPatchError

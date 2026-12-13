@@ -1599,7 +1599,6 @@ func TestRuntimeAuthSyncHook_ContextCancellationDoesNotAbortSync(t *testing.T) {
 }
 
 func TestEndToEndAuthFileReplacement_RestoresModelsInV1ModelsWithoutRestart(t *testing.T) {
-	t.Skip("v8 reintegration KNOWN GAP: 上游『裸文件重传=自动解隔离恢复』(引入 commit d1702fdff) 未在 a8/v8 实现；a8 无此功能/行为 (恢复仍走 reauth/重启)；随 known-gap defer，待后续接通后恢复。")
 	authDir := t.TempDir()
 	fileName := "codex-team.json"
 	filePath := filepath.Join(authDir, fileName)
@@ -1780,7 +1779,6 @@ func TestEndToEndAuthFileReplacement_RestoresModelsInV1ModelsWithoutRestart(t *t
 }
 
 func TestEndToEndAuthFilePatch_RestoresModelsInV1ModelsWithoutRestart(t *testing.T) {
-	t.Skip("v8 reintegration KNOWN GAP: 上游『裸文件 PATCH=自动解隔离恢复』(引入 commit d1702fdff) 未在 a8/v8 实现；a8 无此功能/行为 (恢复仍走 reauth/重启)；随 known-gap defer，待后续接通后恢复。")
 	authDir := t.TempDir()
 	fileName := "codex-patch.json"
 	filePath := filepath.Join(authDir, fileName)
@@ -1926,4 +1924,204 @@ func TestEndToEndAuthFilePatch_RestoresModelsInV1ModelsWithoutRestart(t *testing
 	if errExec != nil || string(resp.Payload) != "token-fresh" {
 		t.Fatalf("expected inference execution to use fresh token after PATCH, got resp=%q err=%v", string(resp.Payload), errExec)
 	}
+}
+
+// TestRoutineCredentialRewrite_DoesNotLiftAutoQuarantine is the red-line guard for
+// the operator-upload/PATCH quarantine-recovery wiring (TestEndToEndAuthFile*
+// above). It proves the inverse invariant: a routine SAME-credential rewrite --
+// the ~3.5min quota-poll re-writing the token json with the same access_token, or
+// an operator re-uploading the identical credential -- must NOT lift the automatic
+// terminal-auth quarantine, must NOT resurrect the account's models into
+// /v1/models, and must NOT change its scheduling visibility. Only a genuine NEW
+// credential (CredentialsChanged) is a recovery signal; this test fails if the
+// quarantine-clear were ever ungated and fired on same-credential rewrites.
+func TestRoutineCredentialRewrite_DoesNotLiftAutoQuarantine(t *testing.T) {
+	authDir := t.TempDir()
+	fileName := "codex-routine.json"
+	filePath := filepath.Join(authDir, fileName)
+
+	teamIDToken := "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ICJ1c2VyQGV4YW1wbGUuY29tIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9wbGFuX3R5cGUiOiAidGVhbSIsICJjaGF0Z3B0X2FjY291bnRfaWQiOiAiYWNjLTEyMyJ9fQ.sig"
+	initialContent := fmt.Sprintf(`{"type":"codex","proxy_url":"direct","email":"user@example.com","access_token":"token-old","id_token":%q}`, teamIDToken)
+	if errWrite := os.WriteFile(filePath, []byte(initialContent), 0o600); errWrite != nil {
+		t.Fatalf("write auth file: %v", errWrite)
+	}
+
+	reg := internalregistry.GetGlobalRegistry()
+	authID := fileName
+	reg.UnregisterClient(authID)
+	t.Cleanup(func() {
+		reg.UnregisterClient(authID)
+	})
+
+	secretKey := "test-secret"
+	hashedSecret, errHash := bcrypt.GenerateFromPassword([]byte(secretKey), bcrypt.DefaultCost)
+	if errHash != nil {
+		t.Fatalf("bcrypt hash failed: %v", errHash)
+	}
+
+	cfg := &config.Config{
+		AuthDir: authDir,
+		RemoteManagement: config.RemoteManagement{
+			SecretKey:   string(hashedSecret),
+			AllowRemote: true,
+		},
+	}
+
+	service, errBuild := NewBuilder().
+		WithConfig(cfg).
+		WithConfigPath(filepath.Join(authDir, "config.yaml")).
+		Build()
+	if errBuild != nil {
+		t.Fatalf("Build() failed: %v", errBuild)
+	}
+
+	server := api.NewServer(service.cfg, service.coreManager, service.accessManager, service.configPath, service.serverOptions...)
+	if server == nil {
+		t.Fatal("NewServer() returned nil")
+	}
+	handler := server.Handler()
+	service.coreManager.RegisterExecutor(&syncTestExecutor{})
+
+	auth := &coreauth.Auth{
+		ID:       authID,
+		ProxyURL: "direct",
+		FileName: fileName,
+		Provider: "codex",
+		Status:   coreauth.StatusActive,
+		Metadata: map[string]any{
+			"type":         "codex",
+			"email":        "user@example.com",
+			"access_token": "token-old",
+			"id_token":     teamIDToken,
+		},
+		Attributes: map[string]string{
+			"plan_type": "team",
+			"path":      filePath,
+		},
+	}
+	if _, errRegister := service.coreManager.Register(context.Background(), auth); errRegister != nil {
+		t.Fatalf("register auth: %v", errRegister)
+	}
+
+	syncHook := service.runtimeAuthSyncHook()
+	if err := syncHook(context.Background(), auth); err != nil {
+		t.Fatalf("initial sync failed: %v", err)
+	}
+
+	hasModel := func() func(string) bool {
+		return func(modelID string) bool {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			handler.ServeHTTP(rec, req)
+			var modelsResp struct {
+				Data []map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &modelsResp); err != nil {
+				t.Fatalf("failed to decode /v1/models response: %v", err)
+			}
+			for _, m := range modelsResp.Data {
+				if id, _ := m["id"].(string); id == modelID {
+					return true
+				}
+			}
+			return false
+		}
+	}()
+	teamModels := []string{"gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "codex-auto-review"}
+
+	// Precondition: all team models initially visible.
+	for _, m := range teamModels {
+		if !hasModel(m) {
+			t.Fatalf("expected %q to be in initial /v1/models list", m)
+		}
+	}
+
+	// Trip the automatic terminal-auth quarantine on all 4 models.
+	unauthErr := &coreauth.Error{
+		HTTPStatus: http.StatusUnauthorized,
+		Code:       "unauthorized",
+		Message:    "Encountered invalidated oauth token: test-token",
+	}
+	for _, m := range teamModels {
+		service.coreManager.MarkResult(context.Background(), coreauth.Result{
+			AuthID:     authID,
+			Provider:   "codex",
+			Model:      m,
+			RouteModel: m,
+			Success:    false,
+			Error:      unauthErr,
+		})
+	}
+
+	assertQuarantineHeld := func(stage string) {
+		t.Helper()
+		// Models must be absent from /v1/models (visibility stays suppressed).
+		for _, m := range teamModels {
+			if hasModel(m) {
+				t.Fatalf("[%s] expected %q to stay absent from /v1/models while auto-quarantined", stage, m)
+			}
+		}
+		// The account must stay out of scheduling (quarantine not lifted): the
+		// exact error text surfaces the last upstream failure, so the load-bearing
+		// checks are that execution is blocked and the live lock is still set.
+		if _, errExec := service.coreManager.Execute(context.Background(), []string{"codex"}, cliproxyexecutor.Request{Model: "gpt-6-astra"}, cliproxyexecutor.Options{}); errExec == nil {
+			t.Fatalf("[%s] expected inference to remain blocked while auto-quarantined, got success", stage)
+		}
+		// The live record must still carry the quarantine lock.
+		if live, ok := service.coreManager.GetByID(authID); !ok || live == nil || !live.AutoQuarantined {
+			t.Fatalf("[%s] expected live record to stay AutoQuarantined", stage)
+		}
+	}
+	assertQuarantineHeld("after terminal auth failures")
+
+	// 1. Routine quota-poll-style rewrite: a reload-style Manager.Update carrying
+	// the SAME access_token (and refreshed non-credential quota metadata). This is
+	// the ~3.5min token-json rewrite path -- it must not lift the quarantine.
+	routineRewrite := &coreauth.Auth{
+		ID:       authID,
+		ProxyURL: "direct",
+		FileName: fileName,
+		Provider: "codex",
+		Status:   coreauth.StatusActive,
+		Metadata: map[string]any{
+			"type":            "codex",
+			"email":           "user@example.com",
+			"access_token":    "token-old", // unchanged credential
+			"id_token":        teamIDToken,
+			"quota_polled_at": time.Now().UTC().Format(time.RFC3339),
+		},
+		Attributes: map[string]string{
+			"plan_type": "team",
+			"path":      filePath,
+		},
+	}
+	if _, errUpdate := service.coreManager.Update(context.Background(), routineRewrite); errUpdate != nil {
+		t.Fatalf("routine rewrite Update failed: %v", errUpdate)
+	}
+	assertQuarantineHeld("after routine same-credential Update")
+
+	// 2. Operator re-uploads the IDENTICAL credential via POST /v0/management/auth-files.
+	// CredentialsChanged is false, so the operator-recovery quarantine-clear must NOT
+	// fire -- re-sending the same token is not a recovery signal.
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, errPart := writer.CreateFormFile("file", fileName)
+	if errPart != nil {
+		t.Fatalf("failed to create multipart file: %v", errPart)
+	}
+	if _, errW := part.Write([]byte(initialContent)); errW != nil {
+		t.Fatalf("failed to write multipart content: %v", errW)
+	}
+	if errClose := writer.Close(); errClose != nil {
+		t.Fatalf("failed to close multipart writer: %v", errClose)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v0/management/auth-files", &body)
+	req.Header.Set("Authorization", "Bearer test-secret")
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("same-credential re-upload failed: status=%d, body=%s", rec.Code, rec.Body.String())
+	}
+	assertQuarantineHeld("after same-credential operator re-upload")
 }
