@@ -155,8 +155,11 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 // re-reads AccountSchedulingConfig on every Pick without ever needing to be
 // rebuilt.
 func newRoutingSelector(state routingRuntimeState) coreauth.Selector {
-	// MERGE-DECISION: 保 fork newRoutingSelectorWithLiveScheduling(adaptive 实时调度接线)，弃上游 newRoutingSelectorWithExisting（其唯一调用点在下方 SetSelector，一并取 fork）
-	return newRoutingSelectorWithLiveScheduling(state, nil)
+	// MERGE-DECISION: 保 fork newRoutingSelectorWithLiveScheduling(adaptive 实时调度接线)，
+	// 并融入上游 9d7d012b3 的 newRoutingSelectorWithExisting WRR 游标保留语义——
+	// 把 existing-selector 复用收敛进本函数的 weighted-round-robin 分支（见下），
+	// 而非单独再维护一个上游变体。构造期无既有 selector，故传 nil。
+	return newRoutingSelectorWithLiveScheduling(state, nil, nil)
 }
 
 // newRoutingSelectorWithLiveScheduling is newRoutingSelector plus an optional
@@ -174,15 +177,24 @@ func newRoutingSelector(state routingRuntimeState) coreauth.Selector {
 // "fill-first" behavior) is completely unchanged by this function -- the
 // "adaptive" branch returns before reaching the pre-existing
 // session-affinity-wrapping code below it.
-func newRoutingSelectorWithLiveScheduling(state routingRuntimeState, live func() internalconfig.AccountSchedulingConfig) coreauth.Selector {
+func newRoutingSelectorWithLiveScheduling(state routingRuntimeState, live func() internalconfig.AccountSchedulingConfig, existing coreauth.Selector) coreauth.Selector {
 	var selector coreauth.Selector
 	switch state.strategy {
 	case "weighted-round-robin":
-		// The fork drops upstream's newRoutingSelectorWithExisting variant, so
-		// this function is never handed a prior selector to reuse (both callers
-		// pass only state/live). Cursor continuity is preserved instead by
-		// selectorShapeEqual avoiding a rebuild when the strategy is unchanged.
-		selector = &coreauth.WeightedRoundRobinSelector{}
+		// Upstream 9d7d012b3 (newRoutingSelectorWithExisting): a reload that
+		// changes the selector shape (e.g. toggling session-affinity) still
+		// rebuilds the selector, which would otherwise drop the smooth-weighted
+		// rotation cursor and restart the pool at auths[0]. When the strategy
+		// stays weighted-round-robin we reuse the prior *WeightedRoundRobinSelector
+		// instance (unwrapped from a bare or session-affinity-wrapped selector)
+		// so the WRR cursor survives the shape change. selectorShapeEqual only
+		// avoids rebuilds when the shape is unchanged; this covers the shape-change
+		// case it cannot.
+		if existingWeighted := coreauth.UnwrapWeightedRoundRobinSelector(existing); existingWeighted != nil {
+			selector = existingWeighted
+		} else {
+			selector = &coreauth.WeightedRoundRobinSelector{}
+		}
 	case "fill-first":
 		selector = &coreauth.FillFirstSelector{}
 	default:
@@ -388,9 +400,11 @@ func (s *Service) applyManagerConfig(ctx context.Context, commit configCommit) b
 		return false
 	}
 	routingState := normalizedRoutingRuntimeState(commit.cfg)
-	// MERGE-DECISION: 保 fork — selectorShapeEqual（routingRuntimeState 含 slice 不可 != 比较）+ newRoutingSelectorWithLiveScheduling 实时调度接线
+	// MERGE-DECISION: 保 fork — selectorShapeEqual（routingRuntimeState 含 slice 不可 != 比较）+ newRoutingSelectorWithLiveScheduling 实时调度接线。
+	// 融上游 9d7d012b3：热重载重建 selector 时把既有 selector 传入，令 weighted-round-robin
+	// 游标跨 affinity 切换存活（见 newRoutingSelectorWithLiveScheduling 的 WRR 分支）。
 	if s.appliedRoutingState == nil || !s.appliedRoutingState.selectorShapeEqual(routingState) {
-		s.coreManager.SetSelector(newRoutingSelectorWithLiveScheduling(routingState, s.liveAccountSchedulingConfig))
+		s.coreManager.SetSelector(newRoutingSelectorWithLiveScheduling(routingState, s.liveAccountSchedulingConfig, s.coreManager.Selector()))
 		s.appliedRoutingState = &routingState
 	}
 	s.applyRetryConfig(commit.cfg)

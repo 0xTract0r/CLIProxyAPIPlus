@@ -374,7 +374,8 @@ func (b *Builder) Build() (*Service, error) {
 	// non-nil exactly when this builder created the manager; a caller-injected
 	// coreManager (WithCoreAuthManager) keeps its own selector untouched.
 	if appliedRoutingState != nil {
-		coreManager.SetSelector(newRoutingSelectorWithLiveScheduling(*appliedRoutingState, service.liveAccountSchedulingConfig))
+		// Initial build: no prior selector to preserve a WRR cursor from.
+		coreManager.SetSelector(newRoutingSelectorWithLiveScheduling(*appliedRoutingState, service.liveAccountSchedulingConfig, nil))
 	}
 	service.proxyPoolPublisher = helps.RegisterProxyPoolPublisher()
 	helps.AdvanceProxyPoolGeneration(service.proxyPoolPublisher, service.cfg)
