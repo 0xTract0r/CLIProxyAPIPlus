@@ -413,8 +413,21 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		// MERGE-REVIEW: fork keeps manager-aware NewClaudeExecutorWithManager, now routed
 		// through s.registerExecutor so the upstream executorWrapper hook + ownedExecutors/
 		// revision tracking apply (previously the direct s.coreManager.RegisterExecutor
-		// bypassed them). Still constructs fresh with s.coreManager each registration, so
-		// credentials/transport/serving are byte-equivalent; only wrapper + owned-tracking added.
+		// bypassed them).
+		//
+		// 融上游 02ec93d00 (preserve beta profiles across thread turns): rebind 时复用既有
+		// owned *ClaudeExecutor 的 WithConfig，令 pointer-owned 存储（ClaudeThreadBetaStore 等）
+		// 跨执行器重绑定共享，thread 续接复用首轮保存的 Anthropic-Beta 画像而非被重置丢失。
+		// 这里走 fork 的 s.ownedExecutor（返回未包装的原生执行器，镜像 copilot/xai 既有模式），
+		// 而非上游裸 s.coreManager.Executor（在 executorWrapper 下会拿到 wrapper）。WithConfig 为
+		// 值拷贝：仅换 cfg、保留 authManager 并共享存储，不新增任何出站路径，claude 出站仍走
+		// fork core-managed uTLS serving transport（本改动只动 beta 头缓存生命周期，不碰 transport 选择）。
+		if existing, found := s.ownedExecutor("claude"); found {
+			if previous, ok := existing.(*executor.ClaudeExecutor); ok {
+				s.registerExecutor(previous.WithConfig(cfg))
+				return
+			}
+		}
 		s.registerExecutor(executor.NewClaudeExecutorWithManager(cfg, s.coreManager))
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		// MERGE-REVIEW: merged upstream kimi aliases (kimi-ai/kimi.ai/kimi.com) onto fork's
