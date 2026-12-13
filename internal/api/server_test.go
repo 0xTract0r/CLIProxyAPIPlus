@@ -145,9 +145,18 @@ func (e *codexSearchCaptureExecutor) HttpRequest(_ context.Context, selected *au
 	e.request = req.Clone(req.Context())
 	e.authIDs = append(e.authIDs, selected.ID)
 	e.httpCalls++
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		return nil, err
+	// Quota-snapshot probes (and any other GET request) reach this mock with a
+	// nil Body; io.ReadAll(nil) panics, and because the background quota
+	// auto-refresh goroutine can call HttpRequest off the test goroutine, that
+	// panic crashes the whole internal/api test binary (not just one test).
+	// Treat a nil body as an empty body instead of dereferencing it.
+	var body []byte
+	if req.Body != nil {
+		var err error
+		body, err = io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	e.body = body
 	responseBody := e.responseBody
@@ -166,6 +175,33 @@ func (e *codexSearchCaptureExecutor) HttpRequest(_ context.Context, selected *au
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       responseBody,
 	}, nil
+}
+
+// TestCodexSearchCaptureExecutorHandlesNilBody pins the mock's nil-body guard.
+// The background quota-snapshot poller (fetchQuotaJSON) issues GET probes built
+// with http.NewRequestWithContext(..., nil), whose Body is nil. Before the
+// guard, io.ReadAll(nil) panicked inside this mock off the test goroutine,
+// crashing the whole internal/api test binary; a GET with no body is valid
+// HTTP, so the mock must treat it as an empty body.
+func TestCodexSearchCaptureExecutorHandlesNilBody(t *testing.T) {
+	exec := &codexSearchCaptureExecutor{}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://chatgpt.com/backend-api/wham/usage", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if req.Body != nil {
+		t.Fatalf("precondition: GET request body = %v, want nil", req.Body)
+	}
+	resp, errHTTP := exec.HttpRequest(context.Background(), &auth.Auth{ID: "codex.json"}, req)
+	if errHTTP != nil {
+		t.Fatalf("HttpRequest with nil body returned error: %v", errHTTP)
+	}
+	if resp == nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("HttpRequest with nil body response = %+v, want 200", resp)
+	}
+	if len(exec.body) != 0 {
+		t.Fatalf("nil request body captured as %q, want empty", string(exec.body))
+	}
 }
 
 type codexSearchHomeDispatcher struct {
@@ -646,7 +682,34 @@ func newTestServerWithConfig(t *testing.T, cfg *proxyconfig.Config, opts ...Serv
 	accessManager := sdkaccess.NewManager()
 
 	configPath := filepath.Join(tmpDir, "config.yaml")
-	return NewServer(cfg, authManager, accessManager, configPath, opts...)
+	srv := NewServer(cfg, authManager, accessManager, configPath, opts...)
+	stopBackgroundQuotaRefresh(t, srv)
+	return srv
+}
+
+// stopBackgroundQuotaRefresh cancels the background quota-snapshot auto-refresh
+// goroutine that NewServer starts with context.Background(). Tests never call
+// Server.Stop, so otherwise that goroutine outlives the test and keeps polling
+// currentAuthManager() once per second for the lifetime of the test binary.
+// Once a test swaps in a manager via SetAuthManager (the SIWC tests) or marks a
+// 401 result, the poller races those mutations: it can overwrite a deliberately
+// set "invalid" SIWC status or, via the codex mock, crash the whole internal/api
+// test binary. No internal/api route test depends on the background poller
+// (quota-refresh behaviour is covered in the management package's own tests), so
+// disable it right after construction and again on cleanup in case a config
+// reload restarts it. A zero-value (Enabled=false) policy makes
+// StartQuotaSnapshotAutoRefresh cancel the running goroutine and return without
+// starting a new one — the same idempotent stop path used on config reload.
+func stopBackgroundQuotaRefresh(t *testing.T, srv *Server) {
+	t.Helper()
+	if srv == nil || srv.mgmt == nil {
+		return
+	}
+	disable := func() {
+		srv.mgmt.StartQuotaSnapshotAutoRefresh(context.Background(), managementHandlers.QuotaSnapshotRefreshPolicy{})
+	}
+	disable()
+	t.Cleanup(disable)
 }
 
 func withBuildInfo(t *testing.T, version, commit, buildDate string) {
@@ -2347,6 +2410,10 @@ func TestManagementFrontendOAuthRoutesRegistered(t *testing.T) {
 		UsageStatisticsEnabled: false,
 	}
 	server := NewServer(cfg, manager, sdkaccess.NewManager(), filepath.Join(tmpDir, "config.yaml"))
+	// This server is built directly (not via newTestServerWithConfig) and has a
+	// codex credential registered, so the background quota poller would churn it
+	// for the lifetime of the binary; stop it like the shared helper does.
+	stopBackgroundQuotaRefresh(t, server)
 
 	testCases := []struct {
 		name       string
