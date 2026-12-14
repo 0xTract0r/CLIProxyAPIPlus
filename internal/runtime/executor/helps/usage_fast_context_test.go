@@ -19,6 +19,7 @@ func TestCodexFastContextAttributionAndVisibleEvents(t *testing.T) {
 		{`{"service_tier":"fast"}`, `{"service_tier":"default"}`, false, "default", "default", "serving"},
 		{`{}`, `{"service_tier":"priority"}`, true, "priority", "account", "serving"},
 		{`{"service_tier":"priority"}`, `{"service_tier":"priority"}`, true, "priority", "both", "serving"},
+		{`{"service_tier":"ultrafast"}`, `{"service_tier":"ultrafast"}`, true, "ultrafast", "both", "serving"},
 		{`{"service_tier":"flex"}`, `{"service_tier":"flex"}`, false, "flex", "client", "serving"},
 		{`{}`, `{"service_tier":"unexpected"}`, false, "unexpected", "unknown", "serving"},
 		{`{"generate":false}`, `{}`, false, "auto", "default", "prewarm"},

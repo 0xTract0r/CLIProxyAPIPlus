@@ -2784,3 +2784,43 @@ func rawKeys(m map[string]json.RawMessage) []string {
 	}
 	return keys
 }
+
+func TestAccountUltrafastSettings(t *testing.T) {
+	for _, plan := range []string{"promax", "pro"} {
+		t.Run(plan, func(t *testing.T) {
+			manager := coreauth.NewManager(&memoryAuthStore{}, nil, nil)
+			auth := &coreauth.Auth{ID: plan + ".json", Provider: "codex",
+				Attributes: map[string]string{"plan_type": plan},
+				Metadata:   map[string]any{"type": "codex", "plan_type": "pro", "note": "before"}}
+			if _, err := manager.Register(context.Background(), auth); err != nil {
+				t.Fatal(err)
+			}
+			h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, manager)
+			for _, step := range []struct {
+				field   string
+				enabled bool
+			}{
+				{`,"ultrafast":true`, true}, {"", true}, {`,"ultrafast":false`, false},
+			} {
+				rec := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(rec)
+				body := `{"name":"` + auth.ID + `","disabled":false,"proxy_url":"direct","note":"after"` + step.field + `}`
+				ctx.Request = httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(body))
+				h.PatchAuthFileAccountSettings(ctx)
+				stored, _ := manager.GetByID(auth.ID)
+				if plan == "pro" {
+					if rec.Code != http.StatusBadRequest || stored.Metadata["note"] != "before" || stored.CodexUltrafastEnabled() {
+						t.Fatalf("ineligible PATCH status %d, note %v", rec.Code, stored.Metadata["note"])
+					}
+					break
+				}
+				var reply authFileAccountSettingsResponse
+				if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &reply) != nil ||
+					!reply.AccountSettings.UltrafastEligible || reply.AccountSettings.Ultrafast != step.enabled ||
+					stored.CodexUltrafastEnabled() != step.enabled || reply.AccountSettings.Fast {
+					t.Fatalf("PATCH %s status=%d, settings=%+v", step.field, rec.Code, reply.AccountSettings)
+				}
+			}
+		})
+	}
+}

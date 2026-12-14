@@ -58,7 +58,16 @@ func translateCodexRequestPairWithUpdateIntentContext(ctx context.Context, from,
 			return body, false, err
 		}
 		translated := sdktranslator.TranslateRequestEnvelope(ctx, from, to, sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: raw})
-		return translated.Body, translated.ConfigurationUpdatesChanged, translated.Err
+		body := translated.Body
+		// OpenAI translators omit ultrafast. Preserve the explicit request before the
+		// payload filters run; only the final account policy (applyCodexServiceTierPolicy)
+		// can authorize it, and it downgrades an ineligible account back to default.
+		if translated.Err == nil && to == sdktranslator.FormatCodex &&
+			(from == sdktranslator.FormatOpenAIResponse || from == sdktranslator.FormatOpenAI) &&
+			ojson.GetBytesNoCopy(raw, "service_tier").String() == "ultrafast" {
+			body = helps.SetStringIfDifferent(body, "service_tier", "ultrafast")
+		}
+		return body, translated.ConfigurationUpdatesChanged, translated.Err
 	}
 	if bytes.Equal(originalPayload, payload) {
 		body, changed, err := translate(payload)

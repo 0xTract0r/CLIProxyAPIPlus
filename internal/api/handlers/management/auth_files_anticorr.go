@@ -196,6 +196,11 @@ type authFileAccountSettingsView struct {
 	// accounts always report false. Mirrors executor.codexFastEnabled's
 	// "is fast configured at all" determination so the management card badge
 	// matches the runtime gate.
+	// UltrafastEligible reports whether this is a Codex Pro Max account that may
+	// turn on Ultrafast; Ultrafast reports whether the switch is currently on
+	// (and still eligible). Both mirror Auth.CodexUltrafastEligible/Enabled.
+	UltrafastEligible  bool                                          `json:"ultrafast_eligible"`
+	Ultrafast          bool                                          `json:"ultrafast"`
 	Fast               bool                                          `json:"fast"`
 	TransportProfile   any                                           `json:"transport_profile"`
 	TLSProfile         any                                           `json:"tls_profile"`
@@ -985,6 +990,8 @@ func buildAuthFileAccountSettingsView(auth *coreauth.Auth, cfg *config.Config) a
 		ManagedHeaders:     managedHeaders,
 		ExtraHeaders:       extraHeaders,
 		RefreshEnabled:     refreshEnabled,
+		UltrafastEligible:  auth.CodexUltrafastEligible(),
+		Ultrafast:          auth.CodexUltrafastEnabled(),
 		Fast:               accountSettingsFastEnabled(auth),
 		TransportProfile:   stored.TransportProfile,
 		TLSProfile:         stored.TLSProfile,
@@ -2405,6 +2412,7 @@ func (h *Handler) PatchAuthFileAccountSettings(c *gin.Context) {
 		ExtraHeaders     map[string]string `json:"extra_headers"`
 		RefreshEnabled   *bool             `json:"refresh_enabled"`
 		Fast             *bool             `json:"fast"`
+		Ultrafast        *bool             `json:"ultrafast"`
 		FarmEnrolled     *bool             `json:"farm_enrolled"`
 		TransportProfile any               `json:"transport_profile"`
 		TLSProfile       any               `json:"tls_profile"`
@@ -2427,6 +2435,13 @@ func (h *Handler) PatchAuthFileAccountSettings(c *gin.Context) {
 	targetAuth := findAuthByName(h.authManager, name)
 	if targetAuth == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "auth file not found"})
+		return
+	}
+
+	// Ultrafast may only be turned on for an Ultrafast-eligible Codex Pro Max account.
+	// Reject the write up front so an ineligible account never carries the flag.
+	if req.Ultrafast != nil && *req.Ultrafast && !targetAuth.CodexUltrafastEligible() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Ultrafast requires a Codex Pro Max account"})
 		return
 	}
 
@@ -2551,6 +2566,16 @@ func (h *Handler) PatchAuthFileAccountSettings(c *gin.Context) {
 	// sync and reaches the store the same way refresh_disabled/refresh_enabled do.
 	if req.Fast != nil && strings.EqualFold(providerKey(targetAuth), "codex") {
 		applyAuthFastModelsMetadata(targetAuth, *req.Fast)
+	}
+	// The Ultrafast switch is a single Metadata boolean (the 400 check above already
+	// rejected enabling it on an ineligible account). Turning it off deletes the key so
+	// a later downgrade cannot leave a stale true behind.
+	if req.Ultrafast != nil {
+		if *req.Ultrafast {
+			targetAuth.Metadata[coreauth.CodexUltrafastMetadataKey] = true
+		} else {
+			delete(targetAuth.Metadata, coreauth.CodexUltrafastMetadataKey)
+		}
 	}
 
 	targetAuth = h.syncAuthManagedHeaderState(c.Request.Context(), targetAuth)

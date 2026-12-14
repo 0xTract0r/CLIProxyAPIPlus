@@ -139,7 +139,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	// fork(anticorr): 采上游 Doc 管线后，在 doc→请求 前重注入 fast service_tier（priority 档 + 删未知档含 ultrafast）
 	// 与 identity-confuse（产出 identityState 供出站头归一/混淆与响应回换）。
 	// MERGE-REVIEW: fork applyImageGenerationPolicy(byte) 由上游 ensureImageGenerationToolDoc/normalizeCodexImageGenerationToolsDoc(Doc) 承接；校验档位等价。
-	fastAppliedBody := applyCodexServiceTierPolicy(doc.Bytes(), codexFastEnabled(auth, baseModel))
+	fastAppliedBody := applyCodexServiceTierPolicy(doc.Bytes(), auth, baseModel)
 	confusedBody, identityState := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, fastAppliedBody)
 	doc = ojson.NewDoc(confusedBody)
 

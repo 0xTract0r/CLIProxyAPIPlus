@@ -154,7 +154,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	// fast path (buildCodexWebsocketFastMainBody) still reads this upstreamBody; its
 	// session-instruction coverage is a separate open item, out of scope for this change.
 	upstreamBody, identityState := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, doc.Bytes())
-	upstreamBody = applyCodexServiceTierPolicy(upstreamBody, fastEnabled)
+	upstreamBody = applyCodexServiceTierPolicy(upstreamBody, auth, baseModel)
 	reporter.SetCodexFastContext(originalPayloadSource, upstreamBody, fastEnabled)
 	httpFallbackAllowed = codexHTTPFallbackAllowed(ctx, req, opts, upstreamBody)
 	if httpFallbackAllowed {
@@ -239,7 +239,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	outboundBody := body
 	if !useSIWC {
 		outboundBody, _ = applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, body)
-		outboundBody = applyCodexServiceTierPolicy(outboundBody, fastEnabled)
+		outboundBody = applyCodexServiceTierPolicy(outboundBody, auth, baseModel)
 	}
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, nativeRequest, opts.Headers)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, outboundBody, opts.Headers)

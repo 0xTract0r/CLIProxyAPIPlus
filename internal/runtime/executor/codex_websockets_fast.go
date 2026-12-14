@@ -22,16 +22,25 @@ import (
 // speedup.
 const codexFastPrewarmWarmupText = "<session warmup>"
 
-// codexFastEnabled reports whether the Codex priority/fast Responses websocket flow
-// is enabled for this credential AND this specific model. It is the per-account &
+// codexFastEnabled reports whether this credential selects ANY premium Codex
+// service tier (priority or ultrafast) for this model. It is the per-account &
 // per-model gate that parallels codexWebsocketsEnabled: fast is opt-in, never on by
-// default. It selects the priority service tier independently of transport; the
+// default. True exactly when codexAccountServiceTier resolves a non-empty tier, so
+// an Ultrafast-only account (Pro Max switch on, fast_models empty) still counts as
+// fast for the auto executor's WS routing and telemetry attribution.
+func codexFastEnabled(auth *cliproxyauth.Auth, model string) bool {
+	return codexAccountServiceTier(auth, model) != ""
+}
+
+// codexPriorityEnabled reports whether the Codex priority/fast Responses websocket
+// flow is enabled for this credential AND this specific model from the fast_models
+// allowlist. It selects the priority service tier independently of transport; the
 // auto executor prefers WS with a size guard for complete HTTP/SSE requests.
 //
 // The allowlist is sourced from auth.Attributes["fast_models"] (a normalized
 // comma-separated list written by the config synthesizer) with a Metadata fallback for
 // runtimes that carry it there. An entry of "*" enables every model for the account.
-func codexFastEnabled(auth *cliproxyauth.Auth, model string) bool {
+func codexPriorityEnabled(auth *cliproxyauth.Auth, model string) bool {
 	if auth == nil {
 		return false
 	}
@@ -97,30 +106,47 @@ func codexFastSessionFallbackID(opts cliproxyexecutor.Options, req cliproxyexecu
 	return ""
 }
 
-// applyCodexServiceTierPolicy makes the account setting authoritative for Codex Fast.
-// An enabled account always sends priority. A disabled account downgrades an explicit
-// client fast/priority request to default so a local /fast setting cannot bypass the
-// CPA account policy and consume premium credits. Other explicit tiers (notably flex)
-// keep their existing pass-through behavior.
-func applyCodexServiceTierPolicy(body []byte, fastEnabled bool) []byte {
+// applyCodexServiceTierPolicy makes the selected credential authoritative for the
+// Codex premium service tier, including for clients that omit it. The account owns
+// the tier: an Ultrafast-eligible account with the switch on sends ultrafast on the
+// allowlisted models, any other fast-enabled account sends priority, and a
+// fast-disabled account downgrades an explicit client fast/priority/ultrafast request
+// to default so a local /fast (or an injected ultrafast) cannot bypass the CPA account
+// policy and consume premium credits. Other explicit tiers (notably flex) keep their
+// existing pass-through behavior.
+func applyCodexServiceTierPolicy(body []byte, auth *cliproxyauth.Auth, model string) []byte {
 	if len(body) == 0 {
 		return body
 	}
-	tier := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "service_tier").String()))
-	target := ""
-	if fastEnabled {
-		target = "priority"
-	} else if tier == "fast" || tier == "priority" {
-		target = "default"
+	target := codexAccountServiceTier(auth, model)
+	if target == "" {
+		switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "service_tier").String())) {
+		case "priority", "fast", "ultrafast":
+			target = "default"
+		default:
+			return body
+		}
 	}
-	if target == "" || tier == target {
-		return body
+	return helps.SetStringIfDifferent(body, "service_tier", target)
+}
+
+// codexAccountServiceTier resolves the account-owned outbound service tier for this
+// model: "ultrafast" for an Ultrafast-enabled Pro Max account on an Ultrafast-capable
+// model, "priority" for any other fast-enabled account, or "" when fast is off. The
+// Ultrafast switch is independent of the fast_models allowlist (an Ultrafast account
+// with an empty allowlist still gets ultrafast on the capable models), so it is checked
+// before codexPriorityEnabled.
+func codexAccountServiceTier(auth *cliproxyauth.Auth, model string) string {
+	switch strings.ToLower(strings.TrimSpace(model)) {
+	case "gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol":
+		if auth.CodexUltrafastEnabled() {
+			return "ultrafast"
+		}
 	}
-	updated, err := sjson.SetBytes(body, "service_tier", target)
-	if err != nil || len(updated) == 0 {
-		return body
+	if codexPriorityEnabled(auth, model) {
+		return "priority"
 	}
-	return updated
+	return ""
 }
 
 // buildCodexWebsocketPrewarmBody builds the generate:false prewarm frame from the

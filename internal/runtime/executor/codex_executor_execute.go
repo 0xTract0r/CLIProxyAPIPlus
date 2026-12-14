@@ -204,7 +204,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	//      产出 identityState 供下方 applyCodexIdentityConfuseHeaders 与响应回换 applyCodexIdentityConfuseResponsePayload 使用。
 	// MERGE-REVIEW: fork=applyImageGenerationPolicy(byte) 由上游 ensureImageGenerationToolDoc/normalizeCodexImageGenerationToolsDoc(Doc) 承接；
 	// 校验 free/spark/responses-lite 跳过与剥离档位等价性。
-	fastAppliedBody := applyCodexServiceTierPolicy(doc.Bytes(), codexFastEnabled(auth, baseModel))
+	fastAppliedBody := applyCodexServiceTierPolicy(doc.Bytes(), auth, baseModel)
 	confusedBody, identityState := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, fastAppliedBody)
 	doc = ojson.NewDoc(confusedBody)
 
@@ -515,8 +515,16 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
 
 	helps.StripCodexSessionInstructionMarker(doc, from)
+	// fork(anticorr): compact 历史上透传其它 service_tier 档位，仅对新增的 ultrafast 高档走账号
+	// service_tier 策略（对齐生产 be80a42df executeCompact）。账号本身解析为 ultrafast（Pro Max
+	// 开关 + 资格），或客户端显式请求 ultrafast 时才应用：资格账号升到 ultrafast，非资格账号把
+	// ultrafast 降为 default，避免 compact 把 ultrafast 原样透传给上游。放在 identity-confuse 之前，
+	// 与主 Execute 路径（fast service_tier -> identity-confuse）一致。
+	if codexAccountServiceTier(auth, baseModel) == "ultrafast" ||
+		strings.EqualFold(strings.TrimSpace(doc.Get("service_tier").String()), "ultrafast") {
+		doc = ojson.NewDoc(applyCodexServiceTierPolicy(doc.Bytes(), auth, baseModel))
+	}
 	// fork(anticorr): compact 路径 identity-confuse body（产出 identityState 供出站头归一/混淆）。
-	// compact 不走 fast service_tier（与 fork 原行为一致，compact/summarization 不带 tools 档位）。
 	confusedBody, identityState := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayloadSource, doc.Bytes())
 	doc = ojson.NewDoc(confusedBody)
 	url := strings.TrimSuffix(baseURL, "/") + "/responses/compact"

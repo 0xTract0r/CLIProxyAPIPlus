@@ -161,7 +161,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	// rewriter in the streaming goroutine. Order mirrors codex_websockets_execute.go
 	// (body -> service tier -> fast context -> high-water persist -> identity headers).
 	upstreamBody, identityState := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayload, clientBody)
-	upstreamBody = applyCodexServiceTierPolicy(upstreamBody, fastEnabled)
+	upstreamBody = applyCodexServiceTierPolicy(upstreamBody, auth, baseModel)
 	reporter.SetCodexFastContext(originalPayload, upstreamBody, fastEnabled)
 	// codex 版本高水位持久化（真实 serving 路径：WS ExecuteStream 出站）。prepare 内的
 	// applyCodexWebsocketHeaders 已解析本次 CLI 高水位画像，这里透出给 auth manager 做
@@ -1317,7 +1317,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStreamBody(ctx context.Co
 	// mutate the doc below, so this copy must be taken here. The outbound frame and fast turn
 	// still use the post-instruction body derived in ExecuteStream; this copy is lease-only.
 	independenceBody, _ := applyCodexIdentityConfuseBody(e.cfg, auth, originalPayload, doc.Bytes())
-	independenceBody = applyCodexServiceTierPolicy(independenceBody, codexFastEnabled(auth, baseModel))
+	independenceBody = applyCodexServiceTierPolicy(independenceBody, auth, baseModel)
 
 	return &codexWebsocketStreamBody{
 		ctx:                      ctx,
@@ -1371,7 +1371,7 @@ func (e *CodexWebsocketsExecutor) finalizeCodexWebsocketStream(bodyPrepared *cod
 	// which ExecuteStream sends from the post-policy upstreamBody. applyCodexServiceTierPolicy
 	// only touches service_tier, so deriving the hint body here keeps hint<->frame tier
 	// consistent; the identity rewrite (applied to the frame) does not affect the tier.
-	hintBody := applyCodexServiceTierPolicy(body, codexFastEnabled(auth, bodyPrepared.baseModel))
+	hintBody := applyCodexServiceTierPolicy(body, auth, bodyPrepared.baseModel)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, hintBody, opts.Headers)
 	applyModelHeaderOverrides(wsHeaders, upstreamModel)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {

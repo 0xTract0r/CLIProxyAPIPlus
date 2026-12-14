@@ -293,21 +293,33 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 反关联-Codex WS uTLS接线	applyCodexRustlsWebsocketTLS@ws_connection	pattern	applyCodexRustlsWebsocketTLS\(dialer,	internal/runtime/executor/codex_websockets_connection.go
 反关联-Codex sideband uTLS接线	applyCodexRustlsSidebandTLS@sideband	pattern	applyCodexRustlsSidebandTLS\(dialer,	internal/client/codex/live/sideband.go
 
-# === Codex fast/priority WS 传输门控 + service_tier 账号策略守护(7) ===
+# === Codex fast/priority/Ultrafast WS 传输门控 + service_tier 账号策略守护 ===
 # 补硬:fork-only 的 codex fast/priority 传输能力。fast 蕴含 ws:fast 开时把 HTTP/SSE
 #   下游路由到 ws 上游(codexAutoRouteToWebsocket)。applyCodexServiceTierPolicy 让账号开关
-#   成为最终策略:开启时强制 priority,关闭时把客户端 fast/priority 覆盖为 default。上游同步
-#   若删掉任一路径接线,客户端就可能绕过账号策略继续按 Fast 扣费;这里同时守护 HTTP/WS
-#   的 execute/stream 四条出站路径。
+#   成为最终策略:开启时默认 priority,符合 Pro Max 资格且账号 Ultrafast 开关打开时在
+#   Ultrafast 模型上使用 ultrafast,关闭时把客户端 fast/priority/ultrafast 覆盖为 default。
+#   codexAccountServiceTier/CodexUltrafastEligible/CodexUltrafastEnabled 是档位判定核心;
+#   上游同步若删掉任一路径接线,客户端就可能绕过账号策略继续按 Fast/Ultrafast 扣费,或把未授权
+#   的 ultrafast 透传给上游(封号面)。这里守护 HTTP/WS execute/stream 四条出站路径,外加 v8
+#   的 independenceBody(lease)/hintBody(路由hint)两条 service_tier 调用点。
 反关联-Codex fast门控	codexFastEnabled	symbol	^func codexFastEnabled\(	internal/runtime/executor/codex_websockets_fast.go
+反关联-Codex priority门控	codexPriorityEnabled	symbol	^func codexPriorityEnabled\(	internal/runtime/executor/codex_websockets_fast.go
+反关联-Codex 账号service_tier解析	codexAccountServiceTier	symbol	^func codexAccountServiceTier\(	internal/runtime/executor/codex_websockets_fast.go
+反关联-Codex Ultrafast资格	CodexUltrafastEligible	symbol	^func \(a \*Auth\) CodexUltrafastEligible\(	sdk/cliproxy/auth/account_tier.go
+反关联-Codex Ultrafast开关	CodexUltrafastEnabled	symbol	^func \(a \*Auth\) CodexUltrafastEnabled\(	sdk/cliproxy/auth/account_tier.go
 反关联-Codex fast路由接线	codexAutoRouteToWebsocket@auto_executor	pattern	codexAutoRouteToWebsocket\(ctx, auth, req\.Model\)	internal/runtime/executor/codex_websockets_executor.go
 反关联-Codex fast service_tier账号策略	applyCodexServiceTierPolicy	symbol	^func applyCodexServiceTierPolicy\(	internal/runtime/executor/codex_websockets_fast.go
-反关联-Codex fast service_tier策略@ws_execute	applyCodexServiceTierPolicy@ws_execute	pattern	applyCodexServiceTierPolicy\(upstreamBody, fastEnabled\)	internal/runtime/executor/codex_websockets_execute.go
-反关联-Codex fast service_tier策略@ws_stream	applyCodexServiceTierPolicy@ws_stream	pattern	applyCodexServiceTierPolicy\(upstreamBody, fastEnabled\)	internal/runtime/executor/codex_websockets_stream.go
-反关联-Codex fast service_tier策略@http_execute	applyCodexServiceTierPolicy@http_execute	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_execute.go
-反关联-Codex fast service_tier策略@http_stream	applyCodexServiceTierPolicy@http_stream	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), codexFastEnabled\(auth, baseModel\)\)	internal/runtime/executor/codex_executor_stream.go
+反关联-Codex fast service_tier策略@ws_execute	applyCodexServiceTierPolicy@ws_execute	pattern	applyCodexServiceTierPolicy\(upstreamBody, auth, baseModel\)	internal/runtime/executor/codex_websockets_execute.go
+反关联-Codex fast service_tier策略@ws_stream	applyCodexServiceTierPolicy@ws_stream	pattern	applyCodexServiceTierPolicy\(upstreamBody, auth, baseModel\)	internal/runtime/executor/codex_websockets_stream.go
+反关联-Codex fast service_tier策略@http_execute	applyCodexServiceTierPolicy@http_execute	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), auth, baseModel\)	internal/runtime/executor/codex_executor_execute.go
+反关联-Codex fast service_tier策略@http_stream	applyCodexServiceTierPolicy@http_stream	pattern	applyCodexServiceTierPolicy\(doc\.Bytes\(\), auth, baseModel\)	internal/runtime/executor/codex_executor_stream.go
+反关联-Codex fast service_tier策略@independenceBody	applyCodexServiceTierPolicy@independenceBody@ws_stream	pattern	applyCodexServiceTierPolicy\(independenceBody, auth, baseModel\)	internal/runtime/executor/codex_websockets_stream.go
+反关联-Codex fast service_tier策略@hintBody	applyCodexServiceTierPolicy@hintBody@ws_stream	pattern	applyCodexServiceTierPolicy\(body, auth, bodyPrepared\.baseModel\)	internal/runtime/executor/codex_websockets_stream.go
 反关联-Codex fast管理面视图	accountSettingsFastEnabled	symbol	^func accountSettingsFastEnabled\(	internal/api/handlers/management/auth_files_anticorr.go
 反关联-Codex fast管理面写入	applyAuthFastModelsMetadata	symbol	^func applyAuthFastModelsMetadata\(	internal/api/handlers/management/auth_files_anticorr.go
+反关联-Codex Ultrafast管理面校验	CodexUltrafastEligible@patch	pattern	!targetAuth\.CodexUltrafastEligible\(\)	internal/api/handlers/management/auth_files_anticorr.go
+反关联-Codex Ultrafast管理面写入	CodexUltrafastMetadataKey@patch	pattern	targetAuth\.Metadata\[coreauth\.CodexUltrafastMetadataKey\]	internal/api/handlers/management/auth_files_anticorr.go
+反关联-Codex Ultrafast compact门	codexAccountServiceTier@compact	pattern	codexAccountServiceTier\(auth, baseModel\) == "ultrafast"	internal/runtime/executor/codex_executor_execute.go
 
 # === Codex 非 fast 出站帧 service_tier 降级(封号面)守护(4) ===
 # 补硬:非 fast(且非 SIWC)账号的 WS 出站帧必须发 post-policy body——service_tier 从客户端
@@ -319,7 +331,7 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 #   stream 侧 outboundBody 取自已应用策略的 upstreamBody。SIWC 用自身凭据保留 pre-policy body,不在此守护内。
 反关联-Codex非fast出站帧post-policy@ws_execute	frameCodexWebsocketRequestBody@outboundBody@ws_execute	pattern	frameCodexWebsocketRequestBody\(outboundBody\)	internal/runtime/executor/codex_websockets_execute.go
 反关联-Codex非fast出站帧post-policy@ws_stream	frameCodexWebsocketRequestBody@outboundBody@ws_stream	pattern	frameCodexWebsocketRequestBody\(outboundBody\)	internal/runtime/executor/codex_websockets_stream.go
-反关联-Codex非fast降级outboundBody@ws_execute	applyCodexServiceTierPolicy@outboundBody@ws_execute	pattern	applyCodexServiceTierPolicy\(outboundBody, fastEnabled\)	internal/runtime/executor/codex_websockets_execute.go
+反关联-Codex非fast降级outboundBody@ws_execute	applyCodexServiceTierPolicy@outboundBody@ws_execute	pattern	applyCodexServiceTierPolicy\(outboundBody, auth, baseModel\)	internal/runtime/executor/codex_websockets_execute.go
 反关联-Codex非fast出站body接post-policy@ws_stream	outboundBody-from-upstreamBody@ws_stream	pattern	outboundBody := upstreamBody	internal/runtime/executor/codex_websockets_stream.go
 
 # === Codex fast 完整流程(prewarm -> main turn 链接)守护(3) ===
