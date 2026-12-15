@@ -320,6 +320,21 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 反关联-Codex Ultrafast管理面校验	CodexUltrafastEligible@patch	pattern	!targetAuth\.CodexUltrafastEligible\(\)	internal/api/handlers/management/auth_files_anticorr.go
 反关联-Codex Ultrafast管理面写入	CodexUltrafastMetadataKey@patch	pattern	targetAuth\.Metadata\[coreauth\.CodexUltrafastMetadataKey\]	internal/api/handlers/management/auth_files_anticorr.go
 反关联-Codex Ultrafast compact门	codexAccountServiceTier@compact	pattern	codexAccountServiceTier\(auth, baseModel\) == "ultrafast"	internal/runtime/executor/codex_executor_execute.go
+#
+# Codex 原始套餐(Pro Max/promax)识别守护:CodexUltrafastEligible/CodexSubscriptionTier 读
+#   Attributes["plan_type"],必须是 id_token 的未折叠 chatgpt_plan_type。配额轮询会把顶层
+#   plan_type 折叠写成 pro(NormalizeCodexSubscriptionPlan),上游 456d4c371 把合成器改成
+#   "顶层优先"后 promax 号重载即丢 Ultrafast 资格(生产 c6c3d3ab1 为 true、v8 为 false)。
+#   这里钉死:ResolveAuthPlanType 先读 claim;合成器/管理面 PATCH/刷新三处都走它;合成器不得
+#   再直接按顶层 plan_type 赋值。行为由 codex_plan_type_fork_test.go、
+#   codex_promax_plan_type_test.go(刷新→配额轮询→重载抖动回归)、codex_promax_refresh_test.go 守护。
+反关联-Codex 原始套餐解析	ResolveAuthPlanType	symbol	^func ResolveAuthPlanType\(	internal/auth/codex/plan_type.go
+反关联-Codex 原始套餐claim优先	ResolveAuthPlanType@claim_first	pattern	if pt := strings\.TrimSpace\(claims\.CodexAuthInfo\.ChatgptPlanType\); pt != "" \{	internal/auth/codex/plan_type.go
+反关联-Codex 原始套餐接线@synthesizer	ResolveAuthPlanType@synthesizer	pattern	codex\.ResolveAuthPlanType\(metadata\)	internal/watcher/synthesizer/file.go
+反关联-Codex 原始套餐顶层优先回退@synthesizer	metadata-first-plan_type@synthesizer	pattern_absent	a\.Attributes\["plan_type"\] = strings\.TrimSpace\(ptRaw\)	internal/watcher/synthesizer/file.go
+反关联-Codex 原始套餐接线@patch	ResolveAuthPlanType@patch	pattern	codex\.ResolveAuthPlanType\(auth\.Metadata\)	internal/api/handlers/management/auth_files_fields.go
+反关联-Codex 原始套餐接线@refresh	ResolveAuthPlanType@refresh	pattern	codexauth\.ResolveAuthPlanType\(map\[string\]any\{"id_token": td\.IDToken\}\)	internal/runtime/executor/codex_executor_auth.go
+反关联-Codex 抖动回归测试	TestCodexPromaxPlanTypeSurvivesRefreshAndQuotaPoll	symbol	^func TestCodexPromaxPlanTypeSurvivesRefreshAndQuotaPoll\(	internal/api/handlers/management/codex_promax_plan_type_test.go
 
 # === Codex 非 fast 出站帧 service_tier 降级(封号面)守护(4) ===
 # 补硬:非 fast(且非 SIWC)账号的 WS 出站帧必须发 post-policy body——service_tier 从客户端

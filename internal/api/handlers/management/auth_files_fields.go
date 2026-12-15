@@ -820,18 +820,9 @@ func syncAuthFilePlanTypeAttribute(auth *coreauth.Auth) {
 	if auth.Attributes == nil {
 		auth.Attributes = make(map[string]string)
 	}
-	newPlanType := ""
-	if auth.Metadata != nil {
-		if ptRaw, ok := auth.Metadata["plan_type"].(string); ok && strings.TrimSpace(ptRaw) != "" {
-			newPlanType = strings.TrimSpace(ptRaw)
-		} else if idTokenRaw, ok := auth.Metadata["id_token"].(string); ok && strings.TrimSpace(idTokenRaw) != "" {
-			if claims, errParse := codex.ParseJWTToken(idTokenRaw); errParse == nil && claims != nil {
-				newPlanType = claims.GetPlanType()
-			} else {
-				newPlanType = codex.DefaultPlanType
-			}
-		}
-	}
+	// fork(Ultrafast): same precedence as the file synthesizer — raw id_token
+	// claim first, folded top-level plan_type only as fallback.
+	newPlanType := codex.ResolveAuthPlanType(auth.Metadata)
 	if newPlanType != "" {
 		auth.Attributes["plan_type"] = newPlanType
 	} else {

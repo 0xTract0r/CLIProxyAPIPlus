@@ -421,16 +421,14 @@ func synthesizeFileAuths(ctx *SynthesisContext, fullPath string, data []byte) ([
 			a.Attributes["base_url"] = kimiauth.ResolveKimiAPIBaseURL(resolvedDomain)
 		}
 	}
-	// For codex auth files, extract plan_type from metadata or JWT id_token.
+	// For codex auth files, extract plan_type from the JWT id_token claim, falling
+	// back to top-level metadata. fork(Ultrafast): the raw claim must win — the
+	// top-level plan_type is folded (promax -> pro) by the quota poller, and
+	// CodexUltrafastEligible / CodexSubscriptionTier read this attribute as the
+	// unfolded claim. See codex.ResolveAuthPlanType.
 	if provider == "codex" {
-		if ptRaw, ok := metadata["plan_type"].(string); ok && strings.TrimSpace(ptRaw) != "" {
-			a.Attributes["plan_type"] = strings.TrimSpace(ptRaw)
-		} else if idTokenRaw, ok := metadata["id_token"].(string); ok && strings.TrimSpace(idTokenRaw) != "" {
-			if claims, errParse := codex.ParseJWTToken(idTokenRaw); errParse == nil && claims != nil {
-				a.Attributes["plan_type"] = claims.GetPlanType()
-			} else {
-				a.Attributes["plan_type"] = codex.DefaultPlanType
-			}
+		if planType := codex.ResolveAuthPlanType(metadata); planType != "" {
+			a.Attributes["plan_type"] = planType
 		}
 	}
 	a.BindFileSnapshot(fullPath, data)

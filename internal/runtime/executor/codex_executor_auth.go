@@ -422,11 +422,17 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 				auth.Metadata["type"] = "codex"
 				auth.Metadata["last_refresh"] = time.Now().Format(time.RFC3339)
 
-				planType := strings.TrimSpace(td.PlanType)
-				if planType == "" && td.IDToken != "" {
-					if claims, errParse := codexauth.ParseJWTToken(td.IDToken); errParse == nil && claims != nil {
-						planType = claims.GetPlanType()
-					}
+				// fork(Ultrafast): same precedence as the file synthesizer — the
+				// raw id_token chatgpt_plan_type (e.g. "promax") wins. A response
+				// without a parsable id_token keeps the current raw plan instead of
+				// upstream's "free" default, so it cannot demote a Pro Max account
+				// to free (production never touched plan_type on refresh).
+				planType := codexauth.ResolveAuthPlanType(map[string]any{"id_token": td.IDToken})
+				if planType == "" {
+					planType = strings.TrimSpace(auth.Attributes["plan_type"])
+				}
+				if planType == "" {
+					planType = strings.TrimSpace(td.PlanType)
 				}
 				if planType == "" {
 					planType = codexauth.DefaultPlanType
