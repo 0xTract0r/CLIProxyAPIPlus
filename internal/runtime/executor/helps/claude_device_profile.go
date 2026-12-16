@@ -30,6 +30,23 @@ const (
 	defaultClaudeFingerprintOS             = "MacOS"
 	defaultClaudeFingerprintArch           = "arm64"
 
+	// fork(anticorr) device-version parity: claudeNoCandidateFallback* is the
+	// device high-water FALLBACK floor — the triple an account egresses when no
+	// stronger real observation (own, global or persisted) exists. It is the
+	// production c6c3d3ab1 floor triple, kept separate from
+	// defaultClaudeFingerprint* above, which upstream b4e7dbd2c raised to 2.1.321 for
+	// native-client detection, the stabilize-off legacy identity and the OAuth
+	// token/refresh User-Agent lockstep. Using 2.1.321 as the fallback floor
+	// swallowed every real fleet observation below it (a 2.1.319 global high-water
+	// never exceeded it), so accounts production egresses at 2.1.319 egressed
+	// 2.1.321 instead. Readers: claudeFallbackBaseline, candidate extraction, the
+	// stabilize-off legacy identity (ApplyClaudeLegacyDeviceHeaders) and
+	// DefaultClaudeFingerprintUserAgent (its cc_entrypoint pair) — production used
+	// one 2.1.211 constant for all four. Operator claude-header-defaults still win.
+	claudeNoCandidateFallbackUserAgent      = "claude-cli/2.1.211 (external, cli)"
+	claudeNoCandidateFallbackPackageVersion = "0.94.0"
+	claudeNoCandidateFallbackRuntimeVersion = "v26.3.0"
+
 	// defaultClaudeFarmFingerprintOS / defaultClaudeFarmFingerprintArch are the
 	// platform (X-Stainless-Os / X-Stainless-Arch) applied to a FARM-BOUND Claude
 	// account (one bound to a real container device_id) when the operator has not
@@ -238,6 +255,17 @@ func MapStainlessArch() string {
 }
 
 func defaultClaudeDeviceProfile(cfg *config.Config) ClaudeDeviceProfile {
+	return claudeDeviceProfileWithDefaults(cfg, defaultClaudeFingerprintUserAgent, defaultClaudeFingerprintPackageVersion, defaultClaudeFingerprintRuntimeVersion)
+}
+
+// claudeNoCandidateFallbackProfile returns the device high-water fallback floor:
+// operator claude-header-defaults when set, otherwise the production c6c3d3ab1
+// triple (see claudeNoCandidateFallback*).
+func claudeNoCandidateFallbackProfile(cfg *config.Config) ClaudeDeviceProfile {
+	return claudeDeviceProfileWithDefaults(cfg, claudeNoCandidateFallbackUserAgent, claudeNoCandidateFallbackPackageVersion, claudeNoCandidateFallbackRuntimeVersion)
+}
+
+func claudeDeviceProfileWithDefaults(cfg *config.Config, defaultUserAgent, defaultPackageVersion, defaultRuntimeVersion string) ClaudeDeviceProfile {
 	hdrDefault := func(cfgVal, fallback string) string {
 		if strings.TrimSpace(cfgVal) != "" {
 			return strings.TrimSpace(cfgVal)
@@ -251,9 +279,9 @@ func defaultClaudeDeviceProfile(cfg *config.Config) ClaudeDeviceProfile {
 	}
 
 	profile := ClaudeDeviceProfile{
-		UserAgent:      hdrDefault(hd.UserAgent, defaultClaudeFingerprintUserAgent),
-		PackageVersion: hdrDefault(hd.PackageVersion, defaultClaudeFingerprintPackageVersion),
-		RuntimeVersion: hdrDefault(hd.RuntimeVersion, defaultClaudeFingerprintRuntimeVersion),
+		UserAgent:      hdrDefault(hd.UserAgent, defaultUserAgent),
+		PackageVersion: hdrDefault(hd.PackageVersion, defaultPackageVersion),
+		RuntimeVersion: hdrDefault(hd.RuntimeVersion, defaultRuntimeVersion),
 		OS:             hdrDefault(hd.OS, defaultClaudeFingerprintOS),
 		Arch:           hdrDefault(hd.Arch, defaultClaudeFingerprintArch),
 		Source:         defaultManagedHeaderProfileSource(),
@@ -765,7 +793,10 @@ func extractClaudeDeviceProfile(headers http.Header, cfg *config.Config) (Claude
 		return ClaudeDeviceProfile{}, false
 	}
 
-	baseline := defaultClaudeDeviceProfile(cfg)
+	// fork(anticorr) device-version parity: a candidate missing/invalid
+	// package/runtime headers inherits the production fallback triple, as the
+	// production c6c3d3ab1 extraction did from its 0.94.0 / v26.3.0 floor.
+	baseline := claudeNoCandidateFallbackProfile(cfg)
 	packageVersion := firstNonEmptyHeader(headers, "X-Stainless-Package-Version", baseline.PackageVersion)
 	if !claudePackageVersionPattern.MatchString(packageVersion) {
 		packageVersion = baseline.PackageVersion
@@ -1148,7 +1179,10 @@ func applyFarmDevicePlatformBaseline(auth *cliproxyauth.Auth, baseline ClaudeDev
 }
 
 func claudeFallbackBaseline(auth *cliproxyauth.Auth, apiKey string, cfg *config.Config) ClaudeDeviceProfile {
-	baseline := defaultClaudeDeviceProfile(cfg)
+	// fork(anticorr) device-version parity: the no-candidate fallback floor is the
+	// production c6c3d3ab1 triple (claudeNoCandidateFallbackProfile), not the
+	// 2.1.321 detection floor; see claudeNoCandidateFallback*.
+	baseline := claudeNoCandidateFallbackProfile(cfg)
 
 	// TR3 每账号出站平台分流：农场号（绑定真实容器 device_id）出站平台钉到容器真实
 	// Linux，与其旁路遥测通道在同一 device_id 下的 OS 保持一致；普通号无此侧信道，保持
@@ -1166,72 +1200,42 @@ func claudeFallbackBaseline(auth *cliproxyauth.Auth, apiKey string, cfg *config.
 		return baseline
 	}
 
-	// 反关联修复 B（R5）：抬高 floor 时把版本三元组当原子单元处理，三元组整体来自同一次
-	// 真实观测，绝不把抬高的 UA 与 baseline 旧常量 pkg/runtime 拼接。
+	// 反关联修复 B（R5）：抬高 floor 时把版本三元组当原子单元处理。
+	// 优先取本账号观测到的最高版本**完整三元组**；本账号零观测时回退全局最高版本
+	// **完整三元组**。三元组（UA/version + pkg + runtime）全部来自同一次真实观测，
+	// 绝不把抬高的 UA 与 baseline 旧常量 pkg/runtime 拼接。
 	//
-	// 反关联 Item3b（用户决策=尊重观测值）：区分「本账号自己的真实高水位」与「跨账号全局
-	// 高水位」。
-	//   - 本账号自己的真实高水位 = 本账号自己的内存观测（own scope keys，排除跨账号共享的
-	//     "global" 种子桶）与本账号持久化进 auth.Metadata 的高水位，取 max。
-	//   - 跨账号全局高水位 = 任一真实客户端在本代理上呈现过的最高版本（globalClaude
-	//     ObservedHighWaterProfile 扫描所有非农场观测），仅用于本账号零（自身）观测时的
-	//     fleet 兜底。
+	// fork(anticorr) device-version parity：本组合规则逐字回到生产 c6c3d3ab1。
+	// 上游合并期 Item3b（c3cb0181d）把「本账号自身高水位」与 persisted 合并后整体采用、
+	// 即便低于 floor，且排除 "global" 种子桶；但 persisted 高水位只升不降、可能早已陈旧
+	// （APUS-01 persisted 2.1.260 而全局真实 2.1.319），结果反而让这些号出站一个陈旧的
+	// 低版本，与生产（全局 2.1.319）分叉。Item3b 想避免的「被 2.1.321 floor 顶高」在
+	// floor 回到生产 2.1.211 后不再成立，因此这里不再区分 own/global：
+	// ceiling = max(本账号观测(含 global 种子桶)或全局高水位, persisted)，仅当高于
+	// baseline 才整体抬升。
 	observationKeys := claudeDeviceProfileObservationCacheKeys(auth, apiKey)
-	ownObservationKeys := observationKeys
-	if globalKey := claudeGlobalObservationCacheKey(); globalKey != "" {
-		ownObservationKeys = make([]string, 0, len(observationKeys))
-		for _, key := range observationKeys {
-			if key == globalKey {
-				continue
-			}
-			ownObservationKeys = append(ownObservationKeys, key)
-		}
+	ceilingProfile, hasCeiling := claudeObservedHighWaterProfile(observationKeys)
+	if !hasCeiling {
+		ceilingProfile, hasCeiling = globalClaudeObservedHighWaterProfile()
 	}
-	ownProfile, hasOwn := claudeObservedHighWaterProfile(ownObservationKeys)
-	// claude 版本高水位持久化：重启/部署后内存观测被清空，会回落到 floor。这里把上一次
-	// persist 进 auth.Metadata 的高水位三元组作为本账号自身的 ceiling 候选，与内存观测取
-	// max。persisted 三元组本身来自上一进程里已过 sanity-ceiling gate 的真实观测（写回点在
-	// RaiseClaudeDeviceHighWater 之前已做 sanity 校验），因此不会固化伪造超高版本。第一笔
-	// 请求即可从 persisted 值起步，而非回 floor。
+
+	// claude 版本高水位持久化：重启/部署后内存观测被清空，会回落到 floor 2.1.211。
+	// 这里把上一次 persist 进 auth.Metadata 的高水位三元组作为额外的 ceiling 候选，
+	// 与内存观测取 max。persisted 三元组本身来自上一进程里已过 sanity-ceiling gate 的
+	// 真实观测（写回点在 RaiseClaudeDeviceHighWater 之前已做 sanity 校验），因此不会
+	// 固化伪造超高版本。第一笔请求即可从 persisted 值起步，而非回 floor。
 	if persisted, hasPersisted := claudePersistedHighWaterProfile(auth); hasPersisted {
-		if !hasOwn || persisted.version.Compare(ownProfile.version) > 0 {
-			ownProfile = persisted
-			hasOwn = true
+		if !hasCeiling || persisted.version.Compare(ceilingProfile.version) > 0 {
+			ceilingProfile = persisted
+			hasCeiling = true
 		}
 	}
 
-	globalProfile, hasGlobal := globalClaudeObservedHighWaterProfile()
-
-	// 反关联 Item3b 应用方式：静态硬编码 floor（defaultClaudeFingerprint*，当前
-	// 2.1.321 / 0.128.0 / v26.12.1）只作为「零（自身）观测新账号」的兜底下限，绝不覆盖
-	// 账号自己已观测/存储到的真实版本。把某账号自己真实观测/存储到的 below-floor 版本
-	// （例如 2.1.211）垫高到 2.1.321 = 账号对外声称一个它从没发过的版本 = 去匿名破绽，比
-	// 出站真实较低版本更糟。
-	//   - 本账号自己有真实高水位（hasOwn）：整体采用该真实三元组——即便它低于静态 floor。
-	//     （观测之间仍单调向上，见 claudeObservedHighWaterProfile 取 max；这里只是不让静态
-	//     floor 再把它顶高。）
-	//   - 否则若有跨账号全局高水位（hasGlobal）：这是别号的版本、本账号从没发过，floor 仍是
-	//     下限——零观测账号至少出站 floor 版本，不被别号的 below-floor 版本拉低。
-	//   - 两者都无：三元组停在 baseline（= 静态 floor 或 operator 配置）。
-	//
-	// operator 例外：operator 显式配置了 claude-header-defaults.user-agent 时，该 baseline
-	// 是 operator 的权威 floor（与 ClaudeDeviceProfileStaleGuardActive 把 operator UA 视作权威
-	// floor、压制 stale-guard 的语义一致）。此时即便本账号自己的观测低于配置 floor 也 floor-up
-	// 到配置值（operator 等于断言整个 fleet 至少运行该版本；由
-	// TestResolveClaudeDeviceProfile_FloorsUpObservedCLIBelowConfiguredFallback 守护）。改动
-	// 只针对 stale-prone 的硬编码静态 floor，不弱化 operator 显式 floor。
-	operatorConfiguredBaseline := cfg != nil && strings.TrimSpace(cfg.ClaudeHeaderDefaults.UserAgent) != ""
-	switch {
-	case hasOwn && !operatorConfiguredBaseline:
-		baseline = withClaudeFloorProfile(baseline, ownProfile, observedManagedHeaderProfileSource())
-	case hasOwn:
-		if !baseline.hasVersion || ownProfile.version.Compare(baseline.version) > 0 {
-			baseline = withClaudeFloorProfile(baseline, ownProfile, observedManagedHeaderProfileSource())
-		}
-	case hasGlobal:
-		if !baseline.hasVersion || globalProfile.version.Compare(baseline.version) > 0 {
-			baseline = withClaudeFloorProfile(baseline, globalProfile, observedManagedHeaderProfileSource())
-		}
+	// 只有当存在同一次真实观测的完整三元组、且其版本高于 baseline 时才整体抬升；
+	// 否则三元组整体停在 baseline（baseline 自身是内部自洽的真实发布三元组：
+	// 2.1.211 / 0.94.0 / v26.3.0，或 operator 配置）。
+	if hasCeiling && (!baseline.hasVersion || ceilingProfile.version.Compare(baseline.version) > 0) {
+		baseline = withClaudeFloorProfile(baseline, ceilingProfile, observedManagedHeaderProfileSource())
 	}
 
 	// online-update（npm latest）只产出一个 version 数字，没有与之配套的真实
@@ -1668,7 +1672,7 @@ func ApplyClaudeDefaultDeviceProfileHeaders(r *http.Request, cfg *config.Config)
 // the billing cc_entrypoint that will actually appear in that floored UA suffix
 // and keep the two self-consistent (anti-correlation invariant).
 func DefaultClaudeFingerprintUserAgent(cfg *config.Config) string {
-	return defaultClaudeDeviceProfile(cfg).UserAgent
+	return claudeNoCandidateFallbackProfile(cfg).UserAgent
 }
 
 func ApplyClaudeLegacyDeviceHeaders(r *http.Request, ginHeaders http.Header, cfg *config.Config, confirmedClaudeCode bool, keepNewerVersions ...bool) {
@@ -1676,7 +1680,13 @@ func ApplyClaudeLegacyDeviceHeaders(r *http.Request, ginHeaders http.Header, cfg
 		return
 	}
 	allowNewer := len(keepNewerVersions) > 0 && keepNewerVersions[0]
-	profile := defaultClaudeDeviceProfile(cfg)
+	// fork(anticorr) device-version parity: the stabilize-off identity floors onto
+	// the same production fallback triple the device profile (and therefore the
+	// body billing cc_version) falls back to. Using the 2.1.321 detection floor here
+	// would egress a 2.1.321 UA next to a 2.1.211 cc_version on a zero-observation
+	// account — a one-account-two-versions tell production never produced (its
+	// legacy path and fallback floor were the same 2.1.211 constant).
+	profile := claudeNoCandidateFallbackProfile(cfg)
 	miscEnsure := func(name, fallback string, valid func(string) bool) {
 		if current := strings.TrimSpace(r.Header.Get(name)); current != "" && (valid == nil || valid(current)) {
 			return

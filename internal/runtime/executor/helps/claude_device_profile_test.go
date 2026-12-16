@@ -53,10 +53,10 @@ func TestResolveClaudeDeviceProfile_OnlineRegistryNeverExceedsRealObservation(t 
 		ID:       "claude-zero-observation-auth",
 		Provider: "claude",
 	}, "", nil, cfg)
-	if got := zeroObs.VersionString(); got != "2.1.321" {
-		t.Fatalf("zero-observation version = %q, want static floor 2.1.321 (npm must not be a ceiling)", got)
+	if got := zeroObs.VersionString(); got != "2.1.211" {
+		t.Fatalf("zero-observation version = %q, want static floor 2.1.211 (npm must not be a ceiling)", got)
 	}
-	if got := zeroObs.UserAgent; !strings.Contains(got, "claude-cli/2.1.321") {
+	if got := zeroObs.UserAgent; !strings.Contains(got, "claude-cli/2.1.211") {
 		t.Fatalf("zero-observation UserAgent = %q, want static floor, not npm latest", got)
 	}
 
@@ -442,8 +442,8 @@ func TestResolveClaudeDeviceProfile_ZeroObservationDoesNotReportNpmLatest(t *tes
 	}
 
 	profile := ResolveClaudeDeviceProfile(&cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-empty-auth", Provider: "claude"}, "", nil, cfg)
-	if got := profile.VersionString(); got != "2.1.321" {
-		t.Fatalf("zero-observation version = %q, want static floor 2.1.321, never npm latest", got)
+	if got := profile.VersionString(); got != "2.1.211" {
+		t.Fatalf("zero-observation version = %q, want static floor 2.1.211, never npm latest", got)
 	}
 }
 
@@ -475,8 +475,8 @@ func TestResolveClaudeDeviceProfile_OnlineUpdateDisabledByDefaultBehavior(t *tes
 	if consulted {
 		t.Fatalf("online registry must not be consulted when online-update is disabled")
 	}
-	if got := profile.VersionString(); got != "2.1.321" {
-		t.Fatalf("version = %q, want static floor 2.1.321 with online-update off", got)
+	if got := profile.VersionString(); got != "2.1.211" {
+		t.Fatalf("version = %q, want static floor 2.1.211 with online-update off", got)
 	}
 }
 
@@ -566,8 +566,8 @@ func TestResolveClaudeDeviceProfile_SanityCeilingRejectsFabricatedHighUA(t *test
 	forged := ResolveClaudeDeviceProfile(attacker, "", map[string][]string{
 		"User-Agent": {"claude-cli/999.0.0 (external, cli)"},
 	}, cfg)
-	if got := forged.VersionString(); got != "2.1.321" {
-		t.Fatalf("forged 999.0.0 outbound version = %q, want static floor 2.1.321 (must be rejected)", got)
+	if got := forged.VersionString(); got != "2.1.211" {
+		t.Fatalf("forged 999.0.0 outbound version = %q, want static floor 2.1.211 (must be rejected)", got)
 	}
 
 	// Forged version must not be recorded into this account's observations.
@@ -578,8 +578,8 @@ func TestResolveClaudeDeviceProfile_SanityCeilingRejectsFabricatedHighUA(t *test
 	// Forged version must not pollute the global observed high-water: a fresh
 	// account with no observation of its own must NOT inherit 999.x.
 	fresh := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-fresh-after-forgery-auth", Provider: "claude"}
-	if got := ResolveClaudeDeviceProfile(fresh, "", nil, cfg).VersionString(); got != "2.1.321" {
-		t.Fatalf("fresh account fallback = %q, want static floor 2.1.321 (forged global high-water must not leak)", got)
+	if got := ResolveClaudeDeviceProfile(fresh, "", nil, cfg).VersionString(); got != "2.1.211" {
+		t.Fatalf("fresh account fallback = %q, want static floor 2.1.211 (forged global high-water must not leak)", got)
 	}
 }
 
@@ -720,8 +720,8 @@ func TestResolveClaudeDeviceProfile_SanityCeilingOfflineConstantApplies(t *testi
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", ID: "claude-offline-ceiling-auth", Provider: "claude"}
 	if got := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
 		"User-Agent": {"claude-cli/999.0.0 (external, cli)"},
-	}, cfg).VersionString(); got != "2.1.321" {
-		t.Fatalf("offline forged 999.0.0 = %q, want static floor 2.1.321 (rejected by offline ceiling)", got)
+	}, cfg).VersionString(); got != "2.1.211" {
+		t.Fatalf("offline forged 999.0.0 = %q, want static floor 2.1.211 (rejected by offline ceiling)", got)
 	}
 	if obs := ClaudeDeviceProfileObservations(auth, ""); len(obs) != 0 {
 		t.Fatalf("offline forged 999.0.0 recorded %#v, want none", obs)
@@ -754,8 +754,8 @@ func TestResolveClaudeDeviceProfile_SubTwoZeroFabricatedVersionFlooredToBaseline
 	profile := ResolveClaudeDeviceProfile(auth, "", map[string][]string{
 		"User-Agent": {"claude-cli/1.5.0 (external, cli)"},
 	}, cfg)
-	if got := profile.VersionString(); got != "2.1.321" {
-		t.Fatalf("sub-2.0 forged 1.5.0 version = %q, want floored to baseline 2.1.321 (garbage low version floored up, never emitted)", got)
+	if got := profile.VersionString(); got != "2.1.211" {
+		t.Fatalf("sub-2.0 forged 1.5.0 version = %q, want floored to baseline 2.1.211 (garbage low version floored up, never emitted)", got)
 	}
 	// Emission floors up, but the raw observation is still recorded for diagnostics
 	// (recording is gated only by the sanity ceiling, with no lower bound).

@@ -318,14 +318,12 @@ func TestResolveClaudeBillingVersionAndApplyHeaders_RecordSingleClientObservatio
 	}
 
 	req := newClaudeHeaderTestRequest(t, incoming)
-	// Item 5b floor bump: the hardcoded device-profile floor advanced from a8ac0c20's 2.1.211 to
-	// 2.1.321. The inbound 2.1.261 is below that floor, so the billing cc_version floors UP to the
-	// 2.1.321 high-water (the account egresses one unified machine version). The observation below
-	// still records the genuine measured candidate (recorded before the floor-up gate), so the
-	// single-observation / request_count==1 core assertion — the real point of this test — is
-	// unchanged; only the stale billing-version expectation is aligned to the current floor.
-	if got := resolveClaudeBillingVersion(req.Context(), cfg, auth, "key-observation-request-cache"); got != "2.1.321" {
-		t.Fatalf("billing version = %q, want 2.1.321", got)
+	// device-version parity: the no-candidate fallback floor is back to the production
+	// c6c3d3ab1 2.1.211, so the inbound 2.1.261 is above it and becomes the billing
+	// version — the production expectation of this same test (the Item 5b floor bump
+	// to 2.1.321 had floored it up instead).
+	if got := resolveClaudeBillingVersion(req.Context(), cfg, auth, "key-observation-request-cache"); got != "2.1.261" {
+		t.Fatalf("billing version = %q, want 2.1.261", got)
 	}
 	applyClaudeHeaders(req, auth, "key-observation-request-cache", false, nil, nil, cfg, nil, true)
 
@@ -1055,6 +1053,11 @@ func TestApplyClaudeHeaders_EmptyAPIKey_OmitsAuthHeaders(t *testing.T) {
 }
 
 func TestClaudeExecutor_NonClaudeRequestUsesClaudeCode220CLIFingerprint(t *testing.T) {
+	// fork(anticorr) device-version parity: a zero-observation, stabilize-off account
+	// egresses the production fallback triple 2.1.211 / 0.94.0 / v26.3.0
+	// (c6c3d3ab1 defaultClaudeFingerprint*), not the 2.1.321 detection floor.
+	resetClaudeDeviceProfileCache()
+	t.Cleanup(resetClaudeDeviceProfileCache)
 	var seenBody []byte
 	var seenHeaders http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1081,7 +1084,7 @@ func TestClaudeExecutor_NonClaudeRequestUsesClaudeCode220CLIFingerprint(t *testi
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.321 (external, cli)", "0.128.0", "v26.12.1", "MacOS", "arm64")
+	assertClaudeFingerprint(t, seenHeaders, "claude-cli/2.1.211 (external, cli)", "0.94.0", "v26.3.0", "MacOS", "arm64")
 	if got := seenHeaders.Get("X-App"); got != "cli" {
 		t.Fatalf("X-App = %q, want cli", got)
 	}
@@ -1093,8 +1096,8 @@ func TestClaudeExecutor_NonClaudeRequestUsesClaudeCode220CLIFingerprint(t *testi
 	if len(system) != 2 {
 		t.Fatalf("system block count = %d, want 2: %s", len(system), seenBody)
 	}
-	if got := system[0].Get("text").String(); got != "x-anthropic-billing-header: cc_version=2.1.321.cf7; cc_entrypoint=cli;" {
-		t.Fatalf("billing header = %q, want 2.1.321 CLI fingerprint", got)
+	if got := system[0].Get("text").String(); got != "x-anthropic-billing-header: cc_version=2.1.211.678; cc_entrypoint=cli;" {
+		t.Fatalf("billing header = %q, want production 2.1.211 CLI fingerprint", got)
 	}
 	if got := system[1].Get("text").String(); got != claudeCodeCLIIdentity {
 		t.Fatalf("system[1].text = %q, want official CLI identity", got)
@@ -1423,6 +1426,10 @@ func TestClaudeExecutor_ConfirmedVSCodeAgentSDKRequestPreservesIdentity(t *testi
 }
 
 func TestClaudeExecutor_CopiedVSCodeAgentSDKHeadersWithoutMetadataAreCloaked(t *testing.T) {
+	// fork(anticorr) device-version parity: zero-observation cloak UA is the
+	// production 2.1.211 fallback (c6c3d3ab1), isolated from package-global high-water.
+	resetClaudeDeviceProfileCache()
+	t.Cleanup(resetClaudeDeviceProfileCache)
 	var seenBody []byte
 	var seenHeaders http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1456,7 +1463,7 @@ func TestClaudeExecutor_CopiedVSCodeAgentSDKHeadersWithoutMetadataAreCloaked(t *
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.321 (external, cli)" {
+	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.211 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want CLI cloak", got)
 	}
 	if got := ojson.GetBytes(seenBody, "system.#").Int(); got != 3 {
@@ -1477,6 +1484,10 @@ func TestClaudeExecutor_CopiedVSCodeAgentSDKHeadersWithoutMetadataAreCloaked(t *
 }
 
 func TestClaudeExecutor_AgentSDKEntrypointWithStrongSignalsUsesCLICloak(t *testing.T) {
+	// fork(anticorr) device-version parity: zero-observation cloak UA is the
+	// production 2.1.211 fallback (c6c3d3ab1), isolated from package-global high-water.
+	resetClaudeDeviceProfileCache()
+	t.Cleanup(resetClaudeDeviceProfileCache)
 	var seenBody []byte
 	var seenHeaders http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1510,7 +1521,7 @@ func TestClaudeExecutor_AgentSDKEntrypointWithStrongSignalsUsesCLICloak(t *testi
 		t.Fatalf("Execute() error = %v", errExecute)
 	}
 
-	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.321 (external, cli)" {
+	if got := seenHeaders.Get("User-Agent"); got != "claude-cli/2.1.211 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want CLI cloak", got)
 	}
 	if got := ojson.GetBytes(seenBody, "system.0.text").String(); !strings.Contains(got, "cc_entrypoint=cli;") {
@@ -4887,18 +4898,18 @@ func TestApplyClaudeHeaders_PreservesClaudeCloakingDefaultsWithoutSavedHeaders(t
 
 	applyClaudeHeaders(req, auth, "sk-ant-oat-test", true, nil, nil, nil, nil, false)
 
-	// Zero-observation cloaking defaults egress at the hardcoded device-profile
-	// floor, deliberately bumped to the current claude-cli triple
-	// (2.1.321 / 0.128.0 / v26.12.1) by the MERGE-DECISION in
-	// helps/claude_device_profile.go; the pre-bump 2.1.211 / v26.3.0 values are stale.
-	if got := req.Header.Get("User-Agent"); got != "claude-cli/2.1.321 (external, cli)" {
-		t.Fatalf("User-Agent = %q, want %q", got, "claude-cli/2.1.321 (external, cli)")
+	// device-version parity: zero-observation cloaking defaults egress at the
+	// production c6c3d3ab1 fallback triple (2.1.211 / 0.94.0 / v26.3.0), the same
+	// values the production copy of this test asserts. The upstream merge had moved
+	// them to the 2.1.321 detection floor.
+	if got := req.Header.Get("User-Agent"); got != "claude-cli/2.1.211 (external, cli)" {
+		t.Fatalf("User-Agent = %q, want %q", got, "claude-cli/2.1.211 (external, cli)")
 	}
 	if got := req.Header.Get("X-App"); got != "cli" {
 		t.Fatalf("X-App = %q, want %q", got, "cli")
 	}
-	if got := req.Header.Get("X-Stainless-Runtime-Version"); got != "v26.12.1" {
-		t.Fatalf("X-Stainless-Runtime-Version = %q, want %q", got, "v26.12.1")
+	if got := req.Header.Get("X-Stainless-Runtime-Version"); got != "v26.3.0" {
+		t.Fatalf("X-Stainless-Runtime-Version = %q, want %q", got, "v26.3.0")
 	}
 	// First-party api.anthropic.com streaming uses the real claude-cli compressed
 	// Accept-Encoding; identity is reserved for non-Anthropic gateways
@@ -10832,6 +10843,10 @@ func TestClaudeExecutor_ExecuteOpenAINonStreamRestoresOAuthToolNames(t *testing.
 }
 
 func TestClaudeExecutor_ExecuteOAuthCustomToolMCPAliasRoundTrip(t *testing.T) {
+	// fork(anticorr) device-version parity: zero-observation CLI identity is the
+	// production 2.1.211 fallback (c6c3d3ab1), isolated from package-global high-water.
+	resetClaudeDeviceProfileCache()
+	t.Cleanup(resetClaudeDeviceProfileCache)
 	var upstreamAlias string
 	var upstreamBody []byte
 	var upstreamHeaders http.Header
@@ -10871,7 +10886,7 @@ func TestClaudeExecutor_ExecuteOAuthCustomToolMCPAliasRoundTrip(t *testing.T) {
 	if _, ok := claudeBillingCCHDigitsOffset(upstreamBody); !ok {
 		t.Fatalf("Claude OAuth custom BaseURL body is missing CCH: %s", upstreamBody)
 	}
-	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.321 (external, cli)" {
+	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.211 (external, cli)" {
 		t.Fatalf("Messages User-Agent = %q, want CLI identity", got)
 	}
 	wantBetas := claudeCodeCLIBetas(payload, nil, true)
@@ -10897,6 +10912,10 @@ func TestClaudeExecutor_ExecuteOAuthCustomToolMCPAliasRoundTrip(t *testing.T) {
 }
 
 func TestClaudeExecutor_ExecuteStreamOAuthCustomToolMCPAliasRoundTrip(t *testing.T) {
+	// fork(anticorr) device-version parity: zero-observation CLI identity is the
+	// production 2.1.211 fallback (c6c3d3ab1), isolated from package-global high-water.
+	resetClaudeDeviceProfileCache()
+	t.Cleanup(resetClaudeDeviceProfileCache)
 	var upstreamAlias string
 	var upstreamBody []byte
 	var upstreamHeaders http.Header
@@ -10951,7 +10970,7 @@ func TestClaudeExecutor_ExecuteStreamOAuthCustomToolMCPAliasRoundTrip(t *testing
 	if _, ok := claudeBillingCCHDigitsOffset(upstreamBody); !ok {
 		t.Fatalf("streaming Claude OAuth custom BaseURL body is missing CCH: %s", upstreamBody)
 	}
-	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.321 (external, cli)" {
+	if got := upstreamHeaders.Get("User-Agent"); got != "claude-cli/2.1.211 (external, cli)" {
 		t.Fatalf("streaming User-Agent = %q, want CLI identity", got)
 	}
 	wantBetas := claudeCodeCLIBetas(payload, nil, true)

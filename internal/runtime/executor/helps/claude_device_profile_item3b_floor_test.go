@@ -6,71 +6,71 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
-// TestResolveClaudeDeviceProfile_Item3bRespectsBelowStaticFloorObservation pins the
-// Item3b anti-correlation decision: the hardcoded static floor
-// (defaultClaudeFingerprintUserAgent, currently claude-cli/2.1.321) is ONLY a
-// zero-observation fallback. Once an account has a real observed/persisted
-// first-party version — even one BELOW the static floor — the account must egress
-// that real version verbatim, never the fabricated floor. Flooring a real 2.1.211
-// account up to 2.1.321 would make it claim a version it never sent, itself a
-// de-anonymization tell.
+// device-version parity (replaces the upstream-merge Item3b c3cb0181d tests).
 //
-// Before the fix claudeFallbackBaseline applied the floor as max(floor, observed),
-// so a below-floor observation (2.1.211) was overwritten by the 2.1.321 floor. The
-// fix applies the real observed high-water verbatim when no operator baseline UA is
-// configured, while keeping the floor for the zero-observation account.
-func TestResolveClaudeDeviceProfile_Item3bRespectsBelowStaticFloorObservation(t *testing.T) {
+// Item3b adopted an account's OWN observed/persisted high-water verbatim even when
+// it was below the static floor, and excluded the shared "global" seed bucket. That
+// was a workaround for the 2.1.321 floor bump (b4e7dbd2c) swallowing real fleet
+// versions. In production a persisted high-water only ratchets up and can be stale:
+// APUS-01 persisted 2.1.260 while the real fleet (global high-water) had moved to
+// 2.1.319. Production c6c3d3ab1 egresses 2.1.319 for that account; Item3b egressed
+// the stale 2.1.260. With the fallback floor restored to the production 2.1.211
+// triple, these tests pin the production combination rule:
+//
+//	ceiling = max(own observation (incl. global seed bucket) || global, persisted)
+//	egress  = ceiling if ceiling > floor else floor
+
+// TestResolveClaudeDeviceProfile_StalePersistedYieldsToGlobalHighWater is the
+// APUS-01 shape: persisted 2.1.260, fleet global high-water 2.1.319 observed on
+// another account, no candidate on this request. Production egresses 2.1.319.
+func TestResolveClaudeDeviceProfile_StalePersistedYieldsToGlobalHighWater(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	t.Cleanup(ResetClaudeDeviceProfileCache)
-
-	// No operator-configured claude-header-defaults.user-agent: the baseline floor
-	// here is the stale-prone hardcoded static constant, which Item3b makes a
-	// zero-observation-only fallback.
 	cfg := &config.Config{}
 
-	// Sanity: the static floor is well above the below-floor version this test uses.
-	const belowFloorVersion = "2.1.211"
-	floorVersion := ResolveClaudeDeviceProfile(nonFarmClaudeAuth("item3b-floor-probe"), "", nil, cfg).VersionString()
-	if floorVersion != "2.1.321" {
-		t.Fatalf("precondition: zero-observation floor = %q, want static floor 2.1.321", floorVersion)
-	}
-	if belowFloorVersion >= floorVersion {
-		t.Fatalf("precondition: test version %q must be below the static floor %q", belowFloorVersion, floorVersion)
-	}
+	// Another (non-farm) account observes the fleet's real 2.1.319 client.
+	ResolveClaudeDeviceProfile(nonFarmClaudeAuth("fleet-peer-acct"), "", claudeInboundHeaders("2.1.319"), cfg)
 
-	// Account A observes a real first-party client whose version is below the static
-	// floor. The first resolve records the observation (floor-up gate still floors the
-	// very-first below-floor candidate up, matching zero-observation semantics).
-	auth := nonFarmClaudeAuth("item3b-below-floor-acct")
-	ResolveClaudeDeviceProfile(auth, "", claudeInboundHeaders(belowFloorVersion), cfg)
-
-	// A later fallback resolve (no inbound candidate) must now respect the recorded
-	// below-floor observed high-water, NOT re-inflate to the 2.1.321 static floor.
-	got := ResolveClaudeDeviceProfile(auth, "", nil, cfg)
-	if got.VersionString() != belowFloorVersion {
-		t.Fatalf("below-floor observed account egress version = %q, want respected observation %q (static floor must not override a real below-floor observation)", got.VersionString(), belowFloorVersion)
+	apus := authWithPersistedHighWater("apus-01-shape", "2.1.260")
+	got := ResolveClaudeDeviceProfile(apus, "", nil, cfg)
+	if got.VersionString() != "2.1.319" {
+		t.Fatalf("stale persisted 2.1.260 + global 2.1.319 egress = %q, want production 2.1.319", got.VersionString())
 	}
-	if got.UserAgent != "claude-cli/"+belowFloorVersion+" (external, cli)" {
-		t.Fatalf("below-floor observed account UserAgent = %q, want %q", got.UserAgent, "claude-cli/"+belowFloorVersion+" (external, cli)")
-	}
-
-	// A separate zero-observation account must still get the 2.1.321 static floor:
-	// the floor is preserved as the new-account fallback, only its over-application to
-	// below-floor real observations is removed.
-	zeroObs := ResolveClaudeDeviceProfile(nonFarmClaudeAuth("item3b-zero-obs-acct"), "", nil, cfg)
-	if zeroObs.VersionString() != "2.1.321" {
-		t.Fatalf("zero-observation account egress version = %q, want preserved static floor 2.1.321", zeroObs.VersionString())
+	if got.UserAgent != "claude-cli/2.1.319 (external, cli)" {
+		t.Fatalf("UserAgent = %q, want the global high-water triple", got.UserAgent)
 	}
 }
 
-// TestResolveClaudeDeviceProfile_Item3bOperatorBaselineStillFloorsUp locks the
-// Item3b carve-out: an operator-configured claude-header-defaults.user-agent is an
-// EXPLICIT authoritative floor (the operator asserts the fleet runs at least that
-// version), so a below-baseline observation still floors UP to the configured
-// baseline — unlike the stale-prone hardcoded static floor. This guards that the
-// Item3b "respect observed" change did not weaken the operator-floor unify-to-
-// high-water guarantee.
-func TestResolveClaudeDeviceProfile_Item3bOperatorBaselineStillFloorsUp(t *testing.T) {
+// TestResolveClaudeDeviceProfile_PersistedAboveGlobalWins: a persisted high-water
+// above the global one still wins (max), exactly as in production.
+func TestResolveClaudeDeviceProfile_PersistedAboveGlobalWins(t *testing.T) {
+	ResetClaudeDeviceProfileCache()
+	t.Cleanup(ResetClaudeDeviceProfileCache)
+	cfg := &config.Config{}
+
+	ResolveClaudeDeviceProfile(nonFarmClaudeAuth("fleet-peer-low"), "", claudeInboundHeaders("2.1.250"), cfg)
+	acct := authWithPersistedHighWater("persisted-above-global", "2.1.300")
+	if got := ResolveClaudeDeviceProfile(acct, "", nil, cfg).VersionString(); got != "2.1.300" {
+		t.Fatalf("persisted 2.1.300 vs global 2.1.250 egress = %q, want 2.1.300", got)
+	}
+}
+
+// TestResolveClaudeDeviceProfile_ZeroObservationUsesProductionFloor: with no
+// observation anywhere the account egresses the production fallback triple.
+func TestResolveClaudeDeviceProfile_ZeroObservationUsesProductionFloor(t *testing.T) {
+	ResetClaudeDeviceProfileCache()
+	t.Cleanup(ResetClaudeDeviceProfileCache)
+
+	got := ResolveClaudeDeviceProfile(nonFarmClaudeAuth("zero-obs-acct"), "", nil, &config.Config{})
+	if got.VersionString() != "2.1.211" || got.PackageVersion != "0.94.0" || got.RuntimeVersion != "v26.3.0" {
+		t.Fatalf("zero-observation triple = %s / %s / %s, want production 2.1.211 / 0.94.0 / v26.3.0", got.VersionString(), got.PackageVersion, got.RuntimeVersion)
+	}
+}
+
+// TestResolveClaudeDeviceProfile_OperatorBaselineStillFloorsUp: an operator
+// claude-header-defaults.user-agent is the authoritative floor; a below-baseline
+// observation floors up to it (unchanged production behavior).
+func TestResolveClaudeDeviceProfile_OperatorBaselineStillFloorsUp(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	t.Cleanup(ResetClaudeDeviceProfileCache)
 
@@ -82,12 +82,11 @@ func TestResolveClaudeDeviceProfile_Item3bOperatorBaselineStillFloorsUp(t *testi
 		},
 	}
 
-	auth := nonFarmClaudeAuth("item3b-operator-floor-acct")
-	// Observe a client below the operator baseline (2.1.260 < configured 2.1.264).
+	auth := nonFarmClaudeAuth("operator-floor-acct")
 	ResolveClaudeDeviceProfile(auth, "", claudeInboundHeaders("2.1.260"), cfg)
 
 	got := ResolveClaudeDeviceProfile(auth, "", nil, cfg)
 	if got.VersionString() != "2.1.264" {
-		t.Fatalf("operator-baseline account egress version = %q, want floor-up to configured baseline 2.1.264 (operator floor stays authoritative)", got.VersionString())
+		t.Fatalf("operator-baseline account egress version = %q, want floor-up to configured baseline 2.1.264", got.VersionString())
 	}
 }

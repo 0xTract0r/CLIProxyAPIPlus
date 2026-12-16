@@ -38,8 +38,11 @@ import (
 // validation.
 
 const (
-	realPathClientVersion = "2.1.158" // below the frozen floor 2.1.321
-	realPathHighWater     = "2.1.321" // defaultClaudeFingerprintUserAgent floor / V
+	// device-version parity: the zero-observation high-water V is the production
+	// c6c3d3ab1 fallback floor (claudeNoCandidateFallbackUserAgent 2.1.211), as in
+	// the production copy of this test; upstream b4e7dbd2c had moved it to 2.1.321.
+	realPathClientVersion = "2.1.158" // below the fallback floor 2.1.211
+	realPathHighWater     = "2.1.211" // claudeNoCandidateFallbackUserAgent floor / V
 	realPathBuildSeg      = "a1b"     // arbitrary 3-char INPUT build; now recomputed for V, not preserved
 )
 

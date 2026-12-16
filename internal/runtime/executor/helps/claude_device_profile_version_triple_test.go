@@ -82,8 +82,12 @@ func TestResolveClaudeDeviceProfile_FloorLiftsVersionTripleAtomically(t *testing
 	}
 }
 
-// 反关联修复 B（R5）边界：没有任何真实观测时，三元组整体停在内部自洽的 baseline
-// （2.1.321 / 0.128.0 / v26.12.1），不得被任何来源拆成不一致组合。
+// 反关联修复 B（R5）边界：没有任何真实观测时，三元组整体停在内部自洽的 baseline，
+// 不得被任何来源拆成不一致组合。
+//
+// device-version parity：零观测兜底 baseline 回到生产 c6c3d3ab1 的
+// 2.1.211 / 0.94.0 / v26.3.0（claudeNoCandidateFallback*），与生产同名用例断言一致；
+// 上游 b4e7dbd2c 曾把它改为 2.1.321 / 0.128.0 / v26.12.1。
 func TestResolveClaudeDeviceProfile_ZeroObservationKeepsConsistentBaselineTriple(t *testing.T) {
 	ResetClaudeDeviceProfileCache()
 	t.Cleanup(ResetClaudeDeviceProfileCache)
@@ -93,14 +97,14 @@ func TestResolveClaudeDeviceProfile_ZeroObservationKeepsConsistentBaselineTriple
 		Provider: "claude",
 	}, "", nil, &config.Config{})
 
-	if got := profile.VersionString(); got != "2.1.321" {
-		t.Fatalf("zero-observation version = %q, want baseline 2.1.321", got)
+	if got := profile.VersionString(); got != "2.1.211" {
+		t.Fatalf("zero-observation version = %q, want production baseline 2.1.211", got)
 	}
-	if got := profile.PackageVersion; got != defaultClaudeFingerprintPackageVersion {
-		t.Fatalf("zero-observation PackageVersion = %q, want baseline %q", got, defaultClaudeFingerprintPackageVersion)
+	if got := profile.PackageVersion; got != claudeNoCandidateFallbackPackageVersion {
+		t.Fatalf("zero-observation PackageVersion = %q, want baseline %q", got, claudeNoCandidateFallbackPackageVersion)
 	}
-	if got := profile.RuntimeVersion; got != defaultClaudeFingerprintRuntimeVersion {
-		t.Fatalf("zero-observation RuntimeVersion = %q, want baseline %q", got, defaultClaudeFingerprintRuntimeVersion)
+	if got := profile.RuntimeVersion; got != claudeNoCandidateFallbackRuntimeVersion {
+		t.Fatalf("zero-observation RuntimeVersion = %q, want baseline %q", got, claudeNoCandidateFallbackRuntimeVersion)
 	}
 }
 
