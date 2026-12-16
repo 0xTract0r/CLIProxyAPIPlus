@@ -477,7 +477,10 @@ func TestFarmDeviceID_OAuthStabilityAndPersistence(t *testing.T) {
 		afterFile := f.readFile(t)
 		t.Logf("request #%d PERSISTED file claude_device_ids=%v account_uuid=%v", i, afterFile[claudeauth.ClaudeDeviceIDsMetadataKey], afterFile["account_uuid"])
 	}
-	t.Logf("profile_fetch_calls=%d (expect 1: second request should skip prepare once pool+account_uuid are present)", f.profiles.Load())
+	t.Logf("profile_fetch_calls=%d (expect 0: production c6c3d3ab1 never pre-fetches /api/oauth/profile)", f.profiles.Load())
+	if got := f.profiles.Load(); got != 0 {
+		t.Errorf("profile_fetch_calls = %d, want 0 (no /api/oauth/profile pre-fetch)", got)
+	}
 
 	live, _ := f.manager.GetByID(f.authID)
 	livePool := claudeauth.NormalizeDeviceIDPool(live.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey])

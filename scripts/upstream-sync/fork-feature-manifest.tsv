@@ -644,3 +644,21 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-SSE直通invoke修复	ProcessLine符号	symbol	^func \(r \*claudeInvokeRepairer\) ProcessLine\(	internal/runtime/executor/claude_invoke_repair.go
 反关联-SSE直通invoke修复	逐行invoke修复接线@stream直通(本批恢复)	pattern	invokeRepairer\.ProcessLine\(line\)	internal/runtime/executor/claude_executor_stream.go
 反关联-SSE直通invoke修复	Flush接线@stream直通(本批恢复)	pattern	invokeRepairer\.Flush\(\)	internal/runtime/executor/claude_executor_stream.go
+#
+# ── Claude OAuth 出站身份回到生产 c6c3d3ab1(2026-12 v8 生产优先重建批次)─────────
+# 回归:v8 对 sk-ant-oat OAuth 号(ProfileClaudeCodeCLI=true)跳过 InjectAccountDeviceID,
+#   改走 ApplyClaudeCredentialMetadataDoc → 随机 claude_device_ids 池,农场号出站随机
+#   device_id 并落盘(P0-1);首请求前置 GET /api/oauth/profile 写 account_uuid/org/
+#   checked_at、覆盖 user_id、空 account_uuid 报错(P1-2);版本兜底 floor 被上游抬到
+#   2.1.321 且合并期 Item3b 采用陈旧 persisted 高水位(APUS-01 出站 2.1.260 而生产 2.1.319,
+#   P0-2/P0-3)。行为由 claude_oauth_identity_parity_test.go 对照生产 golden 守护;以下
+#   anchor 防上游同步再次静默改回(验接线不验符号:钉调用点而非仅符号)。
+反关联-Claude出站device_id	OAuth出站走生产SyntheticDeviceID接线	pattern	helps\.ApplyClaudeOAuthDeviceIdentityDoc\(doc, claudeAuthDir\(cfg\), auth, apiKey, sessionID\)	internal/runtime/executor/claude_fingerprint_policy.go
+反关联-Claude出站device_id	ClaudeOAuthDeviceID=SyntheticDeviceID(容器值优先/加盐派生,非随机池)	pattern	return SyntheticDeviceID\(authDir, auth, apiKey\)	internal/runtime/executor/helps/synthetic_device_id.go
+反关联-Claude出站device_id	prepare只把池钉成出站值(纠正污染)	pattern	helps\.PinClaudeOAuthDevicePool\(auth, helps\.ClaudeOAuthDeviceID\(e\.claudeAuthDir\(\), auth, apiKey\)\)	internal/runtime/executor/claude_executor_auth.go
+反关联-Claude出站device_id	生产对照golden守护测试	symbol	^func TestClaudeOAuthIdentityParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_oauth_identity_parity_test.go
+反关联-Claude-profile前置关闭	prepare不再拉/api/oauth/profile	pattern_absent	FetchOAuthProfile|oauthProfileFetcher|claudeAccountProfileCheckedAtKey	internal/runtime/executor/claude_executor_auth.go
+反关联-Claude版本规则	无候选兜底floor=生产2.1.211三元组	pattern	claudeNoCandidateFallbackUserAgent += "claude-cli/2\.1\.211 \(external, cli\)"	internal/runtime/executor/helps/claude_device_profile.go
+反关联-Claude版本规则	兜底baseline取生产floor	pattern	baseline := claudeNoCandidateFallbackProfile\(cfg\)	internal/runtime/executor/helps/claude_device_profile.go
+反关联-Claude版本规则	ceiling=max(观测含global或全局高水位,persisted)	pattern	ceilingProfile, hasCeiling = globalClaudeObservedHighWaterProfile\(\)	internal/runtime/executor/helps/claude_device_profile.go
+反关联-Claude版本规则	Item3b自身高水位拆分不得回归	pattern_absent	ownObservationKeys	internal/runtime/executor/helps/claude_device_profile.go
