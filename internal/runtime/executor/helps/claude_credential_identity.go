@@ -782,10 +782,12 @@ func ApplyClaudeCredentialMetadataDoc(doc *ojson.Doc, auth *cliproxyauth.Auth, s
 	if errDeviceID != nil {
 		return "", errDeviceID
 	}
+	// fork(anticorr) farm-device-id parity: an empty account_uuid is NOT an error.
+	// Production c6c3d3ab1 never required an account UUID (its synthesized
+	// user_id carries account_uuid:""), and OAuth no longer prefetches one from
+	// /api/oauth/profile, so failing here would reject every OAuth request that
+	// reaches this shared rebuild path.
 	accountUUID := ClaudeCredentialAccountUUID(auth)
-	if accountUUID == "" {
-		return "", fmt.Errorf("apply Claude credential metadata: account UUID is empty")
-	}
 
 	encoded, errIdentity := rebuildClaudeMetadataUserID(existing, deviceID, accountUUID, sessionID)
 	if errIdentity != nil {

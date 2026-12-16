@@ -160,22 +160,27 @@ func TestApplyClaudeHeaders_FastModeBetaIsConditional(t *testing.T) {
 	}
 }
 
-func assertClaudeCredentialIdentity(t *testing.T, body []byte, headers http.Header, deviceIDs []string, accountUUID string) {
+// assertClaudeCredentialIdentity pins the real Claude OAuth outbound identity.
+//
+// Production parity (farm-device-id): the device_id is the production device ID
+// (container claude_device_id, otherwise the salted SyntheticDeviceID) and the
+// credential pool is pinned to that same value — never the stale pool entry the
+// fixture seeded. account_uuid follows production: only device_id is replaced,
+// so the client value passes through, and a synthesized user_id carries "". The
+// v8 upstream version of this helper asserted pool membership and the stored
+// credential account_uuid, which is the identity production never emitted.
+func assertClaudeCredentialIdentity(t *testing.T, body []byte, headers http.Header, auth *cliproxyauth.Auth, authDir, apiKey, accountUUID string) {
 	t.Helper()
 	userID := ojson.GetBytes(body, "metadata.user_id").String()
 	deviceID := ojson.Get(userID, "device_id").String()
-	inPool := false
-	for _, candidate := range deviceIDs {
-		if deviceID == candidate {
-			inPool = true
-			break
-		}
+	if want := helps.SyntheticDeviceID(authDir, auth, apiKey); deviceID != want {
+		t.Fatalf("device_id = %q, want production device ID %q", deviceID, want)
 	}
-	if !inPool {
-		t.Fatalf("device_id = %q, want selected credential device pool entry", deviceID)
+	if pool := claudeauth.NormalizeDeviceIDPool(claudeauth.ReadDeviceIDPool(&auth.Metadata)); len(pool) != 1 || pool[0] != deviceID {
+		t.Fatalf("credential device pool = %#v, want pinned to outbound device_id %q", pool, deviceID)
 	}
 	if got := ojson.Get(userID, "account_uuid").String(); got != accountUUID {
-		t.Fatalf("account_uuid = %q, want selected credential account %q", got, accountUUID)
+		t.Fatalf("account_uuid = %q, want %q", got, accountUUID)
 	}
 	sessionID := ojson.Get(userID, "session_id").String()
 	if sessionID == "" || sessionID != headers.Get("X-Claude-Code-Session-Id") {
@@ -1569,10 +1574,12 @@ func TestClaudeExecutor_ConfirmedVSCodeOAuthPreservesToolNames(t *testing.T) {
 	if got := ojson.GetBytes(seenBody, "tools.1.name").String(); got != "search_web" {
 		t.Fatalf("tools.1.name = %q, want confirmed native unknown name preserved", got)
 	}
-	assertClaudeCredentialIdentity(t, seenBody, seenHeaders, deviceIDs, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	// Production parity: only device_id is replaced, so the native client's
+	// account_uuid ("") passes through instead of the stored credential account.
+	assertClaudeCredentialIdentity(t, seenBody, seenHeaders, auth, "", "sk-ant-oat-native-vscode", "")
 	upstreamUserID := ojson.GetBytes(seenBody, "metadata.user_id").String()
-	if upstreamDeviceID := ojson.Get(upstreamUserID, "device_id").String(); upstreamDeviceID == strings.Repeat("c", 64) {
-		t.Fatalf("device_id = %q, want native device replaced by credential pool", upstreamDeviceID)
+	if upstreamDeviceID := ojson.Get(upstreamUserID, "device_id").String(); upstreamDeviceID == strings.Repeat("c", 64) || upstreamDeviceID == deviceIDs[0] {
+		t.Fatalf("device_id = %q, want native device replaced by the production device ID (not the stale pool entry)", upstreamDeviceID)
 	}
 	if got := ojson.Get(upstreamUserID, "session_id").String(); got != "33333333-4444-4555-8666-777777777777" {
 		t.Fatalf("session_id = %q, want downstream agent session", got)
@@ -10967,7 +10974,13 @@ func TestClaudeExecutor_ExecuteStreamOAuthCustomToolMCPAliasRoundTrip(t *testing
 		t.Fatalf("streaming message count = %d, want user and relocated system turns", got)
 	}
 	assertClaudeMidConversationSystemMessage(t, upstreamBody, 1, "stream-system-prompt", "1h")
-	assertClaudeCredentialIdentity(t, upstreamBody, upstreamHeaders, deviceIDs, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	// Production parity: the request carries no metadata.user_id, so the outbound
+	// value is synthesized with account_uuid "" (production buildSyntheticUserID),
+	// not the stored credential account, and the device is the production ID.
+	assertClaudeCredentialIdentity(t, upstreamBody, upstreamHeaders, auth, "", "sk-ant-oat-mcp-stream-round-trip", "")
+	if upstreamDeviceID := ojson.Get(ojson.GetBytes(upstreamBody, "metadata.user_id").String(), "device_id").String(); upstreamDeviceID == deviceIDs[0] {
+		t.Fatalf("device_id = %q, want production device ID, not the stale pool entry", upstreamDeviceID)
+	}
 	if !strings.Contains(downstream.String(), `"name":"fetch_url"`) {
 		t.Fatalf("downstream stream did not restore fetch_url: %s", downstream.String())
 	}

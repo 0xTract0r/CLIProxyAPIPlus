@@ -3,12 +3,12 @@ package executor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"testing"
 
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -77,270 +77,127 @@ func TestClaudeExecutorDuplicateMetadataIsRequestScoped(t *testing.T) {
 	}
 }
 
-func TestClaudeExecutorPrepareRequestAuthPopulatesCredentialIdentity(t *testing.T) {
-	executor := NewClaudeExecutor(&config.Config{})
-	executor.oauthProfileFetcher = func(_ context.Context, _ *cliproxyauth.Auth, accessToken string) (*claudeauth.OAuthProfile, error) {
-		if accessToken != "sk-ant-oat-prepare" {
-			t.Fatalf("access token = %q, want selected credential token", accessToken)
-		}
-		profile := &claudeauth.OAuthProfile{}
-		profile.Account.UUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-		profile.Account.Email = "user@example.com"
-		profile.Organization.UUID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-		profile.Organization.Name = "Example Org"
-		return profile, nil
-	}
+// The v8 upstream OAuth preparer fetched GET /api/oauth/profile before the first
+// request and stored account_uuid / organization / checked_at plus a RANDOM
+// device pool. Production c6c3d3ab1 had none of that. These tests assert the
+// restored production contract: preparation only pins claude_device_ids to the
+// production device ID (container claude_device_id or salted SyntheticDeviceID),
+// never touches account identity fields and never performs network I/O (there is
+// no profile seam left to call).
+
+const claudePrepareContainerDeviceID = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee01"
+
+func claudePrepareAccountIdentityKeys() []string {
+	return []string{"account_uuid", "email", "organization_uuid", "organization_name", "claude_account_profile_checked_at"}
+}
+
+func TestClaudeExecutorPrepareRequestAuthPinsContainerDeviceWithoutProfile(t *testing.T) {
+	executor := NewClaudeExecutor(&config.Config{AuthDir: t.TempDir()})
 	auth := &cliproxyauth.Auth{
-		ID: "claude-old-credential",
+		ID: "claude-farm-credential",
 		Attributes: map[string]string{
-			"api_key": "sk-ant-oat-prepare",
+			"api_key":                               "sk-ant-oat-prepare",
+			cliproxyauth.ClaudeDeviceIDAttributeKey: claudePrepareContainerDeviceID,
 		},
 		Metadata: map[string]any{"type": "claude"},
 	}
 
 	if !executor.ShouldPrepareRequestAuth(auth) {
-		t.Fatal("ShouldPrepareRequestAuth() = false for missing credential identity")
+		t.Fatal("ShouldPrepareRequestAuth() = false for an unpinned device pool")
 	}
 	prepared, errPrepare := executor.PrepareRequestAuth(context.Background(), auth)
 	if errPrepare != nil {
 		t.Fatalf("PrepareRequestAuth() error = %v", errPrepare)
 	}
 	deviceIDs := claudeauth.NormalizeDeviceIDPool(prepared.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey])
-	if len(deviceIDs) != claudeauth.ClaudeDevicePoolSize {
-		t.Fatalf("device pool length = %d, want %d", len(deviceIDs), claudeauth.ClaudeDevicePoolSize)
+	if len(deviceIDs) != 1 || deviceIDs[0] != claudePrepareContainerDeviceID {
+		t.Fatalf("device pool = %#v, want [container claude_device_id]", prepared.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey])
 	}
-	if got := prepared.Metadata["account_uuid"]; got != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" {
-		t.Fatalf("account_uuid = %#v, want upstream profile account", got)
-	}
-	if got := prepared.Metadata["organization_uuid"]; got != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" {
-		t.Fatalf("organization_uuid = %#v, want upstream profile organization", got)
+	for _, key := range claudePrepareAccountIdentityKeys() {
+		if _, exists := prepared.Metadata[key]; exists {
+			t.Fatalf("metadata[%q] = %#v, want unset (no profile prefetch in production)", key, prepared.Metadata[key])
+		}
 	}
 	if executor.ShouldPrepareRequestAuth(prepared) {
-		t.Fatal("ShouldPrepareRequestAuth() = true after identity was populated")
+		t.Fatal("ShouldPrepareRequestAuth() = true after the pool was pinned")
 	}
 }
 
-func TestClaudeExecutorPrepareRequestAuthMigratesFiveDevicesToOne(t *testing.T) {
-	legacy := []string{
-		"0000000000000000000000000000000000000000000000000000000000000000",
-		"1111111111111111111111111111111111111111111111111111111111111111",
-		"2222222222222222222222222222222222222222222222222222222222222222",
-		"3333333333333333333333333333333333333333333333333333333333333333",
-		"4444444444444444444444444444444444444444444444444444444444444444",
-	}
-	executor := NewClaudeExecutor(&config.Config{})
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		t.Fatal("profile lookup should not run when account UUID is already present")
-		return nil, nil
-	}
+func TestClaudeExecutorPrepareRequestAuthCorrectsPollutedRandomPool(t *testing.T) {
+	const polluted = "0000000000000000000000000000000000000000000000000000000000000000"
+	executor := NewClaudeExecutor(&config.Config{AuthDir: t.TempDir()})
 	auth := &cliproxyauth.Auth{
-		ID:         "claude-five-device-credential",
-		Attributes: map[string]string{"api_key": "sk-ant-oat-five-device"},
+		ID: "claude-polluted-credential",
+		Attributes: map[string]string{
+			"api_key":                               "sk-ant-oat-polluted",
+			cliproxyauth.ClaudeDeviceIDAttributeKey: claudePrepareContainerDeviceID,
+		},
 		Metadata: map[string]any{
 			"account_uuid":                        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-			claudeauth.ClaudeDeviceIDsMetadataKey: legacy,
+			claudeauth.ClaudeDeviceIDsMetadataKey: []string{polluted},
 		},
 	}
 	if !executor.ShouldPrepareRequestAuth(auth) {
-		t.Fatal("ShouldPrepareRequestAuth() = false for legacy five-device pool")
+		t.Fatal("ShouldPrepareRequestAuth() = false for a pool that differs from the container device")
 	}
 	prepared, errPrepare := executor.PrepareRequestAuth(context.Background(), auth)
 	if errPrepare != nil {
 		t.Fatalf("PrepareRequestAuth() error = %v", errPrepare)
 	}
 	deviceIDs, ok := prepared.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey].([]string)
-	if !ok || len(deviceIDs) != 1 || deviceIDs[0] != legacy[0] {
-		t.Fatalf("prepared device IDs = %#v, want first legacy device only", prepared.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey])
+	if !ok || len(deviceIDs) != 1 || deviceIDs[0] != claudePrepareContainerDeviceID {
+		t.Fatalf("device pool = %#v, want corrected [container claude_device_id]", prepared.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey])
 	}
-	if executor.ShouldPrepareRequestAuth(prepared) {
-		t.Fatal("ShouldPrepareRequestAuth() = true after single-device migration")
-	}
-}
-
-func TestClaudeExecutorPrepareRequestAuthIgnoresFreshTimestampWithoutIdentity(t *testing.T) {
-	calls := 0
-	executor := NewClaudeExecutor(&config.Config{})
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		calls++
-		return nil, fmt.Errorf("profile unavailable")
-	}
-	const previousCheckedAt = "2999-01-01T00:00:00Z"
-	auth := &cliproxyauth.Auth{
-		ID:         "claude-profile-unavailable",
-		Attributes: map[string]string{"api_key": "sk-ant-oat-profile-unavailable"},
-		Metadata: map[string]any{
-			"type":                                "claude",
-			claudeAccountProfileCheckedAtKey:      previousCheckedAt,
-			claudeauth.ClaudeDeviceIDsMetadataKey: []string{"0000000000000000000000000000000000000000000000000000000000000000"},
-		},
-	}
-
-	prepared, errPrepare := executor.PrepareRequestAuth(context.Background(), auth)
-	if errPrepare == nil {
-		t.Fatal("PrepareRequestAuth() error = nil, want missing account identity failure")
-	}
-	if prepared != nil {
-		t.Fatalf("PrepareRequestAuth() auth = %#v, want nil on missing account identity", prepared)
-	}
-	if calls != 1 {
-		t.Fatalf("profile calls = %d, want 1", calls)
-	}
-	if !executor.ShouldPrepareRequestAuth(auth) {
-		t.Fatal("ShouldPrepareRequestAuth() = false after failed profile lookup; failure must remain retryable")
-	}
-	if got := claudeauth.ReadMetadataString(&auth.Metadata, claudeAccountProfileCheckedAtKey); got != previousCheckedAt {
-		t.Fatalf("profile checked timestamp = %q, want prior value preserved without suppressing retry", got)
+	if got := prepared.Metadata["account_uuid"]; got != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" {
+		t.Fatalf("account_uuid = %#v, want existing value left untouched", got)
 	}
 }
 
-func TestClaudeExecutorPrepareRequestAuthSetupTokenBypassesProfile(t *testing.T) {
-	executor := NewClaudeExecutor(&config.Config{})
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		t.Fatal("profile fetcher should NOT be called for setup-tokens")
-		return nil, nil
+func TestClaudeExecutorPrepareRequestAuthPinsSaltedSyntheticDeviceWithoutContainer(t *testing.T) {
+	authDir := t.TempDir()
+	executor := NewClaudeExecutor(&config.Config{AuthDir: authDir})
+	legacy := []string{
+		"0000000000000000000000000000000000000000000000000000000000000000",
+		"1111111111111111111111111111111111111111111111111111111111111111",
 	}
 	auth := &cliproxyauth.Auth{
-		ID: "claude-setuptoken.json",
-		Attributes: map[string]string{
-			"api_key": "sk-ant-oat01-test-setup-token-value",
-		},
-		Metadata: map[string]any{
-			"type":   "claude",
-			"scopes": "user:inference user:ccr_inference user:file_upload",
-		},
+		ID:         "claude-non-farm-credential",
+		FileName:   "claude-non-farm-credential.json",
+		Attributes: map[string]string{"api_key": "sk-ant-oat-non-farm"},
+		Metadata:   map[string]any{claudeauth.ClaudeDeviceIDsMetadataKey: legacy},
 	}
-
-	if !executor.ShouldPrepareRequestAuth(auth) {
-		t.Fatal("ShouldPrepareRequestAuth() = false for missing setup-token identity")
+	want := helps.SyntheticDeviceID(authDir, auth, "sk-ant-oat-non-farm")
+	if want == legacy[0] || !claudeauth.ValidDeviceID(want) {
+		t.Fatalf("salted SyntheticDeviceID = %q, want a valid value distinct from the legacy pool", want)
 	}
 	prepared, errPrepare := executor.PrepareRequestAuth(context.Background(), auth)
 	if errPrepare != nil {
 		t.Fatalf("PrepareRequestAuth() error = %v", errPrepare)
-	}
-	if prepared == nil {
-		t.Fatal("prepared auth is nil")
-	}
-	accountUUID := claudeauth.ReadMetadataString(&prepared.Metadata, "account_uuid")
-	if accountUUID == "" {
-		t.Fatal("account_uuid is empty after setup-token preparation")
 	}
 	deviceIDs := claudeauth.NormalizeDeviceIDPool(prepared.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey])
-	if len(deviceIDs) != 1 {
-		t.Fatalf("device pool length = %d, want 1", len(deviceIDs))
+	if len(deviceIDs) != 1 || deviceIDs[0] != want {
+		t.Fatalf("device pool = %#v, want [salted SyntheticDeviceID %s]", deviceIDs, want)
 	}
 	if executor.ShouldPrepareRequestAuth(prepared) {
-		t.Fatal("ShouldPrepareRequestAuth() = true after setup-token identity was populated")
+		t.Fatal("ShouldPrepareRequestAuth() = true after the salted device was pinned")
 	}
 }
 
-func TestClaudeExecutorPrepareRequestAuth403ScopeFallback(t *testing.T) {
-	executor := NewClaudeExecutor(&config.Config{})
-	fetchCalls := 0
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		fetchCalls++
-		return nil, fmt.Errorf("fetch Claude OAuth profile failed with status 403: permission_error: OAuth token does not meet scope requirement any_of(user:profile, user:office)")
-	}
+func TestClaudeExecutorPrepareRequestAuthSkipsAPIKeyCredentials(t *testing.T) {
+	executor := NewClaudeExecutor(&config.Config{AuthDir: t.TempDir()})
 	auth := &cliproxyauth.Auth{
-		ID: "claude-scope-restricted-credential",
-		Attributes: map[string]string{
-			"api_key": "sk-ant-oat01-scope-restricted",
-		},
-		Metadata: map[string]any{
-			"type":          "claude",
-			"refresh_token": "dummy-refresh-token",
-		},
+		ID:         "claude-api-key",
+		Attributes: map[string]string{"api_key": "sk-ant-api03-not-oauth"},
+		Metadata:   map[string]any{},
 	}
-
-	if !executor.ShouldPrepareRequestAuth(auth) {
-		t.Fatal("ShouldPrepareRequestAuth() = false for missing identity")
+	if executor.ShouldPrepareRequestAuth(auth) {
+		t.Fatal("ShouldPrepareRequestAuth() = true for an API key credential")
 	}
 	prepared, errPrepare := executor.PrepareRequestAuth(context.Background(), auth)
-	if errPrepare != nil {
-		t.Fatalf("PrepareRequestAuth() with 403 error = %v, want fallback success", errPrepare)
+	if errPrepare != nil || prepared != auth {
+		t.Fatalf("PrepareRequestAuth() = %p, %v; want unchanged auth", prepared, errPrepare)
 	}
-	if prepared == nil {
-		t.Fatal("prepared auth is nil")
-	}
-	if fetchCalls != 1 {
-		t.Fatalf("fetchCalls = %d, want 1", fetchCalls)
-	}
-	accountUUID := claudeauth.ReadMetadataString(&prepared.Metadata, "account_uuid")
-	if accountUUID == "" {
-		t.Fatal("account_uuid is empty after 403 fallback")
-	}
-	if executor.ShouldPrepareRequestAuth(prepared) {
-		t.Fatal("ShouldPrepareRequestAuth() = true after 403 identity was populated")
-	}
-}
-
-func TestClaudeExecutorPrepareRequestAuthSkipAccountProfileConfig(t *testing.T) {
-	executor := NewClaudeExecutor(&config.Config{})
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		t.Fatal("profile fetcher should NOT be called when skip_account_profile is true")
-		return nil, nil
-	}
-	auth := &cliproxyauth.Auth{
-		ID: "claude-skip-profile.json",
-		Attributes: map[string]string{
-			"api_key": "sk-ant-oat01-skip-profile",
-		},
-		Metadata: map[string]any{
-			"type":                 "claude",
-			"skip_account_profile": true,
-		},
-	}
-
-	if !executor.ShouldPrepareRequestAuth(auth) {
-		t.Fatal("ShouldPrepareRequestAuth() = false for missing identity")
-	}
-	prepared, errPrepare := executor.PrepareRequestAuth(context.Background(), auth)
-	if errPrepare != nil {
-		t.Fatalf("PrepareRequestAuth() error = %v", errPrepare)
-	}
-	if prepared == nil {
-		t.Fatal("prepared auth is nil")
-	}
-	accountUUID := claudeauth.ReadMetadataString(&prepared.Metadata, "account_uuid")
-	if accountUUID == "" {
-		t.Fatal("account_uuid is empty after skip_account_profile preparation")
-	}
-	if executor.ShouldPrepareRequestAuth(prepared) {
-		t.Fatal("ShouldPrepareRequestAuth() = true after identity was populated")
-	}
-}
-
-func TestClaudeExecutorPrepareRequestAuthEmptyAccountUUIDInProfileFallback(t *testing.T) {
-	executor := NewClaudeExecutor(&config.Config{})
-	fetchCalls := 0
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		fetchCalls++
-		return &claudeauth.OAuthProfile{}, nil
-	}
-	auth := &cliproxyauth.Auth{
-		ID: "claude-empty-uuid-in-profile",
-		Attributes: map[string]string{
-			"api_key": "sk-ant-oat01-empty-uuid",
-		},
-		Metadata: map[string]any{
-			"type": "claude",
-		},
-	}
-
-	prepared, errPrepare := executor.PrepareRequestAuth(context.Background(), auth)
-	if errPrepare != nil {
-		t.Fatalf("PrepareRequestAuth() error = %v, want fallback on empty UUID", errPrepare)
-	}
-	if prepared == nil {
-		t.Fatal("prepared auth is nil")
-	}
-	if fetchCalls != 1 {
-		t.Fatalf("fetchCalls = %d, want 1", fetchCalls)
-	}
-	accountUUID := claudeauth.ReadMetadataString(&prepared.Metadata, "account_uuid")
-	if accountUUID == "" {
-		t.Fatal("account_uuid is empty after fallback")
-	}
-	if executor.ShouldPrepareRequestAuth(prepared) {
-		t.Fatal("ShouldPrepareRequestAuth() = true after identity was populated")
+	if _, exists := auth.Metadata[claudeauth.ClaudeDeviceIDsMetadataKey]; exists {
+		t.Fatal("API key credential received a device pool")
 	}
 }

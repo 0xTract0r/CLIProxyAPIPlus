@@ -227,23 +227,27 @@ func TestApplyClaudeCredentialMetadataRejectsDuplicateIdentityContainers(t *test
 	}
 }
 
-func TestApplyClaudeCredentialMetadataRequiresAccountUUID(t *testing.T) {
+// Production parity (farm-device-id): an empty account_uuid is not an error.
+// Production c6c3d3ab1 synthesized metadata.user_id with account_uuid:"" and never
+// required an account UUID; OAuth no longer prefetches one from
+// /api/oauth/profile, so this shared rebuild path must tolerate it instead of
+// failing every request (the v8 upstream assertion this replaces required an
+// error here).
+func TestApplyClaudeCredentialMetadataAllowsEmptyAccountUUID(t *testing.T) {
 	auth := &cliproxyauth.Auth{Metadata: map[string]any{
 		claudeauth.ClaudeDeviceIDsMetadataKey: []string{
 			"0000000000000000000000000000000000000000000000000000000000000000",
 		},
 	}}
-	_, _, errApply := ApplyClaudeCredentialMetadata(
-		[]byte(`{"messages":[]}`),
-		auth,
-		"11111111-2222-4333-8444-555555555555",
-	)
-	if errApply == nil {
-		t.Fatal("ApplyClaudeCredentialMetadata() error = nil, want missing account UUID rejection")
+	const sessionID = "11111111-2222-4333-8444-555555555555"
+	updated, _, errApply := ApplyClaudeCredentialMetadata([]byte(`{"messages":[]}`), auth, sessionID)
+	if errApply != nil {
+		t.Fatalf("ApplyClaudeCredentialMetadata() error = %v, want nil for empty account UUID", errApply)
 	}
-	var requestErr cliproxyexecutor.RequestScopedError
-	if errors.As(errApply, &requestErr) && requestErr != nil && requestErr.IsRequestScoped() {
-		t.Fatalf("missing credential identity error = %T %v, want credential-scoped", errApply, errApply)
+	userID := ojson.GetBytes(updated, "metadata.user_id").String()
+	want := `{"device_id":"0000000000000000000000000000000000000000000000000000000000000000","account_uuid":"","session_id":"` + sessionID + `"}`
+	if userID != want {
+		t.Fatalf("metadata.user_id = %q, want %q", userID, want)
 	}
 }
 

@@ -24,16 +24,11 @@ func newSharedClaudeOAuthAuth(id string) *cliproxyauth.Auth {
 	}
 }
 
+// Production parity: preparation no longer fetches /api/oauth/profile, so the
+// concurrent writers below only pin claude_device_ids to the one production
+// device ID; the race property under test (shared-map access) is unchanged.
 func TestClaudeExecutorPrepareRequestAuthIsRaceFreeOnSharedCredential(t *testing.T) {
-	executor := NewClaudeExecutor(&config.Config{})
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		profile := &claudeauth.OAuthProfile{}
-		profile.Account.UUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-		profile.Account.Email = "user@example.com"
-		profile.Organization.UUID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-		profile.Organization.Name = "Example Org"
-		return profile, nil
-	}
+	executor := NewClaudeExecutor(&config.Config{AuthDir: t.TempDir()})
 
 	auth := newSharedClaudeOAuthAuth("claude-race-prepare")
 	ctx := context.Background()
@@ -55,11 +50,14 @@ func TestClaudeExecutorPrepareRequestAuthIsRaceFreeOnSharedCredential(t *testing
 	}
 	wg.Wait()
 
-	if got := claudeauth.ReadMetadataString(&auth.Metadata, "account_uuid"); got != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" {
-		t.Fatalf("account_uuid = %q, want the fetched profile account", got)
+	if got := claudeauth.ReadMetadataString(&auth.Metadata, "account_uuid"); got != "" {
+		t.Fatalf("account_uuid = %q, want unset (no profile prefetch in production)", got)
 	}
 	if !claudeauth.HasCanonicalDeviceIDPool(claudeauth.ReadDeviceIDPool(&auth.Metadata)) {
 		t.Fatal("device ID pool was not established under concurrency")
+	}
+	if executor.ShouldPrepareRequestAuth(auth) {
+		t.Fatal("device ID pool is not pinned to the production device ID after concurrent preparation")
 	}
 }
 
@@ -97,12 +95,7 @@ func TestClaudeExecutorSharedCredentialMetadataReadersUseOneLock(t *testing.T) {
 }
 
 func TestClaudeExecutorSharedCredentialMetadataMixedAccess(t *testing.T) {
-	executor := NewClaudeExecutor(&config.Config{})
-	executor.oauthProfileFetcher = func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error) {
-		profile := &claudeauth.OAuthProfile{}
-		profile.Account.UUID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-		return profile, nil
-	}
+	executor := NewClaudeExecutor(&config.Config{AuthDir: t.TempDir()})
 
 	auth := newSharedClaudeOAuthAuth("claude-race-mixed")
 	ctx := context.Background()

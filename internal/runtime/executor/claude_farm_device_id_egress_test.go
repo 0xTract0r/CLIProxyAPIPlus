@@ -44,7 +44,6 @@ package executor
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -102,6 +101,7 @@ func farmDeviceIDClass(got, container, client string) string {
 type farmUpstream struct {
 	handler     http.Handler
 	profileMode string // "ok" 返回最小合法 profile;"forbidden" 返回 403 permission_error
+	onProfile   func() // 收到 /api/oauth/profile 时回调(修复后期望从不触发)
 	mu          sync.Mutex
 	bodies      [][]byte
 	paths       []string
@@ -136,6 +136,9 @@ func newFarmUpstream(t *testing.T, profileMode string) *farmUpstream {
 		}
 		u.mu.Unlock()
 		if r.URL.Path == "/api/oauth/profile" {
+			if u.onProfile != nil {
+				u.onProfile()
+			}
 			w.Header().Set("Content-Type", "application/json")
 			switch u.profileMode {
 			case "ok":
@@ -262,27 +265,10 @@ func newFarmFixture(t *testing.T, accessToken, profileMode string) *farmFixture 
 	manager := cliproxyauth.NewManager(store, nil, nil)
 	manager.SetConfig(cfg)
 	executor := NewClaudeExecutorWithManager(cfg, manager)
+	// 修复后:生产 c6c3d3ab1 没有 /api/oauth/profile 前置,v8 也已移除 profile seam。
+	// profiles 改为统计进程内上游实际收到的 /api/oauth/profile 请求数,期望恒为 0。
 	profiles := &atomic.Int32{}
-	profileErrs := &sync.Map{}
-	// 只替换 HTTP client(生产是 NewClaudeAuthWithProxyURL(cfg, auth.ProxyURL),proxy_url=direct
-	// 会直连拨号);请求构造/状态码/解析仍走真实 FetchOAuthProfile,由进程内 handler 应答。
-	executor.oauthProfileFetcher = func(ctx context.Context, _ *cliproxyauth.Auth, token string) (*claudeauth.OAuthProfile, error) {
-		n := profiles.Add(1)
-		if token != accessToken {
-			t.Errorf("profile fetch token = %q, want selected credential token", token)
-		}
-		profile, errFetch := claudeauth.NewClaudeAuthWithHTTPClient(&http.Client{Transport: upstream}).FetchOAuthProfile(ctx, token)
-		if errFetch != nil {
-			profileErrs.Store(n, errFetch.Error())
-		}
-		return profile, errFetch
-	}
-	t.Cleanup(func() {
-		profileErrs.Range(func(k, v any) bool {
-			t.Logf("profile fetch #%v real FetchOAuthProfile error: %v (isClaudeOAuthScope403=%v)", k, v, isClaudeOAuthScope403(errors.New(v.(string))))
-			return true
-		})
-	})
+	upstream.onProfile = func() { profiles.Add(1) }
 	manager.RegisterExecutor(executor)
 
 	if errLoad := manager.Load(context.Background()); errLoad != nil {

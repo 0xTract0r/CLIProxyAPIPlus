@@ -131,15 +131,26 @@ func resolveClaudeFingerprintPolicy(cfg *config.Config, auth *cliproxyauth.Auth,
 // API keys seed the synthesized identity from the key itself; delegated
 // providers such as Kimi seed from the stable auth identity, so an access-token
 // rotation does not rotate the device fingerprint.
-func applyClaudeCLIIdentity(body []byte, auth *cliproxyauth.Auth, apiKey, upstreamURL, sessionID string, synthesize bool) ([]byte, error) {
+func applyClaudeCLIIdentity(body []byte, cfg *config.Config, auth *cliproxyauth.Auth, apiKey, upstreamURL, sessionID string, synthesize bool) ([]byte, error) {
 	doc := ojson.NewDoc(body)
-	if errApply := applyClaudeCLIIdentityDoc(doc, auth, apiKey, upstreamURL, sessionID, synthesize); errApply != nil {
+	if errApply := applyClaudeCLIIdentityDoc(doc, cfg, auth, apiKey, upstreamURL, sessionID, synthesize); errApply != nil {
 		return nil, errApply
 	}
 	return doc.Bytes(), nil
 }
 
-func applyClaudeCLIIdentityDoc(doc *ojson.Doc, auth *cliproxyauth.Auth, apiKey, upstreamURL, sessionID string, synthesize bool) error {
+func applyClaudeCLIIdentityDoc(doc *ojson.Doc, cfg *config.Config, auth *cliproxyauth.Auth, apiKey, upstreamURL, sessionID string, synthesize bool) error {
+	if !synthesize {
+		// fork(anticorr) farm-device-id parity: a real Claude OAuth credential
+		// (synthesize=false) egresses the production c6c3d3ab1 identity — the
+		// container claude_device_id or the salted SyntheticDeviceID, with only
+		// device_id replaced in metadata.user_id. It never reaches the random
+		// device pool or the account_uuid-required rebuild below.
+		if _, errApply := helps.ApplyClaudeOAuthDeviceIdentityDoc(doc, claudeAuthDir(cfg), auth, apiKey, sessionID); errApply != nil {
+			return fmt.Errorf("apply Claude credential metadata: %w", errApply)
+		}
+		return nil
+	}
 	identitySeed := apiKey
 	if isKimiMessagesUpstream(auth, upstreamURL) {
 		identitySeed = helps.ClaudeCLIAuthIdentitySeed(auth)
@@ -152,4 +163,12 @@ func applyClaudeCLIIdentityDoc(doc *ojson.Doc, auth *cliproxyauth.Auth, apiKey, 
 		return fmt.Errorf("apply Claude credential metadata: %w", errApply)
 	}
 	return nil
+}
+
+// claudeAuthDir returns the auth directory holding the synthetic device salt.
+func claudeAuthDir(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.AuthDir
 }

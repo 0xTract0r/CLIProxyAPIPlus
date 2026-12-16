@@ -26,138 +26,41 @@ import (
 // serving egress guard, and callers can errors.Is it distinctly.
 var errFarmUnprovisionedRefreshProxyMissing = errors.New("farm account not provisioned and no proxy configured: refusing direct OAuth refresh to prevent IP exposure")
 
-const (
-	claudeAccountProfileCheckedAtKey = "claude_account_profile_checked_at"
-	claudeAccountProfileTimeout      = 10 * time.Second
-)
-
-type claudeOAuthProfileFetcher func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.OAuthProfile, error)
-
+// ShouldPrepareRequestAuth reports whether a real Claude OAuth credential's
+// stored device pool must be pinned to its production device ID before serving.
+//
+// fork(anticorr) farm-device-id parity: production c6c3d3ab1 had no request-time
+// preparation for Claude at all — no GET /api/oauth/profile, no account_uuid /
+// organization / claude_account_profile_checked_at writes. The v8 upstream
+// preparer fetched the profile before the first request (an extra first-party
+// egress production never made) and generated a random device pool. Preparation
+// now only corrects claude_device_ids to [container claude_device_id or salted
+// SyntheticDeviceID] when it differs, so a pool polluted by the earlier random
+// path is rewritten and persisted through the standard prepare merge. It never
+// performs network I/O and never touches account identity fields.
 func (e *ClaudeExecutor) ShouldPrepareRequestAuth(auth *cliproxyauth.Auth) bool {
 	apiKey, _ := claudeCreds(auth)
 	if !isClaudeOAuthToken(apiKey) || auth == nil {
 		return false
 	}
-	if !claudeauth.HasCanonicalDeviceIDPool(claudeauth.ReadDeviceIDPool(&auth.Metadata)) {
-		return true
-	}
-	return helps.ClaudeCredentialAccountUUID(auth) == ""
+	return !helps.ClaudeOAuthDevicePoolPinned(auth, helps.ClaudeOAuthDeviceID(e.claudeAuthDir(), auth, apiKey))
 }
 
-func isClaudeSetupToken(auth *cliproxyauth.Auth, apiKey string) bool {
-	if !isClaudeOAuthToken(apiKey) || auth == nil {
-		return false
-	}
-	if skip, _ := auth.Metadata["skip_account_profile"].(bool); skip {
-		return true
-	}
-	if isSetup, _ := auth.Metadata["is_setup_token"].(bool); isSetup {
-		return true
-	}
-	if isSetup, _ := auth.Metadata["setup_token"].(bool); isSetup {
-		return true
-	}
-	if kind := strings.ToLower(auth.Attributes["auth_kind"]); kind == "setup_token" || kind == "setup-token" {
-		return true
-	}
-	scopes := strings.ToLower(claudeauth.ReadMetadataString(&auth.Metadata, "scopes"))
-	if scopes == "" {
-		scopes = strings.ToLower(claudeauth.ReadMetadataString(&auth.Metadata, "scope"))
-	}
-	if scopes != "" && !strings.Contains(scopes, "user:profile") && !strings.Contains(scopes, "user:office") {
-		return true
-	}
-	return false
-}
-
-func isClaudeOAuthScope403(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "status 403") ||
-		strings.Contains(msg, "403 forbidden") ||
-		strings.Contains(msg, "403") ||
-		strings.Contains(msg, "forbidden") ||
-		strings.Contains(msg, "permission_error") ||
-		strings.Contains(msg, "scope requirement") ||
-		strings.Contains(msg, "insufficient_scope") ||
-		strings.Contains(msg, "user:profile") ||
-		strings.Contains(msg, "user:office")
-}
-
-func (e *ClaudeExecutor) PrepareRequestAuth(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
+func (e *ClaudeExecutor) PrepareRequestAuth(_ context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
 	if auth == nil || !e.ShouldPrepareRequestAuth(auth) {
 		return auth, nil
 	}
 	apiKey, _ := claudeCreds(auth)
 	claudeauth.EnsureMetadataMap(&auth.Metadata)
-	if _, errDeviceIDs := helps.EnsureClaudeCredentialDevicePoolRequired(ctx, auth); errDeviceIDs != nil {
-		return nil, errDeviceIDs
-	}
-	if helps.ClaudeCredentialAccountUUID(auth) != "" {
-		return auth, nil
-	}
-
-	if isClaudeSetupToken(auth, apiKey) {
-		seed := helps.ClaudeCLIAuthIdentitySeed(auth)
-		if seed == "" {
-			seed = "claude-setup-token|" + apiKey
-		}
-		claudeauth.StoreMetadataString(&auth.Metadata, "account_uuid", helps.StableClaudeCLIAccountUUID(seed))
-		claudeauth.StoreMetadataString(&auth.Metadata, claudeAccountProfileCheckedAtKey, time.Now().UTC().Format(time.RFC3339))
-		return auth, nil
-	}
-
-	profile, errProfile := e.fetchClaudeOAuthProfile(ctx, auth, apiKey)
-	if errProfile != nil {
-		if errContext := ctx.Err(); errContext != nil {
-			return nil, errContext
-		}
-		if isClaudeOAuthScope403(errProfile) {
-			log.Debugf("Claude OAuth account profile lookup returned 403 for auth %s: %v (falling back to stable credential identity)", auth.ID, errProfile)
-			seed := helps.ClaudeCLIAuthIdentitySeed(auth)
-			if seed == "" {
-				seed = "claude-oauth-fallback|" + apiKey
-			}
-			claudeauth.StoreMetadataString(&auth.Metadata, "account_uuid", helps.StableClaudeCLIAccountUUID(seed))
-			claudeauth.StoreMetadataString(&auth.Metadata, claudeAccountProfileCheckedAtKey, time.Now().UTC().Format(time.RFC3339))
-			return auth, nil
-		}
-		return nil, fmt.Errorf("populate Claude OAuth account profile: %w", errProfile)
-	}
-	if profile == nil || strings.TrimSpace(profile.Account.UUID) == "" {
-		log.Debugf("Claude OAuth account profile lookup returned empty account UUID for auth %s (falling back to stable credential identity)", auth.ID)
-		seed := helps.ClaudeCLIAuthIdentitySeed(auth)
-		if seed == "" {
-			seed = "claude-oauth-fallback|" + apiKey
-		}
-		claudeauth.StoreMetadataString(&auth.Metadata, "account_uuid", helps.StableClaudeCLIAccountUUID(seed))
-		claudeauth.StoreMetadataString(&auth.Metadata, claudeAccountProfileCheckedAtKey, time.Now().UTC().Format(time.RFC3339))
-		return auth, nil
-	}
-	claudeauth.StoreMetadataString(&auth.Metadata, "account_uuid", profile.Account.UUID)
-	claudeauth.StoreMetadataString(&auth.Metadata, "email", profile.Account.Email)
-	claudeauth.StoreMetadataString(&auth.Metadata, "organization_uuid", profile.Organization.UUID)
-	claudeauth.StoreMetadataString(&auth.Metadata, "organization_name", profile.Organization.Name)
-	claudeauth.StoreMetadataString(&auth.Metadata, claudeAccountProfileCheckedAtKey, time.Now().UTC().Format(time.RFC3339))
+	helps.PinClaudeOAuthDevicePool(auth, helps.ClaudeOAuthDeviceID(e.claudeAuthDir(), auth, apiKey))
 	return auth, nil
 }
 
-func (e *ClaudeExecutor) fetchClaudeOAuthProfile(ctx context.Context, auth *cliproxyauth.Auth, apiKey string) (*claudeauth.OAuthProfile, error) {
+func (e *ClaudeExecutor) claudeAuthDir() string {
 	if e == nil {
-		return nil, fmt.Errorf("fetch Claude OAuth profile: executor is nil")
+		return ""
 	}
-	if e.oauthProfileFetcher != nil {
-		return e.oauthProfileFetcher(ctx, auth, apiKey)
-	}
-	if auth == nil {
-		return nil, fmt.Errorf("fetch Claude OAuth profile: auth is nil")
-	}
-	profileCtx, cancelProfile := context.WithTimeout(ctx, claudeAccountProfileTimeout)
-	defer cancelProfile()
-	service := claudeauth.NewClaudeAuthWithProxyURL(e.cfg, auth.ProxyURL)
-	return service.FetchOAuthProfile(profileCtx, apiKey)
+	return claudeAuthDir(e.cfg)
 }
 
 func (e *ClaudeExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
