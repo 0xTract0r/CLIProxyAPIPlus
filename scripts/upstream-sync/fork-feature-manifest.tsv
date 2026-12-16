@@ -333,7 +333,9 @@ fork文件-反关联支撑	disable_image_generation_mode.go	file	-	internal/conf
 反关联-Codex 原始套餐接线@synthesizer	ResolveAuthPlanType@synthesizer	pattern	codex\.ResolveAuthPlanType\(metadata\)	internal/watcher/synthesizer/file.go
 反关联-Codex 原始套餐顶层优先回退@synthesizer	metadata-first-plan_type@synthesizer	pattern_absent	a\.Attributes\["plan_type"\] = strings\.TrimSpace\(ptRaw\)	internal/watcher/synthesizer/file.go
 反关联-Codex 原始套餐接线@patch	ResolveAuthPlanType@patch	pattern	codex\.ResolveAuthPlanType\(auth\.Metadata\)	internal/api/handlers/management/auth_files_fields.go
-反关联-Codex 原始套餐接线@refresh	ResolveAuthPlanType@refresh	pattern	codexauth\.ResolveAuthPlanType\(map\[string\]any\{"id_token": td\.IDToken\}\)	internal/runtime/executor/codex_executor_auth.go
+反关联-Codex 刷新保留原套餐	RefreshedPlanType	symbol	^func RefreshedPlanType\(	internal/auth/codex/plan_type.go
+反关联-Codex 原始套餐接线@refresh	RefreshedPlanType@refresh	pattern	codexauth\.RefreshedPlanType\(td\.IDToken, auth\.Attributes\["plan_type"\], auth\.Metadata\)	internal/runtime/executor/codex_executor_auth.go
+反关联-Codex 刷新降free回退@refresh	td.PlanType-fallback@refresh	pattern_absent	planType = strings\.TrimSpace\(td\.PlanType\)	internal/runtime/executor/codex_executor_auth.go
 反关联-Codex 抖动回归测试	TestCodexPromaxPlanTypeSurvivesRefreshAndQuotaPoll	symbol	^func TestCodexPromaxPlanTypeSurvivesRefreshAndQuotaPoll\(	internal/api/handlers/management/codex_promax_plan_type_test.go
 
 # === Codex 非 fast 出站帧 service_tier 降级(封号面)守护(4) ===

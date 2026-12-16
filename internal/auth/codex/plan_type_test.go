@@ -47,3 +47,35 @@ func TestResolveAuthPlanType(t *testing.T) {
 		})
 	}
 }
+
+// TestRefreshedPlanType pins the refresh-path precedence: the new token's claim
+// wins, otherwise the account keeps its current plan (attribute, then top-level
+// metadata) and only an account with no known plan falls to "free". Unlike the
+// cold-load resolver, a parsable token without a plan claim must NOT demote a
+// known plan to "free".
+func TestRefreshedPlanType(t *testing.T) {
+	tests := []struct {
+		name      string
+		idToken   string
+		attribute string
+		metadata  map[string]any
+		want      string
+	}{
+		{"new claim wins over current", makePlanTypeTestJWT("promax"), "pro", map[string]any{"plan_type": "pro"}, "promax"},
+		{"new claim can change the plan", makePlanTypeTestJWT("team"), "promax", nil, "team"},
+		{"parsable token without claim keeps current attribute", makePlanTypeTestJWT(""), "promax", map[string]any{"plan_type": "pro"}, "promax"},
+		{"unparsable token keeps current attribute", "not-a-jwt", "promax", nil, "promax"},
+		{"no attribute falls back to top-level metadata", "not-a-jwt", "", map[string]any{"plan_type": "pro"}, "pro"},
+		{"parsable token without claim, no attribute, top-level metadata", makePlanTypeTestJWT(""), "", map[string]any{"plan_type": "plus"}, "plus"},
+		{"unknown placeholder is not a known plan", makePlanTypeTestJWT(""), "unknown", map[string]any{"plan_type": "unknown"}, DefaultPlanType},
+		{"no known plan at all defaults to free", makePlanTypeTestJWT(""), "", nil, DefaultPlanType},
+		{"empty token and nothing known defaults to free", "", " ", map[string]any{}, DefaultPlanType},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := RefreshedPlanType(tt.idToken, tt.attribute, tt.metadata); got != tt.want {
+				t.Fatalf("RefreshedPlanType() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

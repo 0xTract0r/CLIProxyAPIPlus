@@ -821,7 +821,15 @@ func syncAuthFilePlanTypeAttribute(auth *coreauth.Auth) {
 		auth.Attributes = make(map[string]string)
 	}
 	// fork(Ultrafast): same precedence as the file synthesizer — raw id_token
-	// claim first, folded top-level plan_type only as fallback.
+	// claim first, folded top-level plan_type only as fallback. Consequence
+	// (intended, production c6c3d3ab1 parity — production never synced the
+	// attribute from a plan_type PATCH): while the stored id_token carries a
+	// chatgpt_plan_type claim, an operator PATCH of top-level plan_type only
+	// changes Metadata (display / model catalog); Attributes["plan_type"] keeps
+	// the raw claim, so the patch cannot grant or revoke Ultrafast eligibility.
+	// Without a usable claim the PATCHed value becomes the attribute (upstream
+	// 456d4c371 behavior). Pinned by
+	// TestPatchAuthFileFields_PlanTypePatchKeepsClaimAttribute.
 	newPlanType := codex.ResolveAuthPlanType(auth.Metadata)
 	if newPlanType != "" {
 		auth.Attributes["plan_type"] = newPlanType

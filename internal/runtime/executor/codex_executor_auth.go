@@ -422,21 +422,14 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 				auth.Metadata["type"] = "codex"
 				auth.Metadata["last_refresh"] = time.Now().Format(time.RFC3339)
 
-				// fork(Ultrafast): same precedence as the file synthesizer — the
-				// raw id_token chatgpt_plan_type (e.g. "promax") wins. A response
-				// without a parsable id_token keeps the current raw plan instead of
-				// upstream's "free" default, so it cannot demote a Pro Max account
-				// to free (production never touched plan_type on refresh).
-				planType := codexauth.ResolveAuthPlanType(map[string]any{"id_token": td.IDToken})
-				if planType == "" {
-					planType = strings.TrimSpace(auth.Attributes["plan_type"])
-				}
-				if planType == "" {
-					planType = strings.TrimSpace(td.PlanType)
-				}
-				if planType == "" {
-					planType = codexauth.DefaultPlanType
-				}
+				// fork(Ultrafast): the refreshed id_token chatgpt_plan_type (e.g.
+				// "promax") wins. When the new token has no plan claim (parsable or
+				// not) the account keeps its current plan: Attributes, then the
+				// top-level Metadata, and only then upstream's "free" default.
+				// td.PlanType is deliberately not consulted: it is always the claim
+				// or "free" (openai_auth.go), which would demote a known plan.
+				// Production never touched plan_type on refresh.
+				planType := codexauth.RefreshedPlanType(td.IDToken, auth.Attributes["plan_type"], auth.Metadata)
 				auth.Metadata["plan_type"] = planType
 				clonedAttributes := make(map[string]string, len(auth.Attributes)+1)
 				for k, v := range auth.Attributes {
