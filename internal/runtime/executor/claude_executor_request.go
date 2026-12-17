@@ -52,6 +52,7 @@ const (
 	claudeThinkingBindingBeta        = "thinking-binding-controls-2026-08-01"
 	claudeThinkingResumptionBeta     = "thinking-resumption-2026-07-17"
 	claudeExtendedCacheTTLBeta       = "extended-cache-ttl-2025-04-11"
+	claudePromptCachingScopeBeta     = "prompt-caching-scope-2026-01-05"
 	claudePromptCachingEvictBeta     = "prompt-caching-evict-2026-05-12"
 	claudeCacheDiagnosisBeta         = "cache-diagnosis-2026-04-07"
 	claudeRedactThinkingBeta         = "redact-thinking-2026-02-12"
@@ -774,6 +775,49 @@ func withoutClaudeBeta(betas, removeBeta string) string {
 		}
 	}
 	return strings.Join(res, ",")
+}
+
+// withClaudePromptCachingScopeBeta restores prompt-caching-scope-2026-01-05 on a
+// confirmed native client's OAuth /v1/messages betas. Real Claude Code 2.1.319
+// first-party (OAuth, api.anthropic.com) sends it on every /v1/messages request
+// (main, title helper and quota probe), directly after context-management-2025-06-27;
+// a client pointed at CPA through ANTHROPIC_BASE_URL omits it because its own base
+// URL is not first-party, yet CPA egresses first-party with OAuth. Production
+// c6c3d3ab1 also sends it (beta floor). An existing entry is left where it is.
+// Without context-management it goes right after the last measured predecessor
+// (claude-code, oauth, context-1m, interleaved-thinking, redact-thinking).
+func withClaudePromptCachingScopeBeta(betas string) string {
+	parts := make([]string, 0, 16)
+	seen := make(map[string]bool)
+	for _, beta := range strings.Split(betas, ",") {
+		if beta = strings.TrimSpace(beta); beta != "" && !seen[beta] {
+			parts = append(parts, beta)
+			seen[beta] = true
+		}
+	}
+	if seen[claudePromptCachingScopeBeta] {
+		return strings.Join(parts, ",")
+	}
+	insertAt := -1
+	for i, beta := range parts {
+		if beta == "context-management-2025-06-27" {
+			insertAt = i + 1
+			break
+		}
+	}
+	if insertAt < 0 {
+		insertAt = 0
+		for i, beta := range parts {
+			switch beta {
+			case claudeCodeBeta, claudeOAuthBeta, claudeContext1MBeta, "interleaved-thinking-2025-05-14", claudeRedactThinkingBeta:
+				insertAt = i + 1
+			}
+		}
+	}
+	parts = append(parts, "")
+	copy(parts[insertAt+1:], parts[insertAt:])
+	parts[insertAt] = claudePromptCachingScopeBeta
+	return strings.Join(parts, ",")
 }
 
 // withClaudeBetaAppended appends beta at the end unless it is already present.
@@ -1616,6 +1660,9 @@ func applyClaudeHeadersWithNativeProfile(
 				subagent1h := isSubagent && helps.ClaudeSubagentRequests1h(incomingHeaders, body)
 				includeExtendedCacheTTL := !helperProfile && (!isSubagent || subagent1h) && !isProbe
 				baseBetas = withClaudeOAuthCredentialBetas(baseBetas, includeExtendedCacheTTL)
+				if isAnthropicBase {
+					baseBetas = withClaudePromptCachingScopeBeta(baseBetas)
+				}
 			}
 		}
 	} else if preserveCallerFingerprint && useOAuthBetas {

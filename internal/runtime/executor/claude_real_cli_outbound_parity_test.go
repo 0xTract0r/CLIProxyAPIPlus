@@ -582,8 +582,11 @@ func rcliItem2Cases() []rcliCase {
 // 客户端"的既有上游设计选择,不属于本次版本识别修复的范围,保持可见以便单独决策。
 const (
 	// 生产 applyClaudeHeaders 用 7 项固定 floor 与客户端 beta 做并集(floor 在前);v8 对确认
-	// 原生客户端原样透传其 beta,仅插入 oauth-2025-04-20 并追加 extended-cache-ttl-2025-04-11
-	// (claude_executor_request.go applyClaudeHeadersWithNativeProfile/withClaudeOAuthCredentialBetas)。
+	// 原生客户端原样透传其 beta,仅插入 oauth-2025-04-20、追加 extended-cache-ttl-2025-04-11
+	// (withClaudeOAuthCredentialBetas),并在 context-management-2025-06-27 之后插入
+	// prompt-caching-scope-2026-01-05(withClaudePromptCachingScopeBeta;真机 2.1.319 第一方
+	// 位置,见 umbrella .ai/private/realcli-capture/comparison.md §2)。期望见
+	// rcliV8NativeOAuthMessagesBetas。
 	rcliDivergenceNativeBetaPassthrough = "confirmed-native-beta-passthrough"
 	// 生产对 stream=true 发 Accept: text/event-stream + Accept-Encoding: identity;v8 在
 	// api.anthropic.com 上按真实客户端协商(application/json + gzip, deflate, br, zstd)。
@@ -624,6 +627,18 @@ const (
 )
 
 var rcliCCHDigits = regexp.MustCompile(`cch=[0-9a-f]{5};`)
+
+// rcliV8NativeOAuthMessagesBetas 是 v8 对确认原生客户端 OAuth /v1/messages 的期望 beta:
+// 客户端 beta 加 oauth(及 extended-cache-ttl),再在 context-management-2025-06-27 之后插入
+// prompt-caching-scope-2026-01-05。用字符串独立拼出,不复用被测的插入函数。
+func rcliV8NativeOAuthMessagesBetas() string {
+	const cm = "context-management-2025-06-27"
+	withOAuth := withClaudeOAuthCredentialBetas(rcliInboundBetas, true)
+	if strings.Count(withOAuth, cm+",") != 1 || strings.Contains(withOAuth, "prompt-caching-scope-2026-01-05") {
+		panic("rcliInboundBetas fixture changed: " + withOAuth)
+	}
+	return strings.Replace(withOAuth, cm+",", cm+",prompt-caching-scope-2026-01-05,", 1)
+}
 
 func rcliLineMap(lines []string) map[string]string {
 	out := make(map[string]string, len(lines))
@@ -788,7 +803,7 @@ func classifyRCLIDivergence(key, prod, v8 string, prodLines, v8Lines map[string]
 		if prodLines[caseKey+"|h:anthropic-beta"] != rcliProdFloorUnionBetas {
 			return "", "production beta is not the floor union"
 		}
-		if v8Lines[caseKey+"|h:anthropic-beta"] != withClaudeOAuthCredentialBetas(rcliInboundBetas, true) {
+		if v8Lines[caseKey+"|h:anthropic-beta"] != rcliV8NativeOAuthMessagesBetas() {
 			return "", "v8 beta is not the confirmed-native passthrough of the client betas"
 		}
 		return rcliDivergenceNativeBetaPassthrough, ""
@@ -993,7 +1008,10 @@ func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
 	rcliCompareWithGolden(t, got, func(line string) bool {
 		return !strings.Contains(line, "/count|") && !strings.Contains(line, "/helper-")
 	}, map[string]int{
-		rcliDivergenceNativeBetaPassthrough: 96,
+		// 96 -> 112:v8 在 context-management 后插入 prompt-caching-scope(9 -> 10 项),
+		// 原本两边恰好同位的 beta[06](mid-conversation-system)错位,beta[09] 只在 v8 出现、
+		// beta[08](effort)重新对齐;每用例 6 -> 7 行(beta[03..07]+beta[09]+h:anthropic-beta)x 16。
+		rcliDivergenceNativeBetaPassthrough: 112,
 		rcliDivergenceStreamTransport:       16,
 		rcliDivergenceCCHAlgorithm:          16,
 		rcliDivergenceNativeBodyShape:       16,
