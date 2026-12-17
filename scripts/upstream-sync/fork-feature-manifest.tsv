@@ -695,6 +695,11 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude真实CLI识别	旧补丁版本确认守护测试	symbol	^func TestDetectClaudeCodeRequestConfirmsOlderReleaseLinePatches\(	internal/runtime/executor/helps/claude_client_detection_test.go
 反关联-Claude真实CLI识别	真实CLI出站对照生产golden守护测试	symbol	^func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
 反关联-Claude真实CLI识别	真实CLI出站生产golden	file	-	internal/runtime/executor/testdata/claude_real_cli_outbound_parity_c6c3d3ab1.golden
+反关联-Claude真实CLI识别	helper识别按release line(不要求三元组精确等于基线)	pattern	!wellFormedClaudePackageVersion\(headerValue\(headers, "X-Stainless-Package-Version"\)\)	internal/runtime/executor/helps/claude_client_detection.go
+反关联-Claude真实CLI识别	helper识别不得回到三元组精确相等	pattern_absent	meetsClaudeDeviceProfileBaseline\(candidate, profile\)	internal/runtime/executor/helps/claude_client_detection.go
+反关联-Claude真实CLI识别	旧版本helper确认守护测试	symbol	^func TestDetectClaudeCodeRequestConfirmsOlderReleaseLineHelpers\(	internal/runtime/executor/helps/claude_client_detection_test.go
+反关联-Claude真实CLI识别	helper出站对照生产golden守护测试	symbol	^func TestClaudeRealCLIHelperOutboundParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
+反关联-Claude会话一致	出站会话头==body session_id不变量	symbol	^func rcliAssertSessionHeaderMatchesBody\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
 # --- 2026-12 第三轮 item2:count_tokens 请求形状对齐生产 c6c3d3ab1 ---
 # 上游 a2933c773(不在生产)给 count_tokens 单独的"实测 2.1.220"形状:4 项 beta、无
 #   X-Stainless-Timeout、删 metadata/system、确认客户端 beta 原样透传。生产 OAuth 号的

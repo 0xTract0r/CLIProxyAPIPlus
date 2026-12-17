@@ -533,10 +533,15 @@ func TestDetectClaudeCodeRequestRejectsHelperWithoutPlatformHeaders(t *testing.T
 	}
 }
 
+// fork(anticorr) production c6c3d3ab1 parity: helper recognition applies no floor to
+// the SDK/Node build (see TestDetectClaudeCodeRequestConfirmsOlderReleaseLineHelpers),
+// so only a malformed software tuple disqualifies the helper profile. The upstream
+// variant asserted that a well-formed older build ("0.0.1" / "v0.0.1") is foreign,
+// which is exactly the floor that misclassified genuine 2.1.2xx helpers.
 func TestDetectClaudeCodeRequestRejectsHelperWithForeignSoftwareTuple(t *testing.T) {
 	for name, value := range map[string]string{
-		"X-Stainless-Package-Version": "0.0.1",
-		"X-Stainless-Runtime-Version": "v0.0.1",
+		"X-Stainless-Package-Version": "0.0.1-beta",
+		"X-Stainless-Runtime-Version": "0.0.1",
 	} {
 		t.Run(name, func(t *testing.T) {
 			headers := measuredClaudeCodeHelperHeaders(claudeCodeHelperBetaProfile(true))
@@ -755,4 +760,48 @@ func TestDetectClaudeCodeRequestAcceptsBackgroundSessionXApp(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestDetectClaudeCodeRequestConfirmsOlderReleaseLineHelpers pins helper recognition
+// to the same release-line rule as the main-thread detector (production c6c3d3ab1
+// parity): a genuine 2.1.2xx helper with its own older SDK/Node build (2.1.252 /
+// 2.1.319 with @anthropic-ai/sdk 0.112.1, Node v24.3.0) is a confirmed native
+// helper. The upstream exact-triple gate rejected it, so v8 rewrote its session
+// header to a derived UUID while the body kept the client session.
+func TestDetectClaudeCodeRequestConfirmsOlderReleaseLineHelpers(t *testing.T) {
+	for _, version := range []string{"2.1.252", "2.1.258", "2.1.319"} {
+		for name, beta := range map[string]string{
+			"minimal":    claudeCodeHelperBetaProfile(true),
+			"structured": claudeCodeHelperBetaProfile(true, "structured-outputs-2025-12-15"),
+		} {
+			t.Run(version+"/"+name, func(t *testing.T) {
+				headers := measuredClaudeCodeHelperHeaders(beta)
+				headers.Set("User-Agent", "claude-cli/"+version+" (external, cli)")
+				headers.Set("X-Stainless-Package-Version", "0.112.1")
+				headers.Set("X-Stainless-Runtime-Version", "v24.3.0")
+				payload := measuredClaudeCodeMinimalHelperPayload()
+				if name == "structured" {
+					payload = measuredClaudeCodeStructuredHelperPayload()
+				}
+				detection := DetectClaudeCodeRequest(headers, payload, false)
+				if !detection.Confirmed || !detection.HelperProfile {
+					t.Fatalf("detection = %#v, want genuine claude-cli %s helper confirmed", detection, version)
+				}
+			})
+		}
+	}
+	// The release line still bounds the window, and malformed tuples stay foreign.
+	for name, mutate := range map[string]func(http.Header){
+		"next minor":        func(h http.Header) { h.Set("User-Agent", "claude-cli/2.2.0 (external, cli)") },
+		"malformed package": func(h http.Header) { h.Set("X-Stainless-Package-Version", "latest") },
+		"malformed runtime": func(h http.Header) { h.Set("X-Stainless-Runtime-Version", "24.3.0") },
+	} {
+		t.Run("rejects "+name, func(t *testing.T) {
+			headers := measuredClaudeCodeHelperHeaders(claudeCodeHelperBetaProfile(true))
+			mutate(headers)
+			if detection := DetectClaudeCodeRequest(headers, measuredClaudeCodeMinimalHelperPayload(), false); detection.HelperProfile {
+				t.Fatalf("detection = %#v, want %s helper rejected", detection, name)
+			}
+		})
+	}
 }

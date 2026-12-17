@@ -266,7 +266,6 @@ func matchesMeasuredClaudeCodeHaiku55HelperProfile(
 }
 
 func measuredClaudeCodeHaiku55HelperHeadersMatch(headers http.Header, cfg *config.Config) bool {
-	profile := defaultClaudeDeviceProfile(cfg)
 	expected := map[string]string{
 		"Accept":                  "application/json",
 		"Content-Type":            "application/json",
@@ -292,9 +291,12 @@ func measuredClaudeCodeHaiku55HelperHeadersMatch(headers http.Header, cfg *confi
 			return false
 		}
 	}
+	// Same release-line rule as the main-thread detector; package/runtime are
+	// checked for well-formedness only (no floor), see
+	// measuredClaudeCodeHelperHeadersMatch.
 	if !plausibleClaudeCodeUserAgent(headerValue(headers, "User-Agent"), cfg) ||
-		!plausibleClaudePackageVersion(headerValue(headers, "X-Stainless-Package-Version"), profile.PackageVersion) ||
-		!plausibleClaudeRuntimeVersion(headerValue(headers, "X-Stainless-Runtime-Version"), profile.RuntimeVersion) {
+		!wellFormedClaudePackageVersion(headerValue(headers, "X-Stainless-Package-Version")) ||
+		!wellFormedClaudeRuntimeVersion(headerValue(headers, "X-Stainless-Runtime-Version")) {
 		return false
 	}
 	if headerValue(headers, "X-Stainless-Async") != "" {
@@ -437,7 +439,6 @@ func normalizedClaudeBetaHeader(headers http.Header) string {
 // exact beta allowlist, the body shape, the billing CCH and the session binding -
 // stay strict.
 func measuredClaudeCodeHelperHeadersMatch(headers http.Header, cfg *config.Config, shape claudeCodeHelperShape) bool {
-	profile := defaultClaudeDeviceProfile(cfg)
 	expected := map[string]string{
 		"Accept":                  "application/json",
 		"Content-Type":            "application/json",
@@ -464,16 +465,19 @@ func measuredClaudeCodeHelperHeadersMatch(headers http.Header, cfg *config.Confi
 			return false
 		}
 	}
-	candidate := ClaudeDeviceProfile{
-		UserAgent:      headerValue(headers, "User-Agent"),
-		PackageVersion: headerValue(headers, "X-Stainless-Package-Version"),
-		RuntimeVersion: headerValue(headers, "X-Stainless-Runtime-Version"),
-	}
-	if version, ok := parseClaudeCLIVersion(candidate.UserAgent); ok {
-		candidate.version = version
-		candidate.hasVersion = true
-	}
-	if !meetsClaudeDeviceProfileBaseline(candidate, profile) {
+	// fork(anticorr) real-client recognition parity with production c6c3d3ab1: the
+	// helper's software tuple is judged exactly like the main-thread detector
+	// (plausibleClaudeCodeVersion: same major.minor release line, no patch floor),
+	// not by exact equality with the 2.1.321 / 0.128.0 / v26.12.1 baseline. The
+	// upstream exact-equality gate classified every genuine 2.1.2xx helper (e.g.
+	// the farm containers' 2.1.252 with @anthropic-ai/sdk 0.112.1) as foreign, so
+	// v8 dropped its session and rewrote X-Claude-Code-Session-Id to a derived UUID
+	// while the body metadata.user_id kept the client session — one request, two
+	// sessions, a shape production never emits. Package/runtime keep only a
+	// well-formedness check (no floor).
+	if !plausibleClaudeCodeUserAgent(headerValue(headers, "User-Agent"), cfg) ||
+		!wellFormedClaudePackageVersion(headerValue(headers, "X-Stainless-Package-Version")) ||
+		!wellFormedClaudeRuntimeVersion(headerValue(headers, "X-Stainless-Runtime-Version")) {
 		return false
 	}
 	// Claude Code 2.1.258 (@anthropic-ai/sdk 0.112.1), measured 2026-09-02 on the
@@ -692,6 +696,19 @@ func claudeJSONObjectHasKeys(raw []byte, want []string) bool {
 // IsClaudeCodeUserAgent reports whether userAgent identifies a Claude Code CLI client.
 func IsClaudeCodeUserAgent(userAgent string) bool {
 	return claudeCodeUserAgentPattern.MatchString(strings.TrimSpace(userAgent))
+}
+
+// wellFormedClaudePackageVersion / wellFormedClaudeRuntimeVersion only check that a
+// helper's X-Stainless package/runtime version is a well-formed semver (runtime with
+// a leading "v"). Helper recognition deliberately applies no floor to them: genuine
+// 2.1.2xx clients ship older SDK/Node builds than the 2.1.321 baseline, and
+// production c6c3d3ab1 never rejected a claude-cli client on these values.
+func wellFormedClaudePackageVersion(value string) bool {
+	return claudePackageVersionPattern.MatchString(strings.TrimSpace(value))
+}
+
+func wellFormedClaudeRuntimeVersion(value string) bool {
+	return claudeRuntimeVersionPattern.MatchString(strings.TrimSpace(value))
 }
 
 func plausibleClaudeCodeUserAgent(userAgent string, cfg *config.Config) bool {

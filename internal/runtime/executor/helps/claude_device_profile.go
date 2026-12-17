@@ -738,18 +738,6 @@ func plausibleClaudeRuntimeVersion(candidate, baseline string) bool {
 	return candVer.Compare(baseVer) >= 0
 }
 
-func meetsClaudeDeviceProfileBaseline(candidate, baseline ClaudeDeviceProfile) bool {
-	if candidate.UserAgent == "" || !candidate.hasVersion {
-		return false
-	}
-	if baseline.UserAgent == "" || !baseline.hasVersion {
-		return false
-	}
-	return candidate.version.Compare(baseline.version) == 0 &&
-		candidate.PackageVersion == baseline.PackageVersion &&
-		candidate.RuntimeVersion == baseline.RuntimeVersion
-}
-
 func pinClaudeDeviceProfilePlatform(profile, baseline ClaudeDeviceProfile) ClaudeDeviceProfile {
 	profile.OS = baseline.OS
 	profile.Arch = baseline.Arch
@@ -767,8 +755,6 @@ func pinClaudeDeviceProfilePlatform(profile, baseline ClaudeDeviceProfile) Claud
 // collapsed to the 2.1.211 floor), destroying the only-up invariant. The gate used
 // here (shouldUpgradeClaudeDeviceProfile(baseline, profile) == "baseline is higher
 // than profile") only rewrites when the profile is below the floor.
-// meetsClaudeDeviceProfileBaseline stays defined — it is still used by the upstream
-// resolveClaudeDeviceProfileHome path in claude_client_detection.go.
 func normalizeClaudeDeviceProfile(profile, baseline ClaudeDeviceProfile) ClaudeDeviceProfile {
 	profile = pinClaudeDeviceProfilePlatform(profile, baseline)
 	if profile.UserAgent == "" || !profile.hasVersion || shouldUpgradeClaudeDeviceProfile(baseline, profile) {

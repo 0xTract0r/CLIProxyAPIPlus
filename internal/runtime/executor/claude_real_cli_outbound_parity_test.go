@@ -61,6 +61,17 @@ const (
 	rcliInboundBetas = "claude-code-20250219,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,thinking-token-count-2026-05-13,context-management-2025-06-27,mid-conversation-system-2026-04-07,effort-2025-11-24"
 )
 
+// Haiku helper(配额探针 / 会话标题)入站:按 helps/claude_client_detection.go
+// measuredClaudeCodeHelperHeadersMatch 注释记录的 Claude Code 2.1.258
+// (@anthropic-ai/sdk 0.112.1)实测形状——无 X-Stainless-Async、Accept-Encoding 全集、
+// 经 ANTHROPIC_BASE_URL 指向 CPA 时不带 x-client-request-id;beta 为
+// measuredClaudeCodeHelperBetaProfiles 的实测序列(不含 claude-code-20250219)。
+const (
+	rcliHelperModel           = "claude-haiku-4-5-20251001"
+	rcliHelperBetas           = "oauth-2025-04-20,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05"
+	rcliHelperStructuredBetas = rcliHelperBetas + ",structured-outputs-2025-12-15"
+)
+
 var rcliUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type rcliCapture struct {
@@ -167,7 +178,11 @@ func newRCLIFixture(t *testing.T, farm bool) *rcliFixture {
 	if modelInfo == nil || modelInfo.Thinking == nil {
 		t.Fatalf("static model info for %s missing thinking support", rcliModel)
 	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{modelInfo})
+	helperInfo := registry.LookupStaticModelInfo(rcliHelperModel)
+	if helperInfo == nil {
+		t.Fatalf("static model info for %s missing", rcliHelperModel)
+	}
+	registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{modelInfo, helperInfo})
 	id := auth.ID
 	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
 	helps.SeedClaudeObservedHighWaterFromAuth(auth)
@@ -239,6 +254,29 @@ func rcliPayload(version string, stream, countTokens bool) []byte {
 	return []byte("{" + strings.Join(parts, ",") + "}")
 }
 
+// rcliHelperHeaders 是真实 claude-cli Haiku helper 的入站头(见 rcliHelperBetas 注释)。
+func rcliHelperHeaders(version, osName, helper string) http.Header {
+	h := rcliInboundHeaders(version, osName, false)
+	if helper == "helper-title" {
+		h.Set("Anthropic-Beta", rcliHelperStructuredBetas)
+	} else {
+		h.Set("Anthropic-Beta", rcliHelperBetas)
+	}
+	h.Del("X-Stainless-Async")
+	h.Del("X-Client-Request-Id")
+	return h
+}
+
+// rcliHelperPayload:helper-minimal 为配额探针(max_tokens=1、字符串 content、无 system);
+// helper-title 为 2.1.258 会话标题 helper(三块 system、json_schema 输出、stream=true)。
+func rcliHelperPayload(version, helper string) []byte {
+	userID, _ := json.Marshal(`{"device_id":"` + rcliClientDevice + `","account_uuid":"` + rcliAccountUUID + `","session_id":"` + rcliSessionID + `"}`)
+	if helper == "helper-title" {
+		return []byte(`{"model":"` + rcliHelperModel + `","messages":[{"role":"user","content":[{"type":"text","text":"Fix the login redirect bug"}]}],"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=` + version + `.e3b; cc_entrypoint=cli; cch=00000;"},{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude."},{"type":"text","text":"Return a short title."}],"tools":[],"metadata":{"user_id":` + string(userID) + `},"max_tokens":32000,"thinking":{"type":"disabled"},"temperature":1,"output_config":{"format":{"type":"json_schema","schema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}}},"stream":true}`)
+	}
+	return []byte(`{"model":"` + rcliHelperModel + `","max_tokens":1,"messages":[{"role":"user","content":"quota"}],"metadata":{"user_id":` + string(userID) + `}}`)
+}
+
 func rcliGinContext(ctx context.Context, headers http.Header, path string) context.Context {
 	ginCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ginReq := httptest.NewRequest(http.MethodPost, "http://localhost"+path, nil)
@@ -256,7 +294,11 @@ func (f *rcliFixture) run(t *testing.T, endpoint string, headers http.Header, pa
 		Headers:         headers,
 		Metadata:        map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: f.authID},
 	}
-	req := cliproxyexecutor.Request{Model: rcliModel, Payload: payload}
+	model := gjson.GetBytes(payload, "model").String()
+	if model == "" {
+		model = rcliModel
+	}
+	req := cliproxyexecutor.Request{Model: model, Payload: payload}
 	path := "/v1/messages"
 	if endpoint == "count" {
 		path = "/v1/messages/count_tokens"
@@ -357,6 +399,7 @@ type rcliCase struct {
 	endpoint string
 	version  string // 空 = 无 UA 的 API 客户端
 	osName   string
+	helper   string // 空 = 主线程请求;helper-minimal / helper-title = Haiku helper
 }
 
 func rcliCases(endpoints []string, versions []string) []rcliCase {
@@ -379,6 +422,31 @@ func rcliCases(endpoints []string, versions []string) []rcliCase {
 	return cases
 }
 
+// rcliHelperCases:真实 claude-cli 2.1.252 / 2.1.319 的 Haiku helper(配额探针经 Execute,
+// 会话标题经 ExecuteStream),农场号与非农场号各一份。
+func rcliHelperCases() []rcliCase {
+	var cases []rcliCase
+	for _, version := range []string{"2.1.252", "2.1.319"} {
+		for _, farm := range []bool{true, false} {
+			kind, osName := "nonfarm", "MacOS"
+			if farm {
+				kind, osName = "farm", "Linux"
+			}
+			for _, h := range []struct{ helper, endpoint string }{{"helper-minimal", "execute"}, {"helper-title", "stream"}} {
+				cases = append(cases, rcliCase{
+					name:     "client=" + version + "/" + kind + "/" + h.helper + "/" + h.endpoint,
+					farm:     farm,
+					endpoint: h.endpoint,
+					version:  version,
+					osName:   osName,
+					helper:   h.helper,
+				})
+			}
+		}
+	}
+	return cases
+}
+
 func collectRCLIParityLines(t *testing.T, cases []rcliCase) []string {
 	t.Helper()
 	var lines []string
@@ -391,12 +459,42 @@ func collectRCLIParityLines(t *testing.T, cases []rcliCase) []string {
 				headers = rcliInboundHeaders(tc.version, tc.osName, tc.endpoint == "count")
 			}
 			payload := rcliPayload(tc.version, tc.endpoint == "stream", tc.endpoint == "count")
+			if tc.helper != "" {
+				headers = rcliHelperHeaders(tc.version, tc.osName, tc.helper)
+				payload = rcliHelperPayload(tc.version, tc.helper)
+			}
 			c := f.run(t, tc.endpoint, headers, payload)
+			rcliAssertSessionHeaderMatchesBody(t, tc.name, c)
 			lines = append(lines, rcliSummarize(tc.name, c)...)
 		})
 	}
 	sort.Strings(lines)
 	return lines
+}
+
+// rcliAssertSessionHeaderMatchesBody 是会话一致性不变量:只要出站 body 带
+// metadata.user_id(JSON 形式)且其中有 session_id,出站 X-Claude-Code-Session-Id 就必须
+// 等于它——无论该路径保留客户端会话还是改写成派生会话。两者不一致是真实 claude-cli
+// 不会发出的形状(同一请求两个会话)。
+func rcliAssertSessionHeaderMatchesBody(t *testing.T, name string, c rcliCapture) {
+	t.Helper()
+	raw := gjson.GetBytes(c.Body, "metadata.user_id").String()
+	if raw == "" || !gjson.Valid(raw) {
+		return
+	}
+	bodySession := gjson.Get(raw, "session_id").String()
+	if bodySession == "" {
+		return
+	}
+	headerSession := ""
+	for k, vs := range c.Header {
+		if strings.EqualFold(k, "X-Claude-Code-Session-Id") && len(vs) > 0 {
+			headerSession = vs[0]
+		}
+	}
+	if headerSession != bodySession {
+		t.Errorf("%s: outbound X-Claude-Code-Session-Id = %q, body metadata.user_id session_id = %q (must be equal)", name, headerSession, bodySession)
+	}
 }
 
 func rcliItem1Cases() []rcliCase {
@@ -432,6 +530,14 @@ const (
 	// 的既有行为,count_tokens 与之保持一致。
 	rcliDivergenceCountBodyCCHOrAlias = "count-body-cch-or-mcp-alias"
 
+	// Haiku helper 的 beta:v8 对确认的原生 helper 逐字透传其 beta(实测 helper 序列,不含
+	// claude-code-20250219);生产把 7 项固定 floor 前置后与客户端 beta 做并集。
+	rcliDivergenceHelperBetaPassthrough = "helper-beta-passthrough"
+	// 会话标题 helper:生产给最后一个 system 块补 cache_control {ephemeral},v8 原样透传
+	// (真机 2.1.319 标题请求该块无 cache_control,见 umbrella
+	// .ai/private/realcli-capture/comparison.md §8)。system 行另含 cch 算法差异。
+	rcliDivergenceHelperTitleCacheControl = "helper-title-system-cache-control"
+
 	rcliProdFloorUnionBetas = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,redact-thinking-2026-02-12,effort-2025-11-24"
 )
 
@@ -448,10 +554,75 @@ func rcliLineMap(lines []string) map[string]string {
 
 // classifyRCLIDivergence 只放行上面四类,且逐字段约束;身份字段(UA、X-Stainless-*、
 // session、metadata.user_id、cc_version、header 名集合)不在任何一类里,必须逐字相等。
+// rcliProdFloorUnion 复刻生产 applyClaudeHeaders 的 beta 并集:7 项固定 floor 在前,
+// 再按客户端顺序追加 floor 之外的项。
+func rcliProdFloorUnion(inbound string) string {
+	const floor = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07"
+	out := strings.Split(floor, ",")
+	seen := map[string]bool{}
+	for _, b := range out {
+		seen[b] = true
+	}
+	for _, b := range strings.Split(inbound, ",") {
+		if b = strings.TrimSpace(b); b != "" && !seen[b] {
+			seen[b] = true
+			out = append(out, b)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// classifyRCLIHelperDivergence 只放行 helper 的三类差异:beta 透传、流式传输协商、
+// 标题 system[2] cache_control(含 cch);会话、UA、X-Stainless-*、metadata、cc_version
+// 不在任何一类里,必须逐字相等。
+func classifyRCLIHelperDivergence(caseKey, field, endpoint, prod, v8 string, prodLines, v8Lines map[string]string) (string, string) {
+	inbound := rcliHelperBetas
+	if strings.Contains(caseKey, "/helper-title/") {
+		inbound = rcliHelperStructuredBetas
+	}
+	switch {
+	case field == "h:anthropic-beta" || strings.HasPrefix(field, "beta["):
+		if prodLines[caseKey+"|h:anthropic-beta"] != rcliProdFloorUnion(inbound) {
+			return "", "production helper beta is not the floor union of the client betas"
+		}
+		if v8Lines[caseKey+"|h:anthropic-beta"] != inbound {
+			return "", "v8 helper beta is not the verbatim client helper betas"
+		}
+		return rcliDivergenceHelperBetaPassthrough, ""
+	case field == "h:accept" && endpoint == "stream":
+		if prod == "text/event-stream" && v8 == "application/json" {
+			return rcliDivergenceStreamTransport, ""
+		}
+	case field == "h:accept-encoding" && endpoint == "stream":
+		if prod == "identity" && v8 == "gzip, deflate, br, zstd" {
+			return rcliDivergenceStreamTransport, ""
+		}
+	case (field == "system" || field == "body") && strings.Contains(caseKey, "/helper-title/"):
+		if field == "body" {
+			signed, err := signAnthropicMessagesBody([]byte(v8))
+			if err != nil || string(signed) != v8 {
+				return "", "v8 helper cch is not self-consistent with the v8 signer"
+			}
+		}
+		const prodBlock = `{"type":"text","text":"Return a short title.","cache_control":{"type":"ephemeral"}}`
+		if strings.Count(prod, prodBlock) != 1 {
+			return "", "production title helper lacks the added cache_control"
+		}
+		prodNorm := rcliCCHDigits.ReplaceAllString(strings.Replace(prod, prodBlock, `{"type":"text","text":"Return a short title."}`, 1), "cch=?;")
+		if prodNorm == rcliCCHDigits.ReplaceAllString(v8, "cch=?;") {
+			return rcliDivergenceHelperTitleCacheControl, ""
+		}
+	}
+	return "", "unclassified helper difference"
+}
+
 func classifyRCLIDivergence(key, prod, v8 string, prodLines, v8Lines map[string]string) (string, string) {
 	caseKey := key[:strings.LastIndex(key, "|")]
 	field := key[strings.LastIndex(key, "|")+1:]
 	endpoint := caseKey[strings.LastIndex(caseKey, "/")+1:]
+	if strings.Contains(caseKey, "/helper-") {
+		return classifyRCLIHelperDivergence(caseKey, field, endpoint, prod, v8, prodLines, v8Lines)
+	}
 	switch {
 	case field == "h:anthropic-beta" || strings.HasPrefix(field, "beta["):
 		if prodLines[caseKey+"|h:anthropic-beta"] != rcliProdFloorUnionBetas {
@@ -531,8 +702,19 @@ func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string)
 		t.Fatal("golden has no lines for this matrix")
 	}
 	prodLines, v8Lines := rcliLineMap(want), rcliLineMap(got)
-	if len(prodLines) != len(v8Lines) {
-		t.Errorf("line key count: production %d, v8 %d", len(prodLines), len(v8Lines))
+	// 行键数不同只允许来自 beta 项数不同(多出/缺少的 beta[NN] 行在下面逐条按已登记
+	// beta 类核对);其余任何键缺失或多出都在下面单独报错。
+	nonBetaCount := func(lines map[string]string) int {
+		n := 0
+		for key := range lines {
+			if !strings.HasPrefix(key[strings.LastIndex(key, "|")+1:], "beta[") {
+				n++
+			}
+		}
+		return n
+	}
+	if nonBetaCount(prodLines) != nonBetaCount(v8Lines) {
+		t.Errorf("non-beta line key count: production %d, v8 %d", nonBetaCount(prodLines), nonBetaCount(v8Lines))
 	}
 	exact := 0
 	divergences := map[string]int{}
@@ -545,6 +727,10 @@ func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string)
 		prod := prodLines[key]
 		v8, ok := v8Lines[key]
 		if !ok {
+			if class, okBeta := rcliBetaIndexLineClass(key, prodLines, v8Lines); okBeta {
+				divergences[class]++
+				continue
+			}
 			t.Errorf("v8 is missing production line %s", rcliTruncate(key+" "+prod))
 			continue
 		}
@@ -561,6 +747,10 @@ func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string)
 	}
 	for key := range v8Lines {
 		if _, ok := prodLines[key]; !ok {
+			if class, okBeta := rcliBetaIndexLineClass(key, prodLines, v8Lines); okBeta {
+				divergences[class]++
+				continue
+			}
 			t.Errorf("v8 line not in production golden: %s", rcliTruncate(key+" "+v8Lines[key]))
 		}
 	}
@@ -575,6 +765,23 @@ func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string)
 		}
 	}
 	t.Logf("real-cli outbound parity: %d/%d lines byte-equal to production c6c3d3ab1; known divergences %v", exact, len(prodLines), divergences)
+}
+
+// rcliBetaIndexLineClass:两边 beta 项数不同时,只出现在一边的 beta[NN] 行归入该用例
+// h:anthropic-beta 行所属的已登记 beta 类(该行本身仍按类别逐字约束)。
+func rcliBetaIndexLineClass(key string, prodLines, v8Lines map[string]string) (string, bool) {
+	caseKey := key[:strings.LastIndex(key, "|")]
+	if !strings.HasPrefix(key[strings.LastIndex(key, "|")+1:], "beta[") {
+		return "", false
+	}
+	betaKey := caseKey + "|h:anthropic-beta"
+	prod, okProd := prodLines[betaKey]
+	v8, okV8 := v8Lines[betaKey]
+	if !okProd || !okV8 || prod == v8 {
+		return "", false
+	}
+	class, reason := classifyRCLIDivergence(betaKey, prod, v8, prodLines, v8Lines)
+	return class, reason == "" && class != ""
 }
 
 // rcliAssertVersionIndependent:修复后 2.1.252/2.1.260/2.1.319 必须与已确认的 2.1.321 走同一
@@ -624,9 +831,12 @@ func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
 	cases := rcliItem1Cases()
 	if os.Getenv("RCLI_PARITY_WRITE") != "" {
 		cases = append(cases, rcliItem2Cases()...)
+		cases = append(cases, rcliHelperCases()...)
 	}
 	got := collectRCLIParityLines(t, cases)
-	rcliCompareWithGolden(t, got, func(line string) bool { return !strings.Contains(line, "/count|") }, map[string]int{
+	rcliCompareWithGolden(t, got, func(line string) bool {
+		return !strings.Contains(line, "/count|") && !strings.Contains(line, "/helper-")
+	}, map[string]int{
 		rcliDivergenceNativeBetaPassthrough: 96,
 		rcliDivergenceStreamTransport:       16,
 		rcliDivergenceCCHAlgorithm:          16,
@@ -645,5 +855,18 @@ func TestClaudeCountTokensOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
 	rcliCompareWithGolden(t, got, func(line string) bool { return strings.Contains(line, "/count|") }, map[string]int{
 		rcliDivergenceCCHAlgorithm:        4,
 		rcliDivergenceCountBodyCCHOrAlias: 4,
+	})
+}
+
+// TestClaudeRealCLIHelperOutboundParityWithProductionC6C3D3AB1:真实 claude-cli 2.1.252 /
+// 2.1.319(@anthropic-ai/sdk 0.112.1,与 2.1.321 基线三元组不同)的 Haiku helper(配额探针、
+// 会话标题)经农场号与非农场 OAuth 号出站,必须与生产 c6c3d3ab1 对同一入站逐字节一致:
+// 会话头透传客户端会话且与 body metadata.user_id 一致,Anthropic-Beta 不按 CLI 基线改写。
+func TestClaudeRealCLIHelperOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
+	got := collectRCLIParityLines(t, rcliHelperCases())
+	rcliCompareWithGolden(t, got, func(line string) bool { return strings.Contains(line, "/helper-") }, map[string]int{
+		rcliDivergenceHelperBetaPassthrough:   52,
+		rcliDivergenceStreamTransport:         8,
+		rcliDivergenceHelperTitleCacheControl: 8,
 	})
 }
