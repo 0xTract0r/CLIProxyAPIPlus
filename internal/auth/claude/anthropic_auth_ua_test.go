@@ -36,13 +36,30 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // oauthFloorUserAgent reconstructs the deliberately duplicated Claude OAuth floor
-// User-Agent from the exported device-profile floor, mirroring exactly how the
-// claude package builds its internal claudeOAuthUserAgent constant:
-// "claude-cli/" + <device-profile floor version> + " (external, cli)". Asserting
-// the wire User-Agent against this reconstruction keeps the two floors in lockstep
-// without reaching the unexported constant.
-func oauthFloorUserAgent() string {
-	return "claude-cli/" + helps.DefaultClaudeVersion(nil) + " (external, cli)"
+// User-Agent from the exported device high-water no-candidate fallback floor
+// (helps.DefaultClaudeFingerprintUserAgent -> claudeNoCandidateFallbackUserAgent),
+// mirroring exactly how the claude package builds its internal
+// claudeOAuthUserAgent constant: "claude-cli/" + <fallback floor version> +
+// " (external, cli)". Asserting the wire User-Agent against this reconstruction
+// keeps the two floors in lockstep without reaching the unexported constant.
+//
+// fork(anticorr) device-version parity: production c6c3d3ab1 had a single
+// 2.1.211 floor shared by serving and OAuth. v8 split the serving floor into a
+// 2.1.321 detection floor and the production 2.1.211 no-candidate fallback; the
+// OAuth token path pairs with the fallback (what a zero-observation account's
+// serving egress actually presents), not with the detection floor.
+func oauthFloorVersion(t *testing.T) string {
+	t.Helper()
+	version, ok := helps.ClaudeVersionFromUserAgent(helps.DefaultClaudeFingerprintUserAgent(nil))
+	if !ok {
+		t.Fatalf("fallback floor User-Agent %q does not parse", helps.DefaultClaudeFingerprintUserAgent(nil))
+	}
+	return version
+}
+
+func oauthFloorUserAgent(t *testing.T) string {
+	t.Helper()
+	return "claude-cli/" + oauthFloorVersion(t) + " (external, cli)"
 }
 
 // newCapturingClaudeAuth builds a ClaudeAuth whose refresh transport records the
@@ -75,12 +92,17 @@ func TestClaudeOAuthUserAgentMatchesDeviceProfileFloor(t *testing.T) {
 	if !ok {
 		t.Fatalf("outbound OAuth User-Agent %q does not parse as a claude-cli User-Agent", captured)
 	}
-	want := helps.DefaultClaudeVersion(nil)
+	want := oauthFloorVersion(t)
 	if got != want {
-		t.Fatalf("outbound OAuth User-Agent version = %q, device-profile floor version = %q; keep the two floors in lockstep", got, want)
+		t.Fatalf("outbound OAuth User-Agent version = %q, device-profile fallback floor version = %q; keep the two floors in lockstep", got, want)
 	}
-	if wantUA := oauthFloorUserAgent(); captured != wantUA {
-		t.Fatalf("outbound OAuth User-Agent = %q, want %q (reconstructed from the device-profile floor)", captured, wantUA)
+	if wantUA := oauthFloorUserAgent(t); captured != wantUA {
+		t.Fatalf("outbound OAuth User-Agent = %q, want %q (reconstructed from the device-profile fallback floor)", captured, wantUA)
+	}
+	// Production c6c3d3ab1 literal: the OAuth token path announces 2.1.211 when the
+	// account has no persisted high-water.
+	if captured != "claude-cli/2.1.211 (external, cli)" {
+		t.Fatalf("outbound OAuth User-Agent = %q, want production c6c3d3ab1 floor claude-cli/2.1.211 (external, cli)", captured)
 	}
 }
 
@@ -104,7 +126,7 @@ func TestNewClaudeAuthWithHTTPClientDefaultsToOAuthFloorUserAgent(t *testing.T) 
 	if captured == "Go-http-client/1.1" {
 		t.Fatalf("outbound User-Agent regressed to the Go net/http default: %q", captured)
 	}
-	if want := oauthFloorUserAgent(); captured != want {
+	if want := oauthFloorUserAgent(t); captured != want {
 		t.Fatalf("outbound User-Agent = %q, want the OAuth floor %q", captured, want)
 	}
 }
@@ -135,7 +157,7 @@ func TestClaudeAuthWithUserAgentOverridesFloor(t *testing.T) {
 // because the unexported userAgent field is not reachable from the external test
 // package.
 func TestClaudeAuthWithUserAgentEmptyDoesNotOverrideFloor(t *testing.T) {
-	wantFloor := oauthFloorUserAgent()
+	wantFloor := oauthFloorUserAgent(t)
 
 	for _, arg := range []string{"", "   "} {
 		var captured string

@@ -43,7 +43,8 @@ const (
 	ClaudeOAuthScope = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
 
 	// keep-both: fork 的 backoff/UA 常量 + 上游新增 authorizeScope/refresh timeout 常量
-	// MERGE-DECISION: claudeOAuthUserAgent 取 2.1.321，与 device-profile floor 版本三元组 lockstep
+	// fork(anticorr) device-version parity: claudeOAuthUserAgent 回到生产 c6c3d3ab1 的
+	// 2.1.211，与无候选兜底 floor（helps.claudeNoCandidateFallbackUserAgent）lockstep
 	// （TestClaudeOAuthUserAgentMatchesDeviceProfileFloor 守护）。
 	// Native Claude Code includes the Console scope when authorizing a new login.
 	// Keep the established token refresh scope unchanged.
@@ -54,15 +55,25 @@ const (
 	claudeRefreshTimeout          = 30 * time.Second
 	claudeRefreshHandshakeTimeout = 10 * time.Second
 
-	// claudeOAuthUserAgent mirrors the baseline User-Agent serving sends for Claude
-	// (defaultClaudeFingerprintUserAgent in internal/runtime/executor/helps). OAuth
-	// token exchange/refresh has no inbound client context, so it uses this baseline
-	// default to stay consistent with the serving identity. Kept as a local copy
-	// because that constant is unexported and importing the executor package here
-	// would create an import cycle. This value MUST stay in lockstep with the
-	// device-profile floor; TestClaudeOAuthUserAgentMatchesDeviceProfileFloor guards
-	// the two against drift.
-	claudeOAuthUserAgent = "claude-cli/2.1.321 (external, cli)"
+	// claudeOAuthUserAgent mirrors the baseline User-Agent serving sends for a Claude
+	// account with no stronger observation: the device high-water no-candidate
+	// fallback floor (claudeNoCandidateFallbackUserAgent in
+	// internal/runtime/executor/helps, exported as
+	// helps.DefaultClaudeFingerprintUserAgent). OAuth token exchange/refresh has no
+	// inbound client context, so it uses this baseline default to stay consistent
+	// with the serving identity. Kept as a local copy because that constant is
+	// unexported and importing the executor package here would create an import
+	// cycle. This value MUST stay in lockstep with that fallback floor;
+	// TestClaudeOAuthUserAgentMatchesDeviceProfileFloor guards the two against drift.
+	//
+	// fork(anticorr) device-version parity: production c6c3d3ab1 sends
+	// "claude-cli/2.1.211 (external, cli)" here (its single floor constant). Upstream
+	// b4e7dbd2c raised the detection floor to 2.1.321 and the merge carried that into
+	// this lockstep copy, so a zero-high-water account's token refresh / code exchange
+	// announced 2.1.321 while its serving requests (fallback floor) announced 2.1.211.
+	// Accounts with a persisted high-water still raise it via WithUserAgent, exactly
+	// as in production.
+	claudeOAuthUserAgent = "claude-cli/2.1.211 (external, cli)"
 )
 
 const maxOAuthErrorBodyBytes = 512

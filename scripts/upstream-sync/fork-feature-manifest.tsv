@@ -662,3 +662,4 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude版本规则	兜底baseline取生产floor	pattern	baseline := claudeNoCandidateFallbackProfile\(cfg\)	internal/runtime/executor/helps/claude_device_profile.go
 反关联-Claude版本规则	ceiling=max(观测含global或全局高水位,persisted)	pattern	ceilingProfile, hasCeiling = globalClaudeObservedHighWaterProfile\(\)	internal/runtime/executor/helps/claude_device_profile.go
 反关联-Claude版本规则	Item3b自身高水位拆分不得回归	pattern_absent	ownObservationKeys	internal/runtime/executor/helps/claude_device_profile.go
+反关联-Claude版本规则	OAuth token UA兜底=生产2.1.211(与floor lockstep)	pattern	claudeOAuthUserAgent += "claude-cli/2\.1\.211 \(external, cli\)"	internal/auth/claude/anthropic_auth.go
