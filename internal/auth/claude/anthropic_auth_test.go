@@ -215,7 +215,7 @@ func jsonResponse(req *http.Request, body string) *http.Response {
 	}
 }
 
-func TestExchangeCodeForTokensPersistsUpstreamAccountAndDevicePool(t *testing.T) {
+func TestExchangeCodeForTokensPersistsUpstreamAccountNoDevicePool(t *testing.T) {
 	auth := &ClaudeAuth{
 		httpClient: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -257,15 +257,17 @@ func TestExchangeCodeForTokensPersistsUpstreamAccountAndDevicePool(t *testing.T)
 	if bundle.TokenData.OrganizationUUID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" || bundle.TokenData.OrganizationName != "Example Org" {
 		t.Fatalf("organization = %q/%q, want OAuth response organization", bundle.TokenData.OrganizationUUID, bundle.TokenData.OrganizationName)
 	}
-	if len(bundle.DeviceIDs) != ClaudeDevicePoolSize {
-		t.Fatalf("device pool length = %d, want %d", len(bundle.DeviceIDs), ClaudeDevicePoolSize)
+	// Production c6c3d3ab1 writes no device pool on login; the serving preparer
+	// pins the salted SyntheticDeviceID on the first request instead.
+	if len(bundle.DeviceIDs) != 0 {
+		t.Fatalf("device pool length = %d, want 0 (production writes no login device pool)", len(bundle.DeviceIDs))
 	}
 	storage := auth.CreateTokenStorage(bundle)
 	if storage.AccountUUID != bundle.TokenData.AccountUUID || storage.OrganizationUUID != bundle.TokenData.OrganizationUUID {
 		t.Fatalf("storage account identity = %#v, want bundle identity", storage)
 	}
-	if len(storage.DeviceIDs) != ClaudeDevicePoolSize {
-		t.Fatalf("storage device pool length = %d, want %d", len(storage.DeviceIDs), ClaudeDevicePoolSize)
+	if len(storage.DeviceIDs) != 0 {
+		t.Fatalf("storage device pool length = %d, want 0 (production writes no login device pool)", len(storage.DeviceIDs))
 	}
 }
 

@@ -566,11 +566,6 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		return nil, fmt.Errorf("failed to parse token response: %w; %s", err, summarizeOAuthHTTPResponse(resp, body))
 	}
 
-	deviceIDs, errDeviceIDs := GenerateDeviceIDPool()
-	if errDeviceIDs != nil {
-		return nil, errDeviceIDs
-	}
-
 	// Create token data.
 	//
 	// fork(anticorr) OAuth egress parity: identity comes from the token response
@@ -588,9 +583,14 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	}
 
 	// Create auth bundle.
+	//
+	// fork(anticorr) device-id parity: production c6c3d3ab1 writes NO
+	// claude_device_ids on login. The device pool is pinned to the account's
+	// salted SyntheticDeviceID by the serving preparer (ClaudeExecutor.
+	// PrepareRequestAuth) on the first request, so seeding a random pool here only
+	// pollutes the credential file before that correction. Leave DeviceIDs empty.
 	bundle := &ClaudeAuthBundle{
 		TokenData:   tokenData,
-		DeviceIDs:   deviceIDs,
 		LastRefresh: time.Now().Format(time.RFC3339),
 	}
 

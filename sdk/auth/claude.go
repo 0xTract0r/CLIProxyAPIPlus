@@ -213,9 +213,10 @@ waitForCallback:
 	if tokenStorage.OrganizationName != "" {
 		metadata["organization_name"] = tokenStorage.OrganizationName
 	}
-	if len(tokenStorage.DeviceIDs) > 0 {
-		metadata[claude.ClaudeDeviceIDsMetadataKey] = append([]string(nil), tokenStorage.DeviceIDs...)
-	}
+	// fork(anticorr) device-id parity: production c6c3d3ab1 persists no
+	// claude_device_ids at login; the serving preparer pins the salted
+	// SyntheticDeviceID on the first request. ExchangeCodeForTokens now leaves
+	// DeviceIDs empty, so no device pool is written here.
 
 	fmt.Println("Claude authentication successful")
 	if authBundle.APIKey != "" {
