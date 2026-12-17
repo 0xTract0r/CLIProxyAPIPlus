@@ -657,6 +657,7 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude出站device_id	ClaudeOAuthDeviceID=SyntheticDeviceID(容器值优先/加盐派生,非随机池)	pattern	return SyntheticDeviceID\(authDir, auth, apiKey\)	internal/runtime/executor/helps/synthetic_device_id.go
 反关联-Claude出站device_id	prepare只把池钉成出站值(纠正污染)	pattern	helps\.PinClaudeOAuthDevicePool\(auth, helps\.ClaudeOAuthDeviceID\(e\.claudeAuthDir\(\), auth, apiKey\)\)	internal/runtime/executor/claude_executor_auth.go
 反关联-Claude出站device_id	生产对照golden守护测试	symbol	^func TestClaudeOAuthIdentityParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_oauth_identity_parity_test.go
+反关联-Claude出站golden防篡改	OAuth golden内容sha256锁定守护测试	symbol	^func TestClaudeOAuthIdentityParityGoldenContentLocked\(	internal/runtime/executor/claude_oauth_identity_parity_test.go
 反关联-Claude-profile前置关闭	prepare不再拉/api/oauth/profile	pattern_absent	FetchOAuthProfile|oauthProfileFetcher|claudeAccountProfileCheckedAtKey	internal/runtime/executor/claude_executor_auth.go
 反关联-Claude版本规则	无候选兜底floor=生产2.1.211三元组	pattern	claudeNoCandidateFallbackUserAgent += "claude-cli/2\.1\.211 \(external, cli\)"	internal/runtime/executor/helps/claude_device_profile.go
 反关联-Claude版本规则	兜底baseline取生产floor	pattern	baseline := claudeNoCandidateFallbackProfile\(cfg\)	internal/runtime/executor/helps/claude_device_profile.go
@@ -695,6 +696,8 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude真实CLI识别	旧补丁版本确认守护测试	symbol	^func TestDetectClaudeCodeRequestConfirmsOlderReleaseLinePatches\(	internal/runtime/executor/helps/claude_client_detection_test.go
 反关联-Claude真实CLI识别	真实CLI出站对照生产golden守护测试	symbol	^func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
 反关联-Claude真实CLI识别	真实CLI出站生产golden	file	-	internal/runtime/executor/testdata/claude_real_cli_outbound_parity_c6c3d3ab1.golden
+反关联-Claude出站golden防篡改	真实CLI golden内容sha256锁定守护测试	symbol	^func TestClaudeRealCLIOutboundParityGoldenContentLocked\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
+反关联-Claude出站golden防篡改	golden写入限生产源码树守护	symbol	^func rcliRequireProductionSourceTree\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
 反关联-Claude真实CLI识别	helper识别按release line(不要求三元组精确等于基线)	pattern	!wellFormedClaudePackageVersion\(headerValue\(headers, "X-Stainless-Package-Version"\)\)	internal/runtime/executor/helps/claude_client_detection.go
 反关联-Claude真实CLI识别	helper识别不得回到三元组精确相等	pattern_absent	meetsClaudeDeviceProfileBaseline\(candidate, profile\)	internal/runtime/executor/helps/claude_client_detection.go
 反关联-Claude真实CLI识别	旧版本helper确认守护测试	symbol	^func TestDetectClaudeCodeRequestConfirmsOlderReleaseLineHelpers\(	internal/runtime/executor/helps/claude_client_detection_test.go

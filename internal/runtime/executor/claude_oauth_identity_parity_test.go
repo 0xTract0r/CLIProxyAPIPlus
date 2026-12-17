@@ -28,6 +28,7 @@ package executor
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -569,6 +570,28 @@ func TestClaudeOAuthIdentityParityWithProductionC6C3D3AB1(t *testing.T) {
 		}
 	}
 	t.Logf("parity: %d/%d lines byte-equal to production c6c3d3ab1; known divergences %v", exact, len(want), divergences)
+}
+
+// claudeOAuthParityGoldenSHA256 锁定生产 c6c3d3ab1 OAuth 出站身份 golden 的内容哈希。
+// golden 只能从生产源码树重建(见文件顶部"golden 来源"注释),任何改动都必须在同一提交里
+// 显式更新该常量——把"改 golden"变成可审计动作,防止上游同步静默重写 golden 放过身份回归。
+const claudeOAuthParityGoldenSHA256 = "528040155429ad8ec64c685ecf16eea95090449ba280f01b8a12eeae58944dd5"
+
+// TestClaudeOAuthIdentityParityGoldenContentLocked 读取 golden、计算 sha256,与写死的常量
+// 比对,任何对 golden 的改动都会失败,除非同一提交里显式更新常量。本文件自带 sha256 断言,
+// 不依赖其它文件,防止上游同步整文件删改时静默丢掉这份身份 golden 的保护。
+func TestClaudeOAuthIdentityParityGoldenContentLocked(t *testing.T) {
+	const filename = "claude_oauth_identity_parity_c6c3d3ab1.golden"
+	raw, err := os.ReadFile(filepath.Join("testdata", filename))
+	if err != nil {
+		t.Fatalf("read golden %s: %v", filename, err)
+	}
+	got := fmt.Sprintf("%x", sha256.Sum256(raw))
+	if got != claudeOAuthParityGoldenSHA256 {
+		t.Fatalf("golden %s sha256=%s, want %s;golden 代表生产 c6c3d3ab1 出站身份形状,"+
+			"任何改动都必须显式可审计:若确为从生产源码树重建,请在测试常量里同步更新该 sha256",
+			filename, got, claudeOAuthParityGoldenSHA256)
+	}
 }
 
 const (

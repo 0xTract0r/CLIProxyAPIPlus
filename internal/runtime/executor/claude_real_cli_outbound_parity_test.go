@@ -22,6 +22,7 @@ package executor
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -57,6 +59,10 @@ const (
 	rcliAccountUUID  = "acc00000-0000-4000-8000-000000000252"
 	rcliModel        = "claude-sonnet-4-5-20250929"
 	rcliGoldenFile   = "claude_real_cli_outbound_parity_c6c3d3ab1.golden"
+	// rcliGoldenSHA256 锁定生产 c6c3d3ab1 真实 CLI 出站 golden 的内容哈希。golden 只能从
+	// 生产源码树重建(见文件顶部"golden 来源"注释),任何改动都必须在同一提交里显式更新
+	// 这个常量——把"改 golden"变成可审计动作,防止上游同步静默重写 golden 放过回归。
+	rcliGoldenSHA256 = "78fe34f4ad9921315ba72bb1048b4427bc98a2aa6469392833d75195d186d752"
 	// 真实 claude-cli 经 ANTHROPIC_BASE_URL 指向 CPA 时的 Anthropic-Beta(非第一方 base URL
 	// 不带 prompt-caching-scope;API-key 方式登录 CPA,不带 oauth beta)。
 	rcliInboundBetas = "claude-code-20250219,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,thinking-token-count-2026-05-13,context-management-2025-06-27,mid-conversation-system-2026-04-07,effort-2025-11-24"
@@ -840,9 +846,47 @@ func classifyRCLIDivergence(key, prod, v8 string, prodLines, v8Lines map[string]
 	return "", "unclassified difference"
 }
 
+// rcliRequireProductionSourceTree 守护 golden 写入路径:golden 代表生产 c6c3d3ab1 的出站
+// 形状,只能在生产源码树里用 RCLI_PARITY_WRITE 重建(见文件顶部"golden 来源"注释:
+// git archive c6c3d3ab1 后把本文件 sed 成 module 路径 .../v7)。当前 v8 树的 module 路径
+// 含 /v8——在 v8 树里执行写入会用当前 v8 输出覆盖生产 golden、静默放过回归,一律直接失败。
+// 通过运行时包导入路径判断版本(sed 改写 module 路径后随之变化,比源码常量更可信)。
+func rcliRequireProductionSourceTree(t *testing.T) {
+	t.Helper()
+	pkgPath := reflect.TypeOf(rcliCapture{}).PkgPath()
+	if !strings.Contains(pkgPath, "/v7/") {
+		t.Fatalf("RCLI_PARITY_WRITE 只允许在生产源码树(module 路径 .../v7)里重建 golden;"+
+			"当前 module 路径=%q 不是生产树,拒绝用当前树输出覆盖生产 golden", pkgPath)
+	}
+}
+
+// parityAssertGoldenSHA256 读取 testdata 下的 golden、计算 sha256,与写死在测试里的常量
+// 比对。任何对 golden 的改动都会让断言失败,除非同一提交里显式更新常量——这样"改 golden"
+// 就是一个可审计、不可静默的动作。被两份生产对照 golden 的锁定测试共用。
+func parityAssertGoldenSHA256(t *testing.T, filename, want string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", filename))
+	if err != nil {
+		t.Fatalf("read golden %s: %v", filename, err)
+	}
+	got := fmt.Sprintf("%x", sha256.Sum256(raw))
+	if got != want {
+		t.Fatalf("golden %s sha256=%s, want %s;golden 代表生产 c6c3d3ab1 出站形状,"+
+			"任何改动都必须显式可审计:若确为从生产源码树重建,请在测试常量里同步更新该 sha256",
+			filename, got, want)
+	}
+}
+
+// TestClaudeRealCLIOutboundParityGoldenContentLocked 锁定真实 CLI 出站 golden 的内容哈希,
+// 防止上游同步在同一提交里悄悄重写 golden、改掉 wantDivergences 计数来静默放过回归。
+func TestClaudeRealCLIOutboundParityGoldenContentLocked(t *testing.T) {
+	parityAssertGoldenSHA256(t, rcliGoldenFile, rcliGoldenSHA256)
+}
+
 func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string) bool, wantDivergences map[string]int) {
 	t.Helper()
 	if path := os.Getenv("RCLI_PARITY_WRITE"); path != "" {
+		rcliRequireProductionSourceTree(t)
 		if err := os.WriteFile(path, []byte(strings.Join(got, "\n")+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
