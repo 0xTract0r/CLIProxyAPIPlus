@@ -4346,6 +4346,41 @@ func TestClaudeExecutorPrepareRequest_AppliesFullManagedAnthropicHeaderSet(t *te
 	}
 }
 
+// TestClaudeExecutorPrepareRequest_OAuthQuotaLookupCarriesBearer pins production
+// c6c3d3ab1 PrepareRequest credential placement for the background quota
+// lookups (quota_snapshots.go -> exec.HttpRequest): an OAuth credential (no
+// api_key attribute) is sent as Authorization: Bearer with x-api-key removed.
+//
+// fork(anticorr) OAuth egress parity: the v8 merge had replaced this with a
+// delete-both branch, so /api/oauth/profile and /api/oauth/usage egressed with no
+// credential at all.
+func TestClaudeExecutorPrepareRequest_OAuthQuotaLookupCarriesBearer(t *testing.T) {
+	resetClaudeDeviceProfileCache()
+
+	executor := NewClaudeExecutor(&config.Config{})
+	auth := &cliproxyauth.Auth{
+		ProxyURL: "direct",
+		Provider: "claude",
+		Metadata: map[string]any{"access_token": "sk-ant-oat-quota", "type": "claude"},
+	}
+	for _, endpoint := range []string{"https://api.anthropic.com/api/oauth/profile", "https://api.anthropic.com/api/oauth/usage"} {
+		req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+		if err != nil {
+			t.Fatalf("NewRequest() error = %v", err)
+		}
+		req.Header.Set("x-api-key", "stale-caller-key")
+		if err := executor.PrepareRequest(req, auth); err != nil {
+			t.Fatalf("PrepareRequest(%s) error = %v", endpoint, err)
+		}
+		if got := req.Header.Get("Authorization"); got != "Bearer sk-ant-oat-quota" {
+			t.Fatalf("%s Authorization = %q, want the OAuth bearer (production parity)", endpoint, got)
+		}
+		if got := req.Header.Get("x-api-key"); got != "" {
+			t.Fatalf("%s x-api-key = %q, want removed", endpoint, got)
+		}
+	}
+}
+
 // TestClaudeExecutorPrepareRequest_FreshClientRequestIDPerCall asserts
 // x-client-request-id is a new UUID on every call, matching real claude-cli's
 // per-request id semantics (not a stable/cached value).

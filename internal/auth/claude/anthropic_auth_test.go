@@ -269,46 +269,40 @@ func TestExchangeCodeForTokensPersistsUpstreamAccountAndDevicePool(t *testing.T)
 	}
 }
 
-func TestExchangeCodeForTokensUsesNative220ControlPlaneShape(t *testing.T) {
+// TestExchangeCodeForTokensUsesProductionTokenEndpointShape pins the login code
+// exchange to production c6c3d3ab1: exactly one POST to
+// api.anthropic.com/v1/oauth/token, a map-marshalled body (alphabetical keys),
+// only Content-Type / Accept application/json / account User-Agent headers, no
+// Authorization, and no companion /api/oauth/profile or claude_cli/roles lookups.
+//
+// fork(anticorr) OAuth egress parity: rewritten from the upstream
+// TestExchangeCodeForTokensUsesNative220ControlPlaneShape (2959f9efb /
+// f63a925d1), which pinned the platform.claude.com axios shape and the
+// token -> profile -> roles sequence that production never sends.
+func TestExchangeCodeForTokensUsesProductionTokenEndpointShape(t *testing.T) {
 	var order []string
-	headers := make(map[string]http.Header)
+	var tokenHeaders http.Header
 	var tokenBody []byte
 	state := strings.Repeat("Ab9-_", 8) + "AbA"
 
 	auth := &ClaudeAuth{
+		userAgent: claudeOAuthUserAgent,
 		httpClient: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				order = append(order, req.URL.String())
-				headers[req.URL.String()] = req.Header.Clone()
-				if !req.Close {
-					t.Fatalf("%s request Close = false, want true", req.URL)
+				order = append(order, req.Method+" "+req.URL.String())
+				if req.URL.String() != "https://api.anthropic.com/v1/oauth/token" || req.Method != http.MethodPost {
+					t.Fatalf("unexpected OAuth request %s %s", req.Method, req.URL)
 				}
-				switch req.URL.String() {
-				case TokenURL:
-					if req.URL.Host != "platform.claude.com" {
-						t.Fatalf("exchange host = %q, want platform.claude.com", req.URL.Host)
-					}
-					body, errRead := io.ReadAll(req.Body)
-					if errRead != nil {
-						t.Fatal(errRead)
-					}
-					tokenBody = body
-					return jsonResponse(req, `{"access_token":"access","refresh_token":"refresh","expires_in":28800}`), nil
-				case ProfileURL, RolesURL:
-					if req.Method != http.MethodGet {
-						t.Fatalf("%s method = %s, want GET", req.URL, req.Method)
-					}
-					if req.URL.String() == ProfileURL {
-						return jsonResponse(req, `{
-							"account":{"uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","email":"user@example.com"},
-							"organization":{"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Example Org"}
-						}`), nil
-					}
-					return jsonResponse(req, `{"roles":["claude_code_user"]}`), nil
-				default:
-					t.Fatalf("unexpected OAuth request URL %s", req.URL)
-					return nil, nil
+				if req.Close {
+					t.Fatal("exchange request Close = true, want false (production shape)")
 				}
+				tokenHeaders = req.Header.Clone()
+				body, errRead := io.ReadAll(req.Body)
+				if errRead != nil {
+					t.Fatal(errRead)
+				}
+				tokenBody = body
+				return jsonResponse(req, `{"access_token":"access","refresh_token":"refresh","expires_in":28800,"account":{"uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","email_address":"user@example.com"},"organization":{"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Example Org"}}`), nil
 			}),
 		},
 	}
@@ -318,56 +312,36 @@ func TestExchangeCodeForTokensUsesNative220ControlPlaneShape(t *testing.T) {
 		t.Fatalf("ExchangeCodeForTokens() error = %v", errExchange)
 	}
 
-	wantOrder := []string{TokenURL, ProfileURL, RolesURL}
-	if len(order) != len(wantOrder) {
-		t.Fatalf("request order = %v, want %v", order, wantOrder)
-	}
-	for i, want := range wantOrder {
-		if order[i] != want {
-			t.Fatalf("request order = %v, want %v", order, wantOrder)
-		}
+	if len(order) != 1 {
+		t.Fatalf("login requests = %v, want exactly the token POST", order)
 	}
 
-	// Key order mirrors the captured native exchange body.
-	wantBody := `{"grant_type":"authorization_code","code":"auth-code","redirect_uri":"` + RedirectURI + `","client_id":"` + ClientID + `","code_verifier":"verifier","state":"` + state + `"}`
+	// Production marshals a map: encoding/json sorts the keys.
+	wantBody := `{"client_id":"` + ClientID + `","code":"auth-code","code_verifier":"verifier","grant_type":"authorization_code","redirect_uri":"` + RedirectURI + `","state":"` + state + `"}`
 	if got := string(tokenBody); got != wantBody {
 		t.Fatalf("exchange body = %q, want %q", got, wantBody)
 	}
 
-	wantAxios := map[string]string{
-		"Accept":          "application/json, text/plain, */*",
-		"Content-Type":    "application/json",
-		"User-Agent":      "axios/1.15.2",
-		"Accept-Encoding": "gzip, compress, deflate, br",
-		"Connection":      "close",
+	wantHeaders := http.Header{
+		"Content-Type": {"application/json"},
+		"Accept":       {"application/json"},
+		"User-Agent":   {"claude-cli/2.1.211 (external, cli)"},
 	}
-	for _, endpoint := range wantOrder {
-		for name, want := range wantAxios {
-			if got := headers[endpoint].Get(name); got != want {
-				t.Fatalf("%s %s = %q, want %q", endpoint, name, got, want)
-			}
-		}
+	if len(tokenHeaders) != len(wantHeaders) {
+		t.Fatalf("exchange headers = %v, want exactly %v", tokenHeaders, wantHeaders)
 	}
-	if got := headers[TokenURL].Get("Authorization"); got != "" {
-		t.Fatalf("exchange Authorization = %q, want unset", got)
-	}
-	for _, endpoint := range []string{ProfileURL, RolesURL} {
-		if got := headers[endpoint].Get("Authorization"); got != "Bearer access" {
-			t.Fatalf("%s Authorization = %q, want the freshly exchanged bearer token", endpoint, got)
-		}
-		if got := headers[endpoint].Get("Cache-Control"); got != "no-cache" {
-			t.Fatalf("%s Cache-Control = %q, want no-cache", endpoint, got)
+	for name, want := range wantHeaders {
+		if got := tokenHeaders.Values(name); len(got) != 1 || got[0] != want[0] {
+			t.Fatalf("exchange %s = %q, want %q", name, got, want)
 		}
 	}
 
-	if bundle.TokenData.AccountUUID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" {
-		t.Fatalf("account UUID = %q, want the companion profile account", bundle.TokenData.AccountUUID)
-	}
-	if bundle.TokenData.OrganizationUUID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" || bundle.TokenData.OrganizationName != "Example Org" {
-		t.Fatalf("organization = %q/%q, want the companion profile organization", bundle.TokenData.OrganizationUUID, bundle.TokenData.OrganizationName)
-	}
+	// Identity comes from the token response itself.
 	if bundle.TokenData.Email != "user@example.com" {
-		t.Fatalf("email = %q, want the companion profile email", bundle.TokenData.Email)
+		t.Fatalf("email = %q, want token-response email", bundle.TokenData.Email)
+	}
+	if bundle.TokenData.AccountUUID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" {
+		t.Fatalf("account UUID = %q, want token-response account", bundle.TokenData.AccountUUID)
 	}
 }
 
@@ -612,77 +586,79 @@ func TestRefreshTokens_DeduplicatesConcurrentRefresh(t *testing.T) {
 		if td == nil || td.AccessToken != "new-access" {
 			t.Fatalf("expected refreshed access token, got %#v", td)
 		}
-		if td.AccountUUID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" {
-			t.Fatalf("account UUID = %q, want OAuth response account", td.AccountUUID)
-		}
-		if td.OrganizationUUID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" || td.OrganizationName != "Shared Org" {
-			t.Fatalf("organization = %q/%q, want OAuth response organization", td.OrganizationUUID, td.OrganizationName)
+		// fork(anticorr) OAuth egress parity: production c6c3d3ab1 refresh never
+		// issues a follow-up /api/oauth/profile, so no profile identity is merged
+		// into the token data.
+		if td.AccountUUID != "" || td.OrganizationUUID != "" || td.OrganizationName != "" {
+			t.Fatalf("refresh must not merge companion profile identity, got %#v", td)
 		}
 	}
 	if got := atomic.LoadInt32(&tokenCalls); got != 1 {
 		t.Fatalf("expected exactly 1 upstream refresh call, got %d", got)
 	}
-	if got := atomic.LoadInt32(&profileCalls); got != 1 {
-		t.Fatalf("expected exactly 1 OAuth profile call, got %d", got)
+	if got := atomic.LoadInt32(&profileCalls); got != 0 {
+		t.Fatalf("expected no OAuth profile call after refresh (production parity), got %d", got)
 	}
 }
 
-func TestRefreshTokensUsesNative220ControlPlaneShape(t *testing.T) {
+// TestRefreshTokensUsesProductionTokenEndpointShape pins the refresh wire shape
+// to production c6c3d3ab1: one POST to api.anthropic.com/v1/oauth/token with the
+// body {client_id, grant_type, refresh_token} (no scope) and only Content-Type /
+// Accept application/json / account User-Agent headers — no axios
+// Accept-Encoding, no Connection: close, no one-shot Close — and no follow-up
+// /api/oauth/profile request.
+//
+// fork(anticorr) OAuth egress parity: rewritten from the upstream
+// TestRefreshTokensUsesNative220ControlPlaneShape (2959f9efb / f63a925d1), which
+// pinned the platform.claude.com axios shape plus a profile lookup that
+// production never sends.
+func TestRefreshTokensUsesProductionTokenEndpointShape(t *testing.T) {
 	resetClaudeRefreshState()
 	defer resetClaudeRefreshState()
 
 	const refreshToken = "placeholder-refresh"
+	var requests []string
 	auth := &ClaudeAuth{
+		userAgent: claudeOAuthUserAgent,
 		httpClient: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				switch req.URL.String() {
-				case RefreshTokenURL:
-					if req.Method != http.MethodPost {
-						t.Fatalf("refresh method = %s, want POST", req.Method)
-					}
-					body, errRead := io.ReadAll(req.Body)
-					if errRead != nil {
-						t.Fatal(errRead)
-					}
-					wantBody := `{"client_id":"` + ClientID + `","grant_type":"refresh_token","refresh_token":"` + refreshToken + `","scope":"user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"}`
-					if got := string(body); got != wantBody {
-						t.Fatalf("refresh body = %q, want %q", got, wantBody)
-					}
-					wantHeaders := map[string]string{
-						"Accept":          "application/json, text/plain, */*",
-						"Content-Type":    "application/json",
-						"User-Agent":      "axios/1.15.2",
-						"Accept-Encoding": "gzip, compress, deflate, br",
-						"Connection":      "close",
-					}
-					for name, want := range wantHeaders {
-						if got := req.Header.Get(name); got != want {
-							t.Fatalf("%s = %q, want %q", name, got, want)
-						}
-					}
-					if !req.Close {
-						t.Fatal("refresh request Close = false, want true")
-					}
-					return &http.Response{
-						StatusCode: http.StatusOK,
-						Body:       io.NopCloser(strings.NewReader(`{"access_token":"new-access","expires_in":3600}`)),
-						Header:     make(http.Header),
-						Request:    req,
-					}, nil
-				case ProfileURL:
-					return &http.Response{
-						StatusCode: http.StatusOK,
-						Body: io.NopCloser(strings.NewReader(`{
-							"account":{"uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","email":"shared@example.com"},
-							"organization":{"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Shared Org"}
-						}`)),
-						Header:  make(http.Header),
-						Request: req,
-					}, nil
-				default:
+				requests = append(requests, req.Method+" "+req.URL.String())
+				if req.URL.String() != "https://api.anthropic.com/v1/oauth/token" {
 					t.Fatalf("unexpected OAuth request URL %s", req.URL)
-					return nil, nil
 				}
+				if req.Method != http.MethodPost {
+					t.Fatalf("refresh method = %s, want POST", req.Method)
+				}
+				body, errRead := io.ReadAll(req.Body)
+				if errRead != nil {
+					t.Fatal(errRead)
+				}
+				wantBody := `{"client_id":"` + ClientID + `","grant_type":"refresh_token","refresh_token":"` + refreshToken + `"}`
+				if got := string(body); got != wantBody {
+					t.Fatalf("refresh body = %q, want %q", got, wantBody)
+				}
+				wantHeaders := http.Header{
+					"Content-Type": {"application/json"},
+					"Accept":       {"application/json"},
+					"User-Agent":   {"claude-cli/2.1.211 (external, cli)"},
+				}
+				if len(req.Header) != len(wantHeaders) {
+					t.Fatalf("refresh headers = %v, want exactly %v", req.Header, wantHeaders)
+				}
+				for name, want := range wantHeaders {
+					if got := req.Header.Values(name); len(got) != 1 || got[0] != want[0] {
+						t.Fatalf("%s = %q, want %q", name, got, want)
+					}
+				}
+				if req.Close {
+					t.Fatal("refresh request Close = true, want false (production keeps the connection reusable)")
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"access_token":"new-access","expires_in":3600}`)),
+					Header:     make(http.Header),
+					Request:    req,
+				}, nil
 			}),
 		},
 	}
@@ -691,11 +667,14 @@ func TestRefreshTokensUsesNative220ControlPlaneShape(t *testing.T) {
 	if errRefresh != nil {
 		t.Fatalf("RefreshTokens() error = %v", errRefresh)
 	}
+	if len(requests) != 1 {
+		t.Fatalf("refresh requests = %v, want exactly the token POST", requests)
+	}
 	if tokenData.RefreshToken != refreshToken {
 		t.Fatalf("refresh token fallback = %q, want original placeholder", tokenData.RefreshToken)
 	}
-	if tokenData.AccountUUID == "" || tokenData.Email == "" || tokenData.OrganizationUUID == "" {
-		t.Fatalf("profile identity was not populated: %#v", tokenData)
+	if tokenData.AccountUUID != "" || tokenData.OrganizationUUID != "" {
+		t.Fatalf("refresh must not merge companion profile identity: %#v", tokenData)
 	}
 }
 

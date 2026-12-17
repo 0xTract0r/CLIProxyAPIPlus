@@ -30,10 +30,15 @@ import (
 // OAuth configuration constants for Claude/Anthropic
 const (
 	AuthURL = "https://claude.ai/oauth/authorize"
-	// TokenURL is the authorization-code exchange endpoint. Claude Code 2.1.220
-	// posts the code exchange to platform.claude.com, not api.anthropic.com.
-	TokenURL        = "https://platform.claude.com/v1/oauth/token"
-	RefreshTokenURL = "https://platform.claude.com/v1/oauth/token"
+	// TokenURL is the authorization-code exchange and refresh endpoint.
+	//
+	// fork(anticorr) OAuth egress parity: production c6c3d3ab1 posts both the code
+	// exchange and the refresh to api.anthropic.com (upstream ef5901c81). Upstream
+	// 2959f9efb / f63a925d1 moved them to platform.claude.com (a different SNI and
+	// proxy CONNECT target); that drift is reverted so token egress stays on the
+	// host production uses. Guarded by a pattern_absent manifest entry.
+	TokenURL        = "https://api.anthropic.com/v1/oauth/token"
+	RefreshTokenURL = TokenURL
 	ProfileURL      = "https://api.anthropic.com/api/oauth/profile"
 	// RolesURL is the claude_cli role endpoint the native client queries right
 	// after a successful token exchange, alongside the profile lookup.
@@ -182,18 +187,6 @@ type tokenResponse struct {
 	} `json:"account"`
 }
 
-// authorizationCodeExchangeRequest is the authorization-code exchange body.
-// Field order is significant: it mirrors the key order observed in native
-// Claude Code 2.1.220 traffic to platform.claude.com/v1/oauth/token.
-type authorizationCodeExchangeRequest struct {
-	GrantType    string `json:"grant_type"`
-	Code         string `json:"code"`
-	RedirectURI  string `json:"redirect_uri"`
-	ClientID     string `json:"client_id"`
-	CodeVerifier string `json:"code_verifier"`
-	State        string `json:"state"`
-}
-
 // OAuthProfile is the account identity returned by Anthropic's OAuth profile endpoint.
 type OAuthProfile struct {
 	Account struct {
@@ -300,9 +293,25 @@ func (o *ClaudeAuth) WithUserAgent(userAgent string) *ClaudeAuth {
 	return o
 }
 
+// applyOAuthTokenEndpointHeaders stamps the production c6c3d3ab1 token-endpoint
+// header set on the code exchange and the refresh POST: Content-Type and Accept
+// application/json plus the account User-Agent when known. No Connection: close,
+// no one-shot Close and no explicit Accept-Encoding, exactly as production.
+func (o *ClaudeAuth) applyOAuthTokenEndpointHeaders(req *http.Request) {
+	if req == nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if o != nil && o.userAgent != "" {
+		req.Header.Set("User-Agent", o.userAgent)
+	}
+}
+
 // applyOAuthControlPlaneHeaders stamps the native Claude Code 2.1.220 OAuth
-// control-plane request shape on req (token exchange, refresh, profile and roles
-// all share it). The native client drives these calls through axios, so the
+// control-plane request shape on req. It is used only by the unwired profile /
+// roles lookups (fetchOAuthControlPlaneJSON); token exchange and refresh use
+// applyOAuthTokenEndpointHeaders (production shape). The native client drives these calls through axios, so the
 // generic/default identity presents axios's User-Agent together with its fixed
 // Accept-Encoding, Connection: close and a one-shot (Close) request.
 //
@@ -400,6 +409,14 @@ func (o *ClaudeAuth) FetchOAuthRoles(ctx context.Context, accessToken string) (j
 // client makes within roughly 500ms of a successful token exchange: the account
 // profile lookup followed by the claude_cli roles lookup. Both are advisory, so
 // failures are logged and never fail the surrounding login.
+//
+// fork(anticorr) OAuth egress parity: NOT called from ExchangeCodeForTokens.
+// Production c6c3d3ab1 issues exactly one request on login (the token POST) and
+// never contacts /api/oauth/profile or /api/oauth/claude_cli/roles from the
+// OAuth package. Upstream 2959f9efb / f63a925d1 added this replay; it is kept
+// (unwired) so the "closer to a real client" question can be evaluated on its
+// own, but wiring it back is a new first-party egress production never made.
+// Guarded by a pattern_absent entry in fork-feature-manifest.tsv.
 func (o *ClaudeAuth) inspectOAuthAccount(ctx context.Context, accessToken string) *OAuthProfile {
 	profile, errProfile := o.FetchOAuthProfile(ctx, accessToken)
 	if errProfile != nil {
@@ -486,21 +503,24 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	}
 	newCode, newState := o.parseCodeAndState(code)
 
-	// Prepare token exchange request. The struct field order reproduces the key
-	// order Claude Code 2.1.220 emits on the wire; a map would be re-sorted
-	// alphabetically by encoding/json and change the serialized body bytes.
-	reqBody := authorizationCodeExchangeRequest{
-		GrantType:    "authorization_code",
-		Code:         newCode,
-		RedirectURI:  RedirectURI,
-		ClientID:     ClientID,
-		CodeVerifier: pkceCodes.CodeVerifier,
-		State:        state,
+	// Prepare token exchange request.
+	//
+	// fork(anticorr) OAuth egress parity: production c6c3d3ab1 marshals a map, so
+	// the wire body carries alphabetically sorted keys
+	// (client_id, code, code_verifier, grant_type, redirect_uri, state). Upstream
+	// 2959f9efb switched to a fixed-order struct; that body-byte drift is reverted.
+	reqBody := map[string]interface{}{
+		"code":          newCode,
+		"state":         state,
+		"grant_type":    "authorization_code",
+		"client_id":     ClientID,
+		"redirect_uri":  RedirectURI,
+		"code_verifier": pkceCodes.CodeVerifier,
 	}
 
 	// A state fragment appended to the callback code takes precedence.
 	if newState != "" {
-		reqBody.State = newState
+		reqBody["state"] = newState
 	}
 
 	jsonBody, err := json.Marshal(reqBody)
@@ -514,12 +534,10 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token request: %w", err)
 	}
-	// Present the native Claude Code 2.1.220 OAuth control-plane request shape
-	// (axios base: Accept */*, Accept-Encoding, Connection: close, Close). A known
-	// per-account claude-cli identity takes over the User-Agent so egress matches
-	// that account's serving identity. The authorization-code exchange carries no
-	// bearer token; the code itself authenticates it.
-	o.applyOAuthControlPlaneHeaders(req)
+	// Production c6c3d3ab1 token-endpoint header set (Content-Type, Accept
+	// application/json, account User-Agent). The authorization-code exchange
+	// carries no bearer token; the code itself authenticates it.
+	o.applyOAuthTokenEndpointHeaders(req)
 
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
@@ -554,6 +572,11 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	}
 
 	// Create token data.
+	//
+	// fork(anticorr) OAuth egress parity: identity comes from the token response
+	// only. Production c6c3d3ab1 sends exactly one request on login (this token
+	// POST); the upstream companion profile + claude_cli roles lookups
+	// (inspectOAuthAccount) are intentionally not issued here.
 	tokenData := ClaudeTokenData{
 		AccessToken:      tokenResp.AccessToken,
 		RefreshToken:     tokenResp.RefreshToken,
@@ -562,23 +585,6 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		OrganizationUUID: tokenResp.Organization.UUID,
 		OrganizationName: tokenResp.Organization.Name,
 		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
-	}
-
-	// Replay the native login companion lookups and let the profile response win
-	// where it carries identity the token response omitted.
-	if profile := o.inspectOAuthAccount(ctx, tokenResp.AccessToken); profile != nil {
-		if value := strings.TrimSpace(profile.Account.UUID); value != "" {
-			tokenData.AccountUUID = value
-		}
-		if value := strings.TrimSpace(profile.Account.Email); value != "" {
-			tokenData.Email = value
-		}
-		if value := strings.TrimSpace(profile.Organization.UUID); value != "" {
-			tokenData.OrganizationUUID = value
-		}
-		if value := strings.TrimSpace(profile.Organization.Name); value != "" {
-			tokenData.OrganizationName = value
-		}
 	}
 
 	// Create auth bundle.
@@ -752,11 +758,13 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 		}
 	}
 
+	// fork(anticorr) OAuth egress parity: production c6c3d3ab1 sends exactly
+	// {client_id, grant_type, refresh_token}. The upstream "scope" field is not
+	// sent.
 	reqBody := map[string]interface{}{
 		"client_id":     ClientID,
 		"grant_type":    "refresh_token",
 		"refresh_token": refreshToken,
-		"scope":         ClaudeOAuthScope,
 	}
 
 	jsonBody, err := json.Marshal(reqBody)
@@ -768,10 +776,10 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 	if err != nil {
 		return nil, fmt.Errorf("failed to create refresh request: %w", err)
 	}
-	// Same native Claude Code 2.1.220 OAuth control-plane shape as the code
-	// exchange; the per-account claude-cli identity (when known) overrides the
-	// axios default User-Agent so refresh matches that account's serving identity.
-	o.applyOAuthControlPlaneHeaders(req)
+	// Same production token-endpoint header set as the code exchange; the
+	// per-account claude-cli identity (when known) is the User-Agent so refresh
+	// matches that account's serving identity.
+	o.applyOAuthTokenEndpointHeaders(req)
 
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
@@ -814,11 +822,15 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 	if strings.TrimSpace(tokenResp.RefreshToken) == "" {
 		tokenResp.RefreshToken = refreshToken
 	}
-	// Seed identity from the refresh response account block, then let the
-	// companion profile lookup win where it carries non-empty identity. This
-	// mirrors ExchangeCodeForTokens so a refresh still persists the account email
-	// even when the advisory profile lookup is unavailable.
-	tokenData := &ClaudeTokenData{
+	// Identity comes from the refresh response account block only.
+	//
+	// fork(anticorr) OAuth egress parity: production c6c3d3ab1 sends exactly one
+	// request per refresh (this token POST) and never follows it with GET
+	// /api/oauth/profile. The upstream follow-up FetchOAuthProfile was an extra
+	// first-party egress on every background/reauth refresh; it is not issued here
+	// (FetchOAuthProfile itself is kept for separate evaluation). Guarded by a
+	// pattern_absent entry in fork-feature-manifest.tsv.
+	return &ClaudeTokenData{
 		AccessToken:      tokenResp.AccessToken,
 		RefreshToken:     tokenResp.RefreshToken,
 		Email:            tokenResp.Account.EmailAddress,
@@ -826,25 +838,7 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 		OrganizationUUID: tokenResp.Organization.UUID,
 		OrganizationName: tokenResp.Organization.Name,
 		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
-	}
-	profile, errProfile := o.FetchOAuthProfile(ctx, tokenResp.AccessToken)
-	if errProfile != nil {
-		log.Warnf("fetch Claude OAuth profile after refresh: %v", errProfile)
-		return tokenData, nil
-	}
-	if value := strings.TrimSpace(profile.Account.Email); value != "" {
-		tokenData.Email = value
-	}
-	if value := strings.TrimSpace(profile.Account.UUID); value != "" {
-		tokenData.AccountUUID = value
-	}
-	if value := strings.TrimSpace(profile.Organization.UUID); value != "" {
-		tokenData.OrganizationUUID = value
-	}
-	if value := strings.TrimSpace(profile.Organization.Name); value != "" {
-		tokenData.OrganizationName = value
-	}
-	return tokenData, nil
+	}, nil
 }
 
 // CreateTokenStorage creates a new ClaudeTokenStorage from auth bundle and user info.

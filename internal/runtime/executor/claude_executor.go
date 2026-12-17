@@ -805,11 +805,11 @@ func (e *ClaudeExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Au
 		return nil
 	}
 	apiKey, _ := claudeCreds(auth)
-	// MERGE-REVIEW: PrepareRequest auth block kept fork version (empty-apiKey header
-	// strip + device-profile/high-water anti-correlation + anthropic x-api-key else
-	// del-both). upstream reworked it to useAPIKey via auth.AuthKind()==AuthKindAPIKey,
-	// isAnthropicBase via isAnthropicUpstreamURL(req.URL), and added an
-	// `else { Authorization: Bearer }` branch; not merged here to avoid changing fork
+	// MERGE-REVIEW: PrepareRequest auth block follows production c6c3d3ab1
+	// (empty-apiKey header strip + device-profile/high-water anti-correlation +
+	// anthropic x-api-key else Bearer). upstream reworked useAPIKey via
+	// auth.AuthKind()==AuthKindAPIKey and isAnthropicBase via
+	// isAnthropicUpstreamURL(req.URL); not merged here to avoid changing fork
 	// egress/auth semantics unverified.
 	if strings.TrimSpace(apiKey) == "" {
 		// fork(security): an empty credential must not egress stale caller-supplied
@@ -858,8 +858,14 @@ func (e *ClaudeExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Au
 		req.Header.Del("Authorization")
 		req.Header.Set("x-api-key", apiKey)
 	} else {
-		req.Header.Del("Authorization")
+		// fork(anticorr) OAuth egress parity: a non-empty OAuth credential is sent
+		// as Bearer, exactly as production c6c3d3ab1 (and upstream 92d96e0b7's
+		// non-empty-key branch) do. The empty-credential strip lives in the early
+		// return above; the v8 merge had misplaced it here, so the background
+		// /api/oauth/profile and /api/oauth/usage quota lookups egressed without
+		// any credential.
 		req.Header.Del("x-api-key")
+		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	// Fill in the rest of the managed Anthropic/stainless protocol header set that
 	// real serving (applyClaudeHeaders) always sends, so this adapter's callers —

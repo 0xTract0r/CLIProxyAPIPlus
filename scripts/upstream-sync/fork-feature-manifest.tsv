@@ -663,3 +663,22 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude版本规则	ceiling=max(观测含global或全局高水位,persisted)	pattern	ceilingProfile, hasCeiling = globalClaudeObservedHighWaterProfile\(\)	internal/runtime/executor/helps/claude_device_profile.go
 反关联-Claude版本规则	Item3b自身高水位拆分不得回归	pattern_absent	ownObservationKeys	internal/runtime/executor/helps/claude_device_profile.go
 反关联-Claude版本规则	OAuth token UA兜底=生产2.1.211(与floor lockstep)	pattern	claudeOAuthUserAgent += "claude-cli/2\.1\.211 \(external, cli\)"	internal/auth/claude/anthropic_auth.go
+# --- 2026-12 第二轮:Claude OAuth 出站与生产 c6c3d3ab1 逐请求对齐 ---
+# 生产登录只发 1 个 token POST、刷新只发 1 个 token POST,都打 api.anthropic.com,头只有
+#   Content-Type/Accept application/json/UA,body 为 map(字母序键、刷新不带 scope);刷新后只写
+#   access_token/refresh_token/email/expired/type/last_refresh;OAuth UA 兜底=2.1.211;配额
+#   /api/oauth/{profile,usage} 经 PrepareRequest 带 Bearer。上游 2959f9efb/f63a925d1/b4e7dbd2c/
+#   92d96e0b7 把这些改成 platform.claude.com+axios 头+profile/roles 伴随请求+写 account_uuid/
+#   2.1.321/去掉 Bearer;以下 anchor 防上游同步静默改回。
+反关联-Claude-OAuth出站对齐	token端点回到api.anthropic.com	pattern	TokenURL += "https://api\.anthropic\.com/v1/oauth/token"	internal/auth/claude/anthropic_auth.go
+反关联-Claude-OAuth出站对齐	token端点不得指向platform.claude.com	pattern_absent	"https://platform\.claude\.com/v1/oauth/token"	internal/auth/claude/anthropic_auth.go
+反关联-Claude-OAuth出站对齐	登录不发profile/roles伴随请求	pattern_absent	o\.inspectOAuthAccount\(	internal/auth/claude/anthropic_auth.go
+反关联-Claude-OAuth出站对齐	刷新后不拉profile	pattern_absent	o\.FetchOAuthProfile\(ctx, tokenResp\.AccessToken\)	internal/auth/claude/anthropic_auth.go
+反关联-Claude-OAuth出站对齐	token端点用生产头集合	pattern	o\.applyOAuthTokenEndpointHeaders\(req\)	internal/auth/claude/anthropic_auth.go
+反关联-Claude-OAuth出站对齐	刷新body不带scope	pattern_absent	"scope": +ClaudeOAuthScope	internal/auth/claude/anthropic_auth.go
+反关联-Claude-OAuth出站对齐	登录body回到map(字母序键)	pattern_absent	authorizationCodeExchangeRequest\{	internal/auth/claude/anthropic_auth.go
+反关联-Claude-OAuth出站对齐	刷新不写account/org身份	pattern_absent	"(account_uuid|organization_uuid|organization_name)", td\.	internal/runtime/executor/claude_executor_auth.go
+反关联-Claude-OAuth出站对齐	配额查询OAuth凭据带Bearer	pattern	req\.Header\.Set\("Authorization", "Bearer "\+apiKey\)	internal/runtime/executor/claude_executor.go
+反关联-Claude-OAuth出站对齐	token端点生产形状守护测试	symbol	^func TestRefreshTokensUsesProductionTokenEndpointShape\(	internal/auth/claude/anthropic_auth_test.go
+反关联-Claude-OAuth出站对齐	登录生产形状守护测试	symbol	^func TestExchangeCodeForTokensUsesProductionTokenEndpointShape\(	internal/auth/claude/anthropic_auth_test.go
+反关联-Claude-OAuth出站对齐	配额Bearer守护测试	symbol	^func TestClaudeExecutorPrepareRequest_OAuthQuotaLookupCarriesBearer\(	internal/runtime/executor/claude_executor_test.go

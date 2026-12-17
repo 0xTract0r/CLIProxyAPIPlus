@@ -125,12 +125,13 @@ func (e *ClaudeExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (
 	claudeauth.EnsureMetadataMap(&auth.Metadata)
 	claudeauth.StoreMetadataValue(&auth.Metadata, "access_token", td.AccessToken)
 	claudeauth.StoreMetadataString(&auth.Metadata, "refresh_token", td.RefreshToken)
-	// Profile fields are optional when token rotation succeeds but the follow-up
-	// profile lookup fails. Never erase the previously resolved credential identity.
+	// Never erase a previously stored email when the refresh response omits it.
 	claudeauth.StoreMetadataString(&auth.Metadata, "email", td.Email)
-	claudeauth.StoreMetadataString(&auth.Metadata, "account_uuid", td.AccountUUID)
-	claudeauth.StoreMetadataString(&auth.Metadata, "organization_uuid", td.OrganizationUUID)
-	claudeauth.StoreMetadataString(&auth.Metadata, "organization_name", td.OrganizationName)
+	// fork(anticorr) OAuth egress parity: production c6c3d3ab1 writes only
+	// access_token / refresh_token / email / expired / type / last_refresh after a
+	// refresh. The account_uuid / organization_uuid / organization_name writes came
+	// with the upstream post-refresh /api/oauth/profile lookup, which is no longer
+	// issued; they are not written here either.
 	claudeauth.StoreMetadataValue(&auth.Metadata, "expired", td.Expire)
 	claudeauth.StoreMetadataValue(&auth.Metadata, "type", "claude")
 	claudeauth.StoreMetadataValue(&auth.Metadata, "last_refresh", time.Now().Format(time.RFC3339))
