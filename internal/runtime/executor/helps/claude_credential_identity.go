@@ -15,8 +15,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
-	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 // ClaudeAgentSessionUUID maps the downstream agent conversation to one stable UUID,
@@ -26,28 +24,19 @@ func ClaudeAgentSessionUUID(headers http.Header, originalPayload, translatedPayl
 }
 
 // ClaudeAgentSessionUUIDForRequest preserves Claude-specific session signals only
-// for a confirmed native caller. Other callers use protocol session fields,
-// execution metadata, or the stable derived conversation root.
-func ClaudeAgentSessionUUIDForRequest(headers http.Header, originalPayload, translatedPayload []byte, confirmedClaudeCode bool, metadataSets ...map[string]any) string {
-	return ClaudeAgentSessionUUIDForSource("", headers, originalPayload, translatedPayload, confirmedClaudeCode, metadataSets...)
-}
-
-// ClaudeAgentSessionUUIDForSource is ClaudeAgentSessionUUIDForRequest with the
-// downstream source format, used by the serving endpoints (Messages, streaming and
-// count_tokens) so one conversation resolves to ONE session on every endpoint.
+// for a confirmed native caller, so one conversation resolves to ONE session on
+// every serving endpoint (Messages, streaming and count_tokens).
 //
 // fork(anticorr) endpoint session parity: for a non-native caller the conductor's
 // body-derived ids differ by endpoint for the same conversation — Messages carries
-// metadata.user_id (canonical "claude:<sid>") while count_tokens never does
-// (derived root / message hash), and the message hash additionally changes once the
-// first assistant turn appears. Keying on them gave one conversation different
-// X-Claude-Code-Session-Id values on Messages and count_tokens. Real claude-cli (and
-// production c6c3d3ab1, via its per-key cache) send the SAME session on both. A
-// non-native caller's session is therefore an explicit execution session id when
-// present, otherwise the stable conversation root (top-level system + first user
-// turn) computed from the request body itself, which both endpoints share and which
-// does not change across turns. A confirmed native caller keeps its own session.
-func ClaudeAgentSessionUUIDForSource(format sdktranslator.Format, headers http.Header, originalPayload, translatedPayload []byte, confirmedClaudeCode bool, metadataSets ...map[string]any) string {
+// metadata.user_id (canonical "claude:<sid>") while count_tokens never does, and the
+// message hash additionally changes once the first assistant turn appears. Keying on
+// them gave one conversation different X-Claude-Code-Session-Id values on Messages and
+// count_tokens. Real claude-cli (and production c6c3d3ab1, via its per-key cache) send
+// the SAME session on both. A non-native caller therefore drops the native session
+// header and the body-derived session keys, and resolves its session from an explicit
+// execution session id when present. A confirmed native caller keeps its own session.
+func ClaudeAgentSessionUUIDForRequest(headers http.Header, originalPayload, translatedPayload []byte, confirmedClaudeCode bool, metadataSets ...map[string]any) string {
 	if !confirmedClaudeCode {
 		headers = headers.Clone()
 		for key := range headers {
@@ -58,34 +47,8 @@ func ClaudeAgentSessionUUIDForSource(format sdktranslator.Format, headers http.H
 		originalPayload = withoutClaudeMetadataUserID(originalPayload)
 		translatedPayload = withoutClaudeMetadataUserID(translatedPayload)
 		metadataSets = withoutClaudeBodyDerivedSessionKeys(metadataSets)
-		if format != "" && !ClaudeRequestHasExecutionMetadata(metadataSets...) {
-			callerScope := ""
-			for _, metadata := range metadataSets {
-				if scope, ok := metadata[cliproxyexecutor.CallerScopeMetadataKey].(string); ok && strings.TrimSpace(scope) != "" {
-					callerScope = scope
-					break
-				}
-			}
-			if root := cliproxysession.DeriveID(format, originalPayload, callerScope); root != "" {
-				metadataSets = append([]map[string]any{{cliproxyexecutor.DerivedSessionIDMetadataKey: root}}, metadataSets...)
-			}
-		}
 	}
 	return claudeAgentSessionUUID(headers, originalPayload, translatedPayload, metadataSets...)
-}
-
-// ClaudeWireSessionID returns the X-Claude-Code-Session-Id (and metadata.user_id
-// session_id) a request egresses with. A confirmed native client keeps its own
-// session header verbatim, as real claude-cli and production c6c3d3ab1 do; the
-// internal agentSessionID (which may be scoped per sub-agent for continuity
-// bookkeeping) is used otherwise.
-func ClaudeWireSessionID(incomingHeaders http.Header, confirmedClaudeCode bool, agentSessionID string) string {
-	if confirmedClaudeCode {
-		if native := strings.TrimSpace(HeaderValueCaseInsensitive(incomingHeaders, "X-Claude-Code-Session-Id")); native != "" {
-			return native
-		}
-	}
-	return agentSessionID
 }
 
 // withoutClaudeBodyDerivedSessionKeys drops the conductor-computed session ids that
