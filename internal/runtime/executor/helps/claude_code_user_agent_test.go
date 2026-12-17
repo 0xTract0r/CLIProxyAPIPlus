@@ -97,7 +97,10 @@ func TestDetectClaudeCodeRequestUserAgentFieldsKeepNativeGuards(t *testing.T) {
 		name, userAgent, missingHeader                  string
 		missingMetadata, allowEntrypoint, wantConfirmed bool
 	}{
-		{name: "old patch", userAgent: "claude-cli/2.1.320 (external, cli, workload/cron)"},
+		// fork(anticorr): production c6c3d3ab1 treats every genuine claude-cli 2.1.x as a
+		// real client, so an older patch with all native signals is confirmed (was the
+		// upstream "old patch" rejection); the release line still bounds it below.
+		{name: "old patch", userAgent: "claude-cli/2.1.320 (external, cli, workload/cron)", wantConfirmed: true},
 		{name: "unknown release line", userAgent: "claude-cli/2.2.0 (external, cli, workload/cron)"},
 		{name: "unknown entrypoint", userAgent: "claude-cli/2.1.353 (external, other-client, workload/cron)"},
 		{name: "missing app", missingHeader: "X-App"},

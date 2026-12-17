@@ -1,0 +1,598 @@
+package executor
+
+// 真实 claude-cli 2.1.2xx 客户端出站与生产 c6c3d3ab1 的逐字节对拍(item 1)。
+//
+// 生产配置:claude-header-defaults {replay-wire-header-order: true,
+// stabilize-device-profile: true},cloak-mode 未设置(auto)。生产
+// helps.ShouldCloak("auto", ua) 只看 UA 前缀 claude-cli,真实 CLI 一律走原样透传路径;
+// v8 的 DetectClaudeCodeRequest 曾把 2.1.321 以下的真实 CLI 判成未确认,改走 CLI 基线
+// 重建(请求头 X-Stainless-*/Anthropic-Beta 等被替换),与生产出站不一致。
+//
+// golden 来源:在 tmp/prod-src(`git archive c6c3d3ab1`)里放入本文件(sed 把
+// CLIProxyAPI/v8 换成 /v7),并把 v8 的 serving 测试 seam(helps/serving_transport_test_seam.go
+// + newProxyAwareHTTPClient 开头的 override 分支)原样加到该临时副本,两边都走真实
+// https://api.anthropic.com URL 与相同夹具;以 RCLI_PARITY_WRITE=<golden 路径> 运行
+// TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1 生成,逐字未改。
+//
+// 比较范围:出站请求头全部名字与值(名字按小写比较;线上顺序/大小写由两边逐字相同的
+// claudeHeaderWireOrder 重排表决定,见 helps/utlsclient/claude_header_order.go 与生产
+// helps/claude_header_order.go)、Anthropic-Beta 逐项与顺序、body 的 system 块(含 billing
+// header 全文,cc_version/cc_entrypoint/cch)、metadata.user_id、cc_version、完整出站 body。
+// 生产本身随机的值(x-client-request-id)只比格式。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	fileauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
+)
+
+const (
+	rcliSaltHex      = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	rcliFarmDeviceID = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee02"
+	rcliClientDevice = "c11e47000000000000000000000000000000000000000000000000000000beef"
+	rcliSessionID    = "5e55105e-0000-4000-8000-000000000252"
+	rcliAccountUUID  = "acc00000-0000-4000-8000-000000000252"
+	rcliModel        = "claude-sonnet-4-5-20250929"
+	rcliGoldenFile   = "claude_real_cli_outbound_parity_c6c3d3ab1.golden"
+	// 真实 claude-cli 经 ANTHROPIC_BASE_URL 指向 CPA 时的 Anthropic-Beta(非第一方 base URL
+	// 不带 prompt-caching-scope;API-key 方式登录 CPA,不带 oauth beta)。
+	rcliInboundBetas = "claude-code-20250219,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,thinking-token-count-2026-05-13,context-management-2025-06-27,mid-conversation-system-2026-04-07,effort-2025-11-24"
+)
+
+var rcliUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+type rcliCapture struct {
+	Host   string
+	Path   string
+	Query  string
+	Body   []byte
+	Header http.Header
+}
+
+type rcliUpstream struct {
+	mu   sync.Mutex
+	caps []rcliCapture
+}
+
+func (u *rcliUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body []byte
+	if r.Body != nil {
+		body, _ = io.ReadAll(r.Body)
+	}
+	u.mu.Lock()
+	u.caps = append(u.caps, rcliCapture{Host: r.URL.Host, Path: r.URL.Path, Query: r.URL.RawQuery, Body: body, Header: r.Header.Clone()})
+	u.mu.Unlock()
+	rec := httptest.NewRecorder()
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/count_tokens"):
+		rec.Header().Set("Content-Type", "application/json")
+		_, _ = rec.WriteString(`{"input_tokens":3}`)
+	case gjson.GetBytes(body, "stream").Bool():
+		rec.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(rec, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_r\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\""+rcliModel+"\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"+
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"+
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	default:
+		rec.Header().Set("Content-Type", "application/json")
+		_, _ = rec.WriteString(`{"id":"msg_r","type":"message","model":"` + rcliModel + `","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}
+	resp := rec.Result()
+	resp.Request = r
+	return resp, nil
+}
+
+func (u *rcliUpstream) captures() []rcliCapture {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]rcliCapture(nil), u.caps...)
+}
+
+type rcliFixture struct {
+	manager  *cliproxyauth.Manager
+	upstream *rcliUpstream
+	authID   string
+}
+
+// newRCLIFixture 按生产配置注册单个 OAuth 账号(farm=true 时为农场纳管号)。
+func newRCLIFixture(t *testing.T, farm bool) *rcliFixture {
+	t.Helper()
+	resetClaudeDeviceProfileCache()
+	t.Cleanup(resetClaudeDeviceProfileCache)
+	t.Setenv(cliproxyauth.FarmRequireContainerAliveEnvVar, "0")
+	authDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(authDir, ".synthetic-device-salt"), []byte(rcliSaltHex+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileName := "claude-rcli-nonfarm.json"
+	file := map[string]any{
+		"type":          "claude",
+		"email":         "rcli@example.invalid",
+		"access_token":  "sk-ant-oat01-rcli-not-real",
+		"refresh_token": "sk-ant-ort01-rcli-refresh-not-real",
+		"last_refresh":  time.Now().UTC().Format(time.RFC3339),
+		"expired":       time.Now().Add(6 * time.Hour).UTC().Format(time.RFC3339),
+		"proxy_url":     "direct",
+	}
+	if farm {
+		fileName = "claude-rcli-farm.json"
+		file["claude_device_id"] = rcliFarmDeviceID
+		file["farm_enrolled"] = true
+	}
+	raw, _ := json.MarshalIndent(file, "", "  ")
+	if err := os.WriteFile(filepath.Join(authDir, fileName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := fileauth.NewFileTokenStore()
+	store.SetBaseDir(authDir)
+	on := true
+	cfg := &config.Config{AuthDir: authDir}
+	cfg.ClaudeHeaderDefaults.StabilizeDeviceProfile = &on
+	cfg.ClaudeHeaderDefaults.ReplayWireHeaderOrder = &on
+	manager := cliproxyauth.NewManager(store, nil, nil)
+	manager.SetConfig(cfg)
+	manager.RegisterExecutor(NewClaudeExecutorWithManager(cfg, manager))
+	listed, err := store.List(context.Background())
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("List n=%d err=%v", len(listed), err)
+	}
+	auth := listed[0]
+	if _, errReg := manager.Register(context.Background(), auth); errReg != nil {
+		t.Fatal(errReg)
+	}
+	registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: rcliModel}})
+	id := auth.ID
+	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+	helps.SeedClaudeObservedHighWaterFromAuth(auth)
+	return &rcliFixture{manager: manager, upstream: &rcliUpstream{}, authID: auth.ID}
+}
+
+// rcliInboundHeaders 是真实 claude-cli(2.1.2xx,ANTHROPIC_BASE_URL 指向 CPA)的入站头。
+func rcliInboundHeaders(version, osName string) http.Header {
+	h := http.Header{}
+	h.Set("Accept", "application/json")
+	h.Set("Content-Type", "application/json")
+	h.Set("User-Agent", "claude-cli/"+version+" (external, cli)")
+	h.Set("X-Claude-Code-Session-Id", rcliSessionID)
+	h.Set("X-Stainless-Arch", "x64")
+	h.Set("X-Stainless-Lang", "js")
+	h.Set("X-Stainless-Os", osName)
+	h.Set("X-Stainless-Package-Version", "0.112.1")
+	h.Set("X-Stainless-Retry-Count", "0")
+	h.Set("X-Stainless-Runtime", "node")
+	h.Set("X-Stainless-Runtime-Version", "v24.3.0")
+	h.Set("X-Stainless-Timeout", "600")
+	h.Set("Anthropic-Beta", rcliInboundBetas)
+	h.Set("Anthropic-Dangerous-Direct-Browser-Access", "true")
+	h.Set("Anthropic-Version", "2023-06-01")
+	h.Set("X-App", "cli")
+	h.Set("X-Api-Key", "sk-cpa-client-key-not-real")
+	h.Set("Connection", "keep-alive")
+	h.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+	return h
+}
+
+// rcliNoUAHeaders 是无 UA 的 API 客户端(SDK/curl 去掉 UA)入站头。
+func rcliNoUAHeaders() http.Header {
+	h := http.Header{}
+	h.Set("Content-Type", "application/json")
+	h.Set("Anthropic-Version", "2023-06-01")
+	h.Set("X-Api-Key", "sk-cpa-client-key-not-real")
+	return h
+}
+
+// rcliPayload 按真实 CLI 形状构造:system[0] 自带 billing header,system[1] 身份块,
+// metadata.user_id 为 JSON 字符串,thinking/context_management/tools 与真实 CLI 一致。
+func rcliPayload(version string, stream, countTokens bool) []byte {
+	userID, _ := json.Marshal(`{"device_id":"` + rcliClientDevice + `","account_uuid":"` + rcliAccountUUID + `","session_id":"` + rcliSessionID + `"}`)
+	parts := []string{`"model":"` + rcliModel + `"`}
+	parts = append(parts, `"messages":[{"role":"user","content":[{"type":"text","text":"<system-reminder>\nAs you answer the user's questions, you can use the following context.\n</system-reminder>"},{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]`)
+	if version != "" {
+		parts = append(parts, `"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=`+version+`.e3b; cc_entrypoint=cli; cch=00000;"},{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude.","cache_control":{"type":"ephemeral"}},{"type":"text","text":"You are an interactive agent that helps users with software engineering tasks.","cache_control":{"type":"ephemeral"}}]`)
+	}
+	parts = append(parts, `"tools":[{"name":"Bash","description":"Run a shell command","input_schema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}]`)
+	if !countTokens {
+		parts = append(parts, `"metadata":{"user_id":`+string(userID)+`}`)
+		parts = append(parts, `"max_tokens":32000`)
+	}
+	parts = append(parts, `"thinking":{"type":"enabled","budget_tokens":31999}`)
+	if !countTokens {
+		parts = append(parts, `"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`)
+	}
+	if stream {
+		parts = append(parts, `"stream":true`)
+	}
+	return []byte("{" + strings.Join(parts, ",") + "}")
+}
+
+func rcliGinContext(ctx context.Context, headers http.Header, path string) context.Context {
+	ginCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ginReq := httptest.NewRequest(http.MethodPost, "http://localhost"+path, nil)
+	ginReq.Header = headers.Clone()
+	ginCtx.Request = ginReq
+	return context.WithValue(ctx, "gin", ginCtx)
+}
+
+func (f *rcliFixture) run(t *testing.T, endpoint string, headers http.Header, payload []byte) rcliCapture {
+	t.Helper()
+	before := len(f.upstream.captures())
+	opts := cliproxyexecutor.Options{
+		SourceFormat:    sdktranslator.FormatClaude,
+		OriginalRequest: payload,
+		Headers:         headers,
+		Metadata:        map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: f.authID},
+	}
+	req := cliproxyexecutor.Request{Model: rcliModel, Payload: payload}
+	path := "/v1/messages"
+	if endpoint == "count" {
+		path = "/v1/messages/count_tokens"
+	}
+	ctx := helps.WithServingTransportOverrideForTest(rcliGinContext(context.Background(), headers, path), f.upstream)
+	switch endpoint {
+	case "execute":
+		if _, err := f.manager.Execute(ctx, []string{"claude"}, req, opts); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+	case "stream":
+		res, err := f.manager.ExecuteStream(ctx, []string{"claude"}, req, opts)
+		if err != nil {
+			t.Fatalf("ExecuteStream: %v", err)
+		}
+		for chunk := range res.Chunks {
+			if chunk.Err != nil {
+				t.Fatalf("stream chunk: %v", chunk.Err)
+			}
+		}
+	case "count":
+		if _, err := f.manager.ExecuteCount(ctx, []string{"claude"}, req, opts); err != nil {
+			t.Fatalf("ExecuteCount: %v", err)
+		}
+	}
+	caps := f.upstream.captures()
+	if len(caps) != before+1 {
+		t.Fatalf("captures %d -> %d, want +1", before, len(caps))
+	}
+	last := caps[len(caps)-1]
+	if last.Host != "api.anthropic.com" {
+		t.Fatalf("upstream host = %q, want api.anthropic.com", last.Host)
+	}
+	return last
+}
+
+// rcliSummarize 输出确定性的逐字段行;随机值只出格式类别。两棵树上逐字相同。
+func rcliSummarize(name string, c rcliCapture) []string {
+	var out []string
+	emit := func(field, value string) { out = append(out, "RCLI|"+name+"|"+field+" "+value) }
+	emit("url", c.Path+"?"+c.Query)
+	names := make([]string, 0, len(c.Header))
+	byLower := map[string][]string{}
+	for k, vs := range c.Header {
+		lower := strings.ToLower(k)
+		if _, ok := byLower[lower]; !ok {
+			names = append(names, lower)
+		}
+		byLower[lower] = append(byLower[lower], vs...)
+	}
+	sort.Strings(names)
+	emit("header-names", strings.Join(names, ","))
+	for _, n := range names {
+		vals := byLower[n]
+		v := strings.Join(vals, "\x1f")
+		// 生产随机值只比格式:每请求 x-client-request-id,以及无客户端会话时进程级缓存的
+		// X-Claude-Code-Session-Id(生产 helps.CachedSessionID 为 uuid.New())。
+		if n == "x-client-request-id" && rcliUUIDPattern.MatchString(v) {
+			v = "<uuid>"
+		}
+		if n == "x-claude-code-session-id" && v != rcliSessionID && rcliUUIDPattern.MatchString(v) {
+			v = "<uuid>"
+		}
+		emit("h:"+n, v)
+	}
+	betas := strings.Split(strings.Join(byLower["anthropic-beta"], ","), ",")
+	for i, b := range betas {
+		emit(fmt.Sprintf("beta[%02d]", i), strings.TrimSpace(b))
+	}
+	emit("system", gjson.GetBytes(c.Body, "system").Raw)
+	userID := gjson.GetBytes(c.Body, "metadata.user_id")
+	if userID.Exists() {
+		emit("metadata.user_id", userID.String())
+	} else {
+		emit("metadata.user_id", "ABSENT")
+	}
+	ccVersion := ""
+	gjson.GetBytes(c.Body, "system").ForEach(func(_, v gjson.Result) bool {
+		text := v.Get("text").String()
+		if i := strings.Index(text, "cc_version="); strings.HasPrefix(text, "x-anthropic-billing-header:") && i >= 0 {
+			rest := text[i+len("cc_version="):]
+			if j := strings.Index(rest, ";"); j >= 0 {
+				rest = rest[:j]
+			}
+			ccVersion = rest
+			return false
+		}
+		return true
+	})
+	emit("cc_version", ccVersion)
+	emit("body", string(c.Body))
+	return out
+}
+
+type rcliCase struct {
+	name     string
+	farm     bool
+	endpoint string
+	version  string // 空 = 无 UA 的 API 客户端
+	osName   string
+}
+
+func rcliCases(endpoints []string, versions []string) []rcliCase {
+	var cases []rcliCase
+	for _, version := range versions {
+		for _, farm := range []bool{true, false} {
+			for _, endpoint := range endpoints {
+				kind, osName := "nonfarm", "MacOS"
+				if farm {
+					kind, osName = "farm", "Linux"
+				}
+				client := "client=" + version
+				if version == "" {
+					client = "client=no-ua"
+				}
+				cases = append(cases, rcliCase{name: client + "/" + kind + "/" + endpoint, farm: farm, endpoint: endpoint, version: version, osName: osName})
+			}
+		}
+	}
+	return cases
+}
+
+func collectRCLIParityLines(t *testing.T, cases []rcliCase) []string {
+	t.Helper()
+	var lines []string
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRCLIFixture(t, tc.farm)
+			headers := rcliNoUAHeaders()
+			if tc.version != "" {
+				headers = rcliInboundHeaders(tc.version, tc.osName)
+			}
+			payload := rcliPayload(tc.version, tc.endpoint == "stream", tc.endpoint == "count")
+			c := f.run(t, tc.endpoint, headers, payload)
+			lines = append(lines, rcliSummarize(tc.name, c)...)
+		})
+	}
+	sort.Strings(lines)
+	return lines
+}
+
+func rcliItem1Cases() []rcliCase {
+	return rcliCases([]string{"execute", "stream"}, []string{"2.1.252", "2.1.260", "2.1.319", "2.1.321"})
+}
+
+func rcliItem2Cases() []rcliCase {
+	return rcliCases([]string{"count"}, []string{"2.1.252", ""})
+}
+
+// 已登记、与客户端版本无关的 v8 差异(2.1.321 在 v8 修复前就已是"确认客户端",同样命中)。
+// 每类逐字段约束、行数精确锁定;不在任何一类的差异一律失败。这些是 v8 对"确认的原生
+// 客户端"的既有上游设计选择,不属于本次版本识别修复的范围,保持可见以便单独决策。
+const (
+	// 生产 applyClaudeHeaders 用 7 项固定 floor 与客户端 beta 做并集(floor 在前);v8 对确认
+	// 原生客户端原样透传其 beta,仅插入 oauth-2025-04-20 并追加 extended-cache-ttl-2025-04-11
+	// (claude_executor_request.go applyClaudeHeadersWithNativeProfile/withClaudeOAuthCredentialBetas)。
+	rcliDivergenceNativeBetaPassthrough = "confirmed-native-beta-passthrough"
+	// 生产对 stream=true 发 Accept: text/event-stream + Accept-Encoding: identity;v8 在
+	// api.anthropic.com 上按真实客户端协商(application/json + gzip, deflate, br, zstd)。
+	rcliDivergenceStreamTransport = "stream-transport-negotiation"
+	// cch 摘要算法不同:生产对整个 body(cch 置零)做 xxHash64;v8 按 Claude Code 2.1.220
+	// 规范化输入(剔除 model 值/max_tokens/fallbacks 等)再 xxHash64。body 其余字节相同,
+	// 且 v8 的 cch 必须与 v8 自身签名器一致。
+	rcliDivergenceCCHAlgorithm = "cch-digest-algorithm"
+	// 非流式 Execute:v8 显式写入 "stream":false(生产不写),其余字节除 cch 外相同。
+	rcliDivergenceExecuteStreamFalse = "execute-body-stream-false"
+
+	rcliProdFloorUnionBetas = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,redact-thinking-2026-02-12,effort-2025-11-24"
+)
+
+var rcliCCHDigits = regexp.MustCompile(`cch=[0-9a-f]{5};`)
+
+func rcliLineMap(lines []string) map[string]string {
+	out := make(map[string]string, len(lines))
+	for _, line := range lines {
+		key, value, _ := strings.Cut(line, " ")
+		out[key] = value
+	}
+	return out
+}
+
+// classifyRCLIDivergence 只放行上面四类,且逐字段约束;身份字段(UA、X-Stainless-*、
+// session、metadata.user_id、cc_version、header 名集合)不在任何一类里,必须逐字相等。
+func classifyRCLIDivergence(key, prod, v8 string, prodLines, v8Lines map[string]string) (string, string) {
+	caseKey := key[:strings.LastIndex(key, "|")]
+	field := key[strings.LastIndex(key, "|")+1:]
+	endpoint := caseKey[strings.LastIndex(caseKey, "/")+1:]
+	switch {
+	case field == "h:anthropic-beta" || strings.HasPrefix(field, "beta["):
+		if prodLines[caseKey+"|h:anthropic-beta"] != rcliProdFloorUnionBetas {
+			return "", "production beta is not the floor union"
+		}
+		if v8Lines[caseKey+"|h:anthropic-beta"] != withClaudeOAuthCredentialBetas(rcliInboundBetas, true) {
+			return "", "v8 beta is not the confirmed-native passthrough of the client betas"
+		}
+		return rcliDivergenceNativeBetaPassthrough, ""
+	case field == "h:accept" && endpoint == "stream":
+		if prod == "text/event-stream" && v8 == "application/json" {
+			return rcliDivergenceStreamTransport, ""
+		}
+	case field == "h:accept-encoding" && endpoint == "stream":
+		if prod == "identity" && v8 == "gzip, deflate, br, zstd" {
+			return rcliDivergenceStreamTransport, ""
+		}
+	case field == "system":
+		if rcliCCHDigits.ReplaceAllString(prod, "cch=?;") == rcliCCHDigits.ReplaceAllString(v8, "cch=?;") {
+			return rcliDivergenceCCHAlgorithm, ""
+		}
+	case field == "body":
+		signed, err := signAnthropicMessagesBody([]byte(v8))
+		if err != nil || string(signed) != v8 {
+			return "", "v8 cch is not self-consistent with the v8 signer"
+		}
+		prodNorm := rcliCCHDigits.ReplaceAllString(prod, "cch=?;")
+		v8Norm := rcliCCHDigits.ReplaceAllString(v8, "cch=?;")
+		if prodNorm == v8Norm {
+			return rcliDivergenceCCHAlgorithm, ""
+		}
+		if endpoint == "execute" && strings.HasSuffix(prodNorm, "}") && v8Norm == strings.TrimSuffix(prodNorm, "}")+`,"stream":false}` {
+			return rcliDivergenceExecuteStreamFalse, ""
+		}
+	}
+	return "", "unclassified difference"
+}
+
+func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string) bool, wantDivergences map[string]int) {
+	t.Helper()
+	if path := os.Getenv("RCLI_PARITY_WRITE"); path != "" {
+		if err := os.WriteFile(path, []byte(strings.Join(got, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("wrote %d lines to %s", len(got), path)
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join("testdata", rcliGoldenFile))
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	var want []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "RCLI|") && prefixFilter(line) {
+			want = append(want, line)
+		}
+	}
+	if len(want) == 0 {
+		t.Fatal("golden has no lines for this matrix")
+	}
+	prodLines, v8Lines := rcliLineMap(want), rcliLineMap(got)
+	if len(prodLines) != len(v8Lines) {
+		t.Errorf("line key count: production %d, v8 %d", len(prodLines), len(v8Lines))
+	}
+	exact := 0
+	divergences := map[string]int{}
+	keys := make([]string, 0, len(prodLines))
+	for key := range prodLines {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		prod := prodLines[key]
+		v8, ok := v8Lines[key]
+		if !ok {
+			t.Errorf("v8 is missing production line %s", rcliTruncate(key+" "+prod))
+			continue
+		}
+		if prod == v8 {
+			exact++
+			continue
+		}
+		class, reason := classifyRCLIDivergence(key, prod, v8, prodLines, v8Lines)
+		if class == "" {
+			t.Errorf("real-cli outbound mismatch (%s) %s\n  prod: %s\n    v8: %s", reason, key, rcliTruncate(prod), rcliTruncate(v8))
+			continue
+		}
+		divergences[class]++
+	}
+	for key := range v8Lines {
+		if _, ok := prodLines[key]; !ok {
+			t.Errorf("v8 line not in production golden: %s", rcliTruncate(key+" "+v8Lines[key]))
+		}
+	}
+	for name, n := range wantDivergences {
+		if divergences[name] != n {
+			t.Errorf("known divergence %s lines = %d, want %d", name, divergences[name], n)
+		}
+	}
+	for name, n := range divergences {
+		if _, ok := wantDivergences[name]; !ok {
+			t.Errorf("unregistered divergence %s lines = %d", name, n)
+		}
+	}
+	t.Logf("real-cli outbound parity: %d/%d lines byte-equal to production c6c3d3ab1; known divergences %v", exact, len(prodLines), divergences)
+}
+
+// rcliAssertVersionIndependent:修复后 2.1.252/2.1.260/2.1.319 必须与已确认的 2.1.321 走同一
+// 条出站路径——把版本号与 cch 归一化后,同一账号/端点的全部行必须逐字相同。
+func rcliAssertVersionIndependent(t *testing.T, got []string) {
+	t.Helper()
+	versionPattern := regexp.MustCompile(`2\.1\.(252|260|319|321)`)
+	byShape := map[string]map[string]string{}
+	for _, line := range got {
+		key, value, _ := strings.Cut(line, " ")
+		parts := strings.Split(key, "|")
+		if len(parts) != 3 {
+			continue
+		}
+		caseParts := strings.Split(parts[1], "/")
+		version, shape := caseParts[0], strings.Join(caseParts[1:], "/")+"|"+parts[2]
+		normalized := rcliCCHDigits.ReplaceAllString(versionPattern.ReplaceAllString(value, "2.1.X"), "cch=?;")
+		if byShape[shape] == nil {
+			byShape[shape] = map[string]string{}
+		}
+		byShape[shape][version] = normalized
+	}
+	for shape, versions := range byShape {
+		reference, ok := versions["client=2.1.321"]
+		if !ok {
+			continue
+		}
+		for version, value := range versions {
+			if value != reference {
+				t.Errorf("%s %s differs from the confirmed 2.1.321 client:\n  2.1.321: %s\n  %s: %s", version, shape, rcliTruncate(reference), version, rcliTruncate(value))
+			}
+		}
+	}
+}
+
+func rcliTruncate(s string) string {
+	if os.Getenv("RCLI_PARITY_FULL") != "" || len(s) <= 600 {
+		return s
+	}
+	return s[:600] + "…"
+}
+
+// TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1 (item 1):真实 claude-cli
+// 2.1.252/2.1.260/2.1.319(以及 2.1.321 对照)经农场号与非农场 OAuth 号的
+// Execute/ExecuteStream 出站必须与生产 c6c3d3ab1 对同一入站逐字节一致。
+func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
+	cases := rcliItem1Cases()
+	if os.Getenv("RCLI_PARITY_WRITE") != "" {
+		cases = append(cases, rcliItem2Cases()...)
+	}
+	got := collectRCLIParityLines(t, cases)
+	rcliCompareWithGolden(t, got, func(line string) bool { return !strings.Contains(line, "/count|") }, map[string]int{
+		rcliDivergenceNativeBetaPassthrough: 96,
+		rcliDivergenceStreamTransport:       16,
+		rcliDivergenceCCHAlgorithm:          24,
+		rcliDivergenceExecuteStreamFalse:    8,
+	})
+	rcliAssertVersionIndependent(t, got)
+}

@@ -682,3 +682,13 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude-OAuth出站对齐	token端点生产形状守护测试	symbol	^func TestRefreshTokensUsesProductionTokenEndpointShape\(	internal/auth/claude/anthropic_auth_test.go
 反关联-Claude-OAuth出站对齐	登录生产形状守护测试	symbol	^func TestExchangeCodeForTokensUsesProductionTokenEndpointShape\(	internal/auth/claude/anthropic_auth_test.go
 反关联-Claude-OAuth出站对齐	配额Bearer守护测试	symbol	^func TestClaudeExecutorPrepareRequest_OAuthQuotaLookupCarriesBearer\(	internal/runtime/executor/claude_executor_test.go
+# --- 2026-12 第三轮 item1:真实 claude-cli 2.1.x 识别对齐生产 c6c3d3ab1 ---
+# 生产 helps.ShouldCloak("auto", ua) 只看 claude-cli 前缀,真实客户端一律走原样透传;上游
+#   plausibleClaudeCodeVersion 要求 patch >= 2.1.321 基线,把农场容器 claude-cli 2.1.252 等判成
+#   未确认,换掉 X-Claude-Code-Session-Id 并按 CLI 基线重建 Anthropic-Beta。修复只去掉 patch
+#   下限(同 major.minor 即可),其余强信号仍必需。以下 anchor 防上游同步把 patch 下限改回。
+反关联-Claude真实CLI识别	识别只比major.minor(不设patch下限)	pattern	return okBaseline \&\& candidate\.major == baseline\.major \&\& candidate\.minor == baseline\.minor	internal/runtime/executor/helps/claude_client_detection.go
+反关联-Claude真实CLI识别	识别不得回到patch>=基线下限	pattern_absent	return okBaseline \&\& plausibleClaudeCLIVersion\(candidate, baseline\)	internal/runtime/executor/helps/claude_client_detection.go
+反关联-Claude真实CLI识别	旧补丁版本确认守护测试	symbol	^func TestDetectClaudeCodeRequestConfirmsOlderReleaseLinePatches\(	internal/runtime/executor/helps/claude_client_detection_test.go
+反关联-Claude真实CLI识别	真实CLI出站对照生产golden守护测试	symbol	^func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
+反关联-Claude真实CLI识别	真实CLI出站生产golden	file	-	internal/runtime/executor/testdata/claude_real_cli_outbound_parity_c6c3d3ab1.golden

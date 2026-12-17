@@ -699,10 +699,23 @@ func plausibleClaudeCodeUserAgent(userAgent string, cfg *config.Config) bool {
 	return ok && plausibleClaudeCodeVersion(parsed.version, cfg)
 }
 
+// plausibleClaudeCodeVersion accepts every patch release of the baseline's
+// major.minor line (2.1.x), older or newer than the baseline patch.
+//
+// fork(anticorr) real-client recognition parity with production c6c3d3ab1: production
+// treats any "claude-cli" User-Agent as a genuine client (helps.ShouldCloak("auto", ua)
+// = !strings.HasPrefix(ua, "claude-cli")) and keeps it on the verbatim real serving
+// path. The upstream patch floor (>= the 2.1.321 fingerprint baseline) instead
+// classified the production farm containers' claude-cli 2.1.252 — and every other
+// genuine 2.1.2xx client below 2.1.321 — as unconfirmed, so v8 replaced its
+// X-Claude-Code-Session-Id and rebuilt its Anthropic-Beta from the CLI baseline: an
+// outbound shape production never emits for the same request. Only the patch floor
+// is dropped; the release-line match still rejects 2.2.x / implausible versions,
+// and every other strong signal (X-App, claude-code beta, metadata.user_id, native
+// entrypoint) is still required.
 func plausibleClaudeCodeVersion(candidate claudeCLIVersion, cfg *config.Config) bool {
 	baseline, okBaseline := parseClaudeCLIVersion(defaultClaudeDeviceProfile(cfg).UserAgent)
-	// Patch releases (>= baseline.patch) within the release line preserve native passthrough.
-	return okBaseline && plausibleClaudeCLIVersion(candidate, baseline)
+	return okBaseline && candidate.major == baseline.major && candidate.minor == baseline.minor
 }
 
 func parseClaudeCodeUserAgentDetails(userAgent string) (entrypoint, agentSDKVersion string) {

@@ -409,7 +409,9 @@ func TestDetectClaudeCodeRequestRejectsMalformedNativeSignals(t *testing.T) {
 		{name: "uppercase device", headers: confirmedClaudeCodeHeaders(), userID: `{"device_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","account_uuid":"","session_id":"11111111-2222-4333-8444-555555555555"}`},
 		{name: "invalid session", headers: confirmedClaudeCodeHeaders(), userID: `{"device_id":"0000000000000000000000000000000000000000000000000000000000000000","account_uuid":"","session_id":"session"}`},
 		{name: "malformed user agent", headers: http.Header{"User-Agent": {"claude-cli/not-a-version (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}, userID: validClaudeCodeMetadataUserID},
-		{name: "older patch user agent", headers: http.Header{"User-Agent": {"claude-cli/2.1.257 (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}, userID: validClaudeCodeMetadataUserID},
+		// fork(anticorr): the upstream "older patch user agent" (2.1.257) rejection was
+		// moved to TestDetectClaudeCodeRequestConfirmsOlderReleaseLinePatches — production
+		// c6c3d3ab1 treats every genuine claude-cli 2.1.x as a real client.
 		{name: "unmeasured next-minor user agent", headers: http.Header{"User-Agent": {"claude-cli/2.2.0 (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}, userID: validClaudeCodeMetadataUserID},
 		{name: "implausible future user agent", headers: http.Header{"User-Agent": {"claude-cli/999.0.0 (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}, userID: validClaudeCodeMetadataUserID},
 		{name: "unrelated beta", headers: http.Header{"User-Agent": {"claude-cli/2.1.321 (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"anything"}}, userID: validClaudeCodeMetadataUserID},
@@ -420,6 +422,37 @@ func TestDetectClaudeCodeRequestRejectsMalformedNativeSignals(t *testing.T) {
 				t.Fatalf("detection = %#v, want malformed signal to use local profile", detection)
 			}
 		})
+	}
+}
+
+// TestDetectClaudeCodeRequestConfirmsOlderReleaseLinePatches pins real-client
+// recognition to production c6c3d3ab1: helps.ShouldCloak("auto", ua) there only
+// checks the "claude-cli" prefix, so the production farm containers' claude-cli
+// 2.1.252 (and any 2.1.x below the 2.1.321 fingerprint baseline) stays on the
+// verbatim real serving path. The release line still bounds the window: 2.2.x and
+// implausible versions stay unconfirmed, and all other strong signals are required.
+func TestDetectClaudeCodeRequestConfirmsOlderReleaseLinePatches(t *testing.T) {
+	for _, version := range []string{"2.1.0", "2.1.211", "2.1.252", "2.1.257", "2.1.260", "2.1.319", "2.1.320", "2.1.321", "2.1.322"} {
+		t.Run(version, func(t *testing.T) {
+			headers := http.Header{"User-Agent": {"claude-cli/" + version + " (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}
+			detection := DetectClaudeCodeRequest(headers, claudeCodeDetectionPayload(validClaudeCodeMetadataUserID), false)
+			if !detection.Confirmed || !detection.UserAgent {
+				t.Fatalf("detection = %#v, want genuine claude-cli %s confirmed like production", detection, version)
+			}
+		})
+	}
+	for _, version := range []string{"2.0.99", "2.2.0", "3.1.252", "999.0.0"} {
+		t.Run("outside release line "+version, func(t *testing.T) {
+			headers := http.Header{"User-Agent": {"claude-cli/" + version + " (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}
+			if detection := DetectClaudeCodeRequest(headers, claudeCodeDetectionPayload(validClaudeCodeMetadataUserID), false); detection.Confirmed || detection.UserAgent {
+				t.Fatalf("detection = %#v, want version outside the 2.1 release line unconfirmed", detection)
+			}
+		})
+	}
+	// An older genuine patch still needs every other strong signal.
+	old := http.Header{"User-Agent": {"claude-cli/2.1.252 (external, cli)"}, "Anthropic-Beta": {"claude-code-20250219"}}
+	if detection := DetectClaudeCodeRequest(old, claudeCodeDetectionPayload(validClaudeCodeMetadataUserID), false); detection.Confirmed {
+		t.Fatalf("detection = %#v, want 2.1.252 without X-App unconfirmed", detection)
 	}
 }
 

@@ -547,10 +547,16 @@ func TestClaudeOAuthIdentityParityWithProductionC6C3D3AB1(t *testing.T) {
 	}
 	// 已登记差异的行数精确锁定:任何新增或消失都要重新审查。一行同时命中版本三元组与
 	// count_tokens metadata 时归入 legacy 类(先判版本)。
+	//
+	// 重新审查记录(真实 CLI 识别对齐生产,claude_real_cli_outbound_parity_test.go):
+	// 2.1.x 全部补丁版本都判为确认客户端后,stab=false/client=2.1.260 的 10 行改走与
+	// client=2.1.321 完全相同的既有确认 legacy 路径(归一版本号后 108/108 行逐字相同),
+	// 于是 count-tokens 36->32、legacy 82->92。stab=true(生产配置)行一条未变;
+	// device_id/account/session 仍逐字等于生产。
 	wantDivergences := map[string]int{
 		claudeParityDivergenceRandomPoolPersisted: 74,
-		claudeParityDivergenceCountTokensMetadata: 36,
-		claudeParityDivergenceLegacyFloorTriple:   82,
+		claudeParityDivergenceCountTokensMetadata: 32,
+		claudeParityDivergenceLegacyFloorTriple:   92,
 	}
 	for name, n := range wantDivergences {
 		if divergences[name] != n {
