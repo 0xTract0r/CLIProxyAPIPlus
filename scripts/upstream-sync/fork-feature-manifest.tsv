@@ -663,6 +663,9 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude版本规则	ceiling=max(观测含global或全局高水位,persisted)	pattern	ceilingProfile, hasCeiling = globalClaudeObservedHighWaterProfile\(\)	internal/runtime/executor/helps/claude_device_profile.go
 反关联-Claude版本规则	Item3b自身高水位拆分不得回归	pattern_absent	ownObservationKeys	internal/runtime/executor/helps/claude_device_profile.go
 反关联-Claude版本规则	OAuth token UA兜底=生产2.1.211(与floor lockstep)	pattern	claudeOAuthUserAgent += "claude-cli/2\.1\.211 \(external, cli\)"	internal/auth/claude/anthropic_auth.go
+反关联-Claude版本规则	出站计费兜底DefaultClaudeVersion末尾字面量=生产2.1.211	pattern	^\treturn "2\.1\.211"$	internal/runtime/executor/helps/claude_device_profile.go
+反关联-Claude版本规则	出站计费兜底不得回到2.1.321识别floor	pattern_absent	^\treturn "2\.1\.321"$	internal/runtime/executor/helps/claude_device_profile.go
+反关联-Claude版本规则	DefaultClaudeVersion=fallback floor守护测试	symbol	^func TestSeedClaudeObservedHighWaterFromLoadedAuths_WarmsGlobalFallbackAcrossRestart\(	sdk/cliproxy/service_claude_highwater_seed_test.go
 # --- 2026-12 第二轮:Claude OAuth 出站与生产 c6c3d3ab1 逐请求对齐 ---
 # 生产登录只发 1 个 token POST、刷新只发 1 个 token POST,都打 api.anthropic.com,头只有
 #   Content-Type/Accept application/json/UA,body 为 map(字母序键、刷新不带 scope);刷新后只写

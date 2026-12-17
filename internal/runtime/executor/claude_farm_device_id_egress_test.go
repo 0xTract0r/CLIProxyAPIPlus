@@ -37,9 +37,8 @@ package executor
 //     (ClaudeExecutor.PrepareRequestAuth,即首请求前的 /api/oauth/profile 前置)
 //     与 UpdatePreparedAuth → store.Save 回写盘。
 //
-// 入站客户端两档:2.1.260 低于 v8 指纹基线 2.1.321 → DetectClaudeCodeRequest
-// Confirmed=false(走 cloak 分支);基线版本 → Confirmed=true(原生透传分支)。
-// 两档都测,证明 device_id 结论不依赖客户端识别分支(门控只看凭据类型)。
+// 入站客户端两档:2.1.260 与出站兜底版本 2.1.211(见 farmClientVersions)。
+// 两档都测,证明 device_id 结论不依赖客户端版本(门控只看凭据类型)。
 
 import (
 	"context"
@@ -302,10 +301,11 @@ func farmInboundPayload() []byte {
 	return []byte(`{"model":"` + farmTestModel + `","max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],"metadata":{"user_id":` + string(quoted) + `}}`)
 }
 
-// farmDefaultClientVersion 低于 v8 指纹基线(2.1.321),入站会被判 Confirmed=false。
+// farmDefaultClientVersion 是农场容器实际使用的 2.1.2xx 版本线。
 const farmDefaultClientVersion = "2.1.260"
 
-// farmClientVersions 两档入站客户端:低于基线(cloak 分支)与等于基线(Confirmed=true 原生分支)。
+// farmClientVersions 两档入站客户端:2.1.260 与出站兜底版本 helps.DefaultClaudeVersion(nil)
+// (生产 c6c3d3ab1 的 2.1.211)。识别已只比 major.minor(8434415bb),两档都是真实 CLI 版本线。
 func farmClientVersions() []string {
 	return []string{farmDefaultClientVersion, helps.DefaultClaudeVersion(nil)}
 }

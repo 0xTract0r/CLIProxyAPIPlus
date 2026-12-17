@@ -1447,7 +1447,7 @@ func ApplyClaudeDeviceProfileHeaders(r *http.Request, profile ClaudeDeviceProfil
 	r.Header.Set("X-Stainless-Arch", profile.Arch)
 }
 
-// keep-both: 保 fork 全套 UA-suffix/entrypoint 对齐反关联函数（上游无），下方 DefaultClaudeVersion 注释示例版本取上游
+// keep-both: 保 fork 全套 UA-suffix/entrypoint 对齐反关联函数（上游无）
 // defaultClaudeFingerprintUserAgentSuffix is the parenthetical suffix
 // "(external, cli)" used by real interactive claude-cli. It is also the suffix
 // implied by the default cc_entrypoint ("cli") derived from a non-claude-code
@@ -1645,22 +1645,27 @@ func NormalizeClaudeUserAgentEntrypoint(cfg *config.Config, ua string) string {
 	return strings.Replace(ua, match, normalized, 1)
 }
 
-// MERGE-DECISION: DefaultClaudeVersion 注释示例版本取上游 2.1.321（与版本三元组 lockstep）
-// DefaultClaudeVersion returns the version string (e.g. "2.1.321") from the
-// current baseline device profile. It extracts the version from the User-Agent.
+// DefaultClaudeVersion returns the outbound fallback version (e.g. "2.1.211"): the
+// version of the device high-water no-candidate fallback profile
+// (claudeNoCandidateFallbackProfile — operator claude-header-defaults when set,
+// otherwise the production c6c3d3ab1 2.1.211 triple). It is the last-resort body
+// billing cc_version when no device profile resolves.
+//
+// fork(anticorr) device-version parity: production c6c3d3ab1 read this from its
+// single 2.1.211 floor. It must NOT read the 2.1.321 native-client DETECTION floor
+// (defaultClaudeFingerprint*): that floor only gates detection, while every
+// outbound fallback (UA, legacy identity, OAuth token UA, billing cc_version) pairs
+// with the 2.1.211 fallback so a zero-observation account never egresses two
+// versions.
 func DefaultClaudeVersion(cfg *config.Config) string {
-	profile := defaultClaudeDeviceProfile(cfg)
+	profile := claudeNoCandidateFallbackProfile(cfg)
 	if version := profile.VersionString(); version != "" {
 		return version
 	}
-	// Last-resort literal must mirror the defaultClaudeFingerprintUserAgent floor
-	// version so a parse failure never re-introduces a stale version.
-	// MERGE-DECISION: 取上游 2.1.321（与 floor 版本三元组 lockstep）
-	return "2.1.321"
-}
-
-func ApplyClaudeDefaultDeviceProfileHeaders(r *http.Request, cfg *config.Config) {
-	ApplyClaudeDeviceProfileHeaders(r, defaultClaudeDeviceProfile(cfg))
+	// Last-resort literal must mirror the claudeNoCandidateFallbackUserAgent
+	// version so a parse failure never re-introduces a stale or detection-floor
+	// version.
+	return "2.1.211"
 }
 
 // DefaultClaudeFingerprintUserAgent returns the baseline (floor) outbound
