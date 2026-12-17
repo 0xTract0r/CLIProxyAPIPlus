@@ -124,7 +124,10 @@ func TestStartOAuthV8ClaudeUsesNativeAuthorizationParameters(t *testing.T) {
 	if got := parsed.Query().Get("state"); got != state {
 		t.Error("authorization URL did not preserve the generated state")
 	}
-	const wantScope = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
+	// Production c6c3d3ab1 fixes the authorize scope to ClaudeOAuthScope with no
+	// org:create_api_key by default; only an explicit OAuthIncludeCreateAPIKey=true
+	// opts into the native Console scope (see TestStartOAuthV8ClaudeIncludesCreateAPIKeyScopeWhenEnabled-style config).
+	wantScope := claude.ClaudeOAuthScope
 	if got := parsed.Query().Get("scope"); got != wantScope {
 		t.Errorf("authorization scope = %q, want %q", got, wantScope)
 	}

@@ -30,7 +30,7 @@ func TestGenerateStateMatchesNativeClaudeCode(t *testing.T) {
 	}
 }
 
-func TestGenerateAuthURLUsesNativeClaudeCodeScopes(t *testing.T) {
+func TestGenerateAuthURLDefaultsToProductionScope(t *testing.T) {
 	state := strings.Repeat("Ab9-_", 8) + "AbA"
 	auth := &ClaudeAuth{}
 	authURL, returnedState, errGenerate := auth.GenerateAuthURL(state, &PKCECodes{CodeChallenge: "challenge"})
@@ -41,7 +41,9 @@ func TestGenerateAuthURLUsesNativeClaudeCodeScopes(t *testing.T) {
 	if errParse != nil {
 		t.Fatalf("parse authorization URL: %v", errParse)
 	}
-	const wantScope = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
+	// Production c6c3d3ab1 fixes the authorize scope to ClaudeOAuthScope with no
+	// org:create_api_key; an unconfigured ClaudeAuth falls back to that default.
+	const wantScope = ClaudeOAuthScope
 	if got := parsed.Query().Get("scope"); got != wantScope {
 		t.Errorf("authorization scope = %q, want %q", got, wantScope)
 	}
@@ -58,14 +60,14 @@ func TestGenerateAuthURLRespectsOAuthIncludeCreateAPIKeyConfig(t *testing.T) {
 		wantScope string
 	}{
 		{
-			name:      "nil config defaults to native scope",
+			name:      "nil config defaults to production scope",
 			cfg:       nil,
-			wantScope: claudeOAuthAuthorizeScope,
+			wantScope: ClaudeOAuthScope,
 		},
 		{
-			name:      "unset pointer defaults to native scope",
+			name:      "unset pointer defaults to production scope",
 			cfg:       &config.Config{},
-			wantScope: claudeOAuthAuthorizeScope,
+			wantScope: ClaudeOAuthScope,
 		},
 		{
 			name: "explicit true includes org:create_api_key",

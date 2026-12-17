@@ -51,8 +51,10 @@ const (
 	// fork(anticorr) device-version parity: claudeOAuthUserAgent 回到生产 c6c3d3ab1 的
 	// 2.1.211，与无候选兜底 floor（helps.claudeNoCandidateFallbackUserAgent）lockstep
 	// （TestClaudeOAuthUserAgentMatchesDeviceProfileFloor 守护）。
-	// Native Claude Code includes the Console scope when authorizing a new login.
-	// Keep the established token refresh scope unchanged.
+	// Native Claude Code includes the Console scope when authorizing a new login,
+	// but production c6c3d3ab1 fixes the authorize scope to ClaudeOAuthScope (no
+	// org:create_api_key). This constant is only used when OAuthIncludeCreateAPIKey
+	// is explicitly enabled. Keep the established token refresh scope unchanged.
 	claudeOAuthAuthorizeScope = "org:create_api_key " + ClaudeOAuthScope
 
 	claudeRefreshMinBackoff       = 5 * time.Second
@@ -215,10 +217,13 @@ type ClaudeAuth struct {
 }
 
 func resolveClaudeAuthorizeScope(cfg *config.Config) string {
-	if cfg != nil && !cfg.Claude.OAuthIncludeCreateAPIKeyEnabled() {
-		return ClaudeOAuthScope
+	// Production c6c3d3ab1 fixes the authorize scope to ClaudeOAuthScope with no
+	// org:create_api_key. Only an explicit OAuthIncludeCreateAPIKey=true opts into
+	// the native Claude Code Console scope; nil / unset / false stay production.
+	if cfg != nil && cfg.Claude.OAuthIncludeCreateAPIKeyEnabled() {
+		return claudeOAuthAuthorizeScope
 	}
-	return claudeOAuthAuthorizeScope
+	return ClaudeOAuthScope
 }
 
 // NewClaudeAuth creates a new Anthropic authentication service.
@@ -446,7 +451,10 @@ func (o *ClaudeAuth) GenerateAuthURL(state string, pkceCodes *PKCECodes) (string
 		return "", "", fmt.Errorf("PKCE codes are required")
 	}
 
-	scope := claudeOAuthAuthorizeScope
+	// Default to the production c6c3d3ab1 scope (no org:create_api_key). A
+	// config-resolved authorizeScope (set via NewClaudeAuth -> resolveClaudeAuthorizeScope)
+	// overrides this, and only opts into the Console scope when explicitly enabled.
+	scope := ClaudeOAuthScope
 	if o != nil && o.authorizeScope != "" {
 		scope = o.authorizeScope
 	}
