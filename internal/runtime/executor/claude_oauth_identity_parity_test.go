@@ -553,9 +553,15 @@ func TestClaudeOAuthIdentityParityWithProductionC6C3D3AB1(t *testing.T) {
 	// client=2.1.321 完全相同的既有确认 legacy 路径(归一版本号后 108/108 行逐字相同),
 	// 于是 count-tokens 36->32、legacy 82->92。stab=true(生产配置)行一条未变;
 	// device_id/account/session 仍逐字等于生产。
+	//
+	// 第二次重新审查(count_tokens 对齐生产,claude_executor_tokens_prod_shape.go):OAuth
+	// 号在 api.anthropic.com 上的 count_tokens 保留 metadata 并只换 device_id(生产
+	// InjectAccountDeviceIDWithOptions(...,false)),stab=true 的 farm/nonfarm count 行全部
+	// 逐字等于生产,count-tokens 32->8;剩余 8 行只剩 stab=true/apikey(非 OAuth,不在本次
+	// 范围,仍删 metadata)。stab=false 的 count 行归入既有 legacy 类,总数不变。
 	wantDivergences := map[string]int{
 		claudeParityDivergenceRandomPoolPersisted: 74,
-		claudeParityDivergenceCountTokensMetadata: 32,
+		claudeParityDivergenceCountTokensMetadata: 8,
 		claudeParityDivergenceLegacyFloorTriple:   92,
 	}
 	for name, n := range wantDivergences {

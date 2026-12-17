@@ -120,8 +120,11 @@ func testClaudeExecutorUserAgentFields(t *testing.T, stabilize bool) {
 					// Signing may update billing, but both UAs must produce the same prefix.
 					system := ojson.GetBytes(upstreamBody, "system")
 					if path == "count_tokens" {
-						if system.Exists() {
-							t.Fatalf("native count_tokens gained a system prompt: %s", system.Raw)
+						// fork(anticorr) count_tokens parity with production c6c3d3ab1: an OAuth
+						// account's count_tokens carries production's billing+identity+static
+						// system blocks (it was the upstream a2933c773 "no system" shape).
+						if !system.IsArray() || len(system.Array()) != 3 || system.Get("1.text").String() != claudeCodeCLIIdentity {
+							t.Fatalf("native count_tokens system = %s, want production billing+identity+static blocks", system.Raw)
 						}
 					} else if len(system.Array()) != 2 || system.Get("1").Raw != ojson.GetBytes(payload, "system.1").Raw {
 						t.Fatalf("native system blocks were rebuilt: %s", system.Raw)
@@ -138,8 +141,16 @@ func testClaudeExecutorUserAgentFields(t *testing.T, stabilize bool) {
 					if got := upstreamHeaders.Get("User-Agent"); got != wantUserAgent {
 						t.Fatalf("upstream UA = %q, want %q", got, wantUserAgent)
 					}
-					if got := claudeFingerprintHeaderValue(upstreamHeaders, "X-App"); got != testCase.xApp {
-						t.Fatalf("upstream X-App = %q, want %q", got, testCase.xApp)
+					wantXApp := testCase.xApp
+					if path == "count_tokens" {
+						// fork(anticorr) production c6c3d3ab1 parity: production
+						// applyClaudeManagedProtocolHeaders pins X-App=cli on every
+						// count_tokens request (verified against the c6c3d3ab1 oracle with
+						// cli-bg inbound); the OAuth count path now follows production.
+						wantXApp = "cli"
+					}
+					if got := claudeFingerprintHeaderValue(upstreamHeaders, "X-App"); got != wantXApp {
+						t.Fatalf("upstream X-App = %q, want %q", got, wantXApp)
 					}
 				})
 			}

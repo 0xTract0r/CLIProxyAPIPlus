@@ -692,3 +692,15 @@ transport-瞬态代理重试	502映射接线@stream(本批恢复)	pattern	claude
 反关联-Claude真实CLI识别	旧补丁版本确认守护测试	symbol	^func TestDetectClaudeCodeRequestConfirmsOlderReleaseLinePatches\(	internal/runtime/executor/helps/claude_client_detection_test.go
 反关联-Claude真实CLI识别	真实CLI出站对照生产golden守护测试	symbol	^func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go
 反关联-Claude真实CLI识别	真实CLI出站生产golden	file	-	internal/runtime/executor/testdata/claude_real_cli_outbound_parity_c6c3d3ab1.golden
+# --- 2026-12 第三轮 item2:count_tokens 请求形状对齐生产 c6c3d3ab1 ---
+# 上游 a2933c773(不在生产)给 count_tokens 单独的"实测 2.1.220"形状:4 项 beta、无
+#   X-Stainless-Timeout、删 metadata/system、确认客户端 beta 原样透传。生产 OAuth 号的
+#   count_tokens 与推理请求同形:billing+CLI 身份+静态提示 system 块(CCH 签名)、保留 metadata
+#   只换 device_id、7 项 beta floor 并集、X-Stainless-Timeout、X-App=cli。以下 anchor 防回退。
+反关联-Claude-count_tokens生产形状	OAuth直连走生产形状分支	pattern	prodCountTokensShape := claudeCountTokensUsesProdShape\(apiKey, baseURL\)	internal/runtime/executor/claude_executor_tokens.go
+反关联-Claude-count_tokens生产形状	生产system块注入接线	pattern	body = applyClaudeCountTokensSystemProd\(ctx, e\.cfg, auth, apiKey, baseModel, body\)	internal/runtime/executor/claude_executor_tokens.go
+反关联-Claude-count_tokens生产形状	生产头集合接线	pattern	applyClaudeCountTokensHeadersProd\(r, auth, apiKey, extraBetas, e\.cfg, confirmedClaudeCode\)	internal/runtime/executor/claude_executor_tokens.go
+反关联-Claude-count_tokens生产形状	保留metadata只换device_id	pattern	if prodCountTokensShape \{	internal/runtime/executor/claude_executor_tokens.go
+反关联-Claude-count_tokens生产形状	生产7项beta floor	pattern	baseBetas := "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07"	internal/runtime/executor/claude_executor_tokens_prod_shape.go
+反关联-Claude-count_tokens生产形状	生产静态system提示常量	symbol	^const ClaudeCodeIntro = 	internal/runtime/executor/helps/claude_system_prompt_c6c3d3ab1.go
+反关联-Claude-count_tokens生产形状	count_tokens对照生产golden守护测试	symbol	^func TestClaudeCountTokensOutboundParityWithProductionC6C3D3AB1\(	internal/runtime/executor/claude_real_cli_outbound_parity_test.go

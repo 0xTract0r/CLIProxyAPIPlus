@@ -161,7 +161,13 @@ func newRCLIFixture(t *testing.T, farm bool) *rcliFixture {
 	if _, errReg := manager.Register(context.Background(), auth); errReg != nil {
 		t.Fatal(errReg)
 	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: rcliModel}})
+	// 与真实部署一致:注册静态目录里的模型定义(含 thinking 能力),否则 ApplyThinking
+	// 会按"不支持 thinking"剥掉真实 CLI 的 thinking 字段,掩盖两边的真实差异。
+	modelInfo := registry.LookupStaticModelInfo(rcliModel)
+	if modelInfo == nil || modelInfo.Thinking == nil {
+		t.Fatalf("static model info for %s missing thinking support", rcliModel)
+	}
+	registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{modelInfo})
 	id := auth.ID
 	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
 	helps.SeedClaudeObservedHighWaterFromAuth(auth)
@@ -169,7 +175,9 @@ func newRCLIFixture(t *testing.T, farm bool) *rcliFixture {
 }
 
 // rcliInboundHeaders 是真实 claude-cli(2.1.2xx,ANTHROPIC_BASE_URL 指向 CPA)的入站头。
-func rcliInboundHeaders(version, osName string) http.Header {
+// countTokens=true 时按上游 a2933c773 记录的真实 Claude Code count_tokens 抓包形状:4 项
+// beta(含 token-counting)、无 X-Stainless-Timeout(21 个头而非 22 个)。
+func rcliInboundHeaders(version, osName string, countTokens bool) http.Header {
 	h := http.Header{}
 	h.Set("Accept", "application/json")
 	h.Set("Content-Type", "application/json")
@@ -190,6 +198,10 @@ func rcliInboundHeaders(version, osName string) http.Header {
 	h.Set("X-Api-Key", "sk-cpa-client-key-not-real")
 	h.Set("Connection", "keep-alive")
 	h.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+	if countTokens {
+		h.Set("Anthropic-Beta", "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,token-counting-2024-11-01")
+		h.Del("X-Stainless-Timeout")
+	}
 	return h
 }
 
@@ -204,11 +216,12 @@ func rcliNoUAHeaders() http.Header {
 
 // rcliPayload 按真实 CLI 形状构造:system[0] 自带 billing header,system[1] 身份块,
 // metadata.user_id 为 JSON 字符串,thinking/context_management/tools 与真实 CLI 一致。
+// count_tokens 按 a2933c773 抓包只带 model/messages/tools。
 func rcliPayload(version string, stream, countTokens bool) []byte {
 	userID, _ := json.Marshal(`{"device_id":"` + rcliClientDevice + `","account_uuid":"` + rcliAccountUUID + `","session_id":"` + rcliSessionID + `"}`)
 	parts := []string{`"model":"` + rcliModel + `"`}
 	parts = append(parts, `"messages":[{"role":"user","content":[{"type":"text","text":"<system-reminder>\nAs you answer the user's questions, you can use the following context.\n</system-reminder>"},{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]`)
-	if version != "" {
+	if version != "" && !countTokens {
 		parts = append(parts, `"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=`+version+`.e3b; cc_entrypoint=cli; cch=00000;"},{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude.","cache_control":{"type":"ephemeral"}},{"type":"text","text":"You are an interactive agent that helps users with software engineering tasks.","cache_control":{"type":"ephemeral"}}]`)
 	}
 	parts = append(parts, `"tools":[{"name":"Bash","description":"Run a shell command","input_schema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}]`)
@@ -216,8 +229,8 @@ func rcliPayload(version string, stream, countTokens bool) []byte {
 		parts = append(parts, `"metadata":{"user_id":`+string(userID)+`}`)
 		parts = append(parts, `"max_tokens":32000`)
 	}
-	parts = append(parts, `"thinking":{"type":"enabled","budget_tokens":31999}`)
 	if !countTokens {
+		parts = append(parts, `"thinking":{"type":"enabled","budget_tokens":31999}`)
 		parts = append(parts, `"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`)
 	}
 	if stream {
@@ -375,7 +388,7 @@ func collectRCLIParityLines(t *testing.T, cases []rcliCase) []string {
 			f := newRCLIFixture(t, tc.farm)
 			headers := rcliNoUAHeaders()
 			if tc.version != "" {
-				headers = rcliInboundHeaders(tc.version, tc.osName)
+				headers = rcliInboundHeaders(tc.version, tc.osName, tc.endpoint == "count")
 			}
 			payload := rcliPayload(tc.version, tc.endpoint == "stream", tc.endpoint == "count")
 			c := f.run(t, tc.endpoint, headers, payload)
@@ -405,12 +418,19 @@ const (
 	// 生产对 stream=true 发 Accept: text/event-stream + Accept-Encoding: identity;v8 在
 	// api.anthropic.com 上按真实客户端协商(application/json + gzip, deflate, br, zstd)。
 	rcliDivergenceStreamTransport = "stream-transport-negotiation"
-	// cch 摘要算法不同:生产对整个 body(cch 置零)做 xxHash64;v8 按 Claude Code 2.1.220
-	// 规范化输入(剔除 model 值/max_tokens/fallbacks 等)再 xxHash64。body 其余字节相同,
-	// 且 v8 的 cch 必须与 v8 自身签名器一致。
+	// cch 摘要不同:生产 xxHash64 种子 0x6E52736AC806831E、对整个 body(cch 置零)求值;v8
+	// 种子 0x4D659218E32A3268、按 Claude Code 2.1.220 规范化输入(剔除 model 值/max_tokens/
+	// fallbacks 等)。system 行除 cch 外逐字相同,且 v8 的 cch 必须与 v8 自身签名器一致。
 	rcliDivergenceCCHAlgorithm = "cch-digest-algorithm"
-	// 非流式 Execute:v8 显式写入 "stream":false(生产不写),其余字节除 cch 外相同。
-	rcliDivergenceExecuteStreamFalse = "execute-body-stream-false"
+	// body 行:生产 ensureClaudeThinkingDisplay 给 thinking 补 "display":"summarized",v8 对确认
+	// 原生客户端不补;非流式 Execute 另有 v8 显式 "stream":false(生产不写)。去掉这两处与
+	// cch 后逐字相同。
+	rcliDivergenceNativeBodyShape = "confirmed-native-body-thinking-display"
+	// count_tokens body 行:除 cch(同上 cch-digest-algorithm 原因)外逐字相同;无 UA 的 API
+	// 客户端另有 v8 默认 MCP 工具别名(prepareClaudeOAuthToolNamesForUpstream 对非内置工具名
+	// 生成 mcp__<server>__<tool>),生产只做 bash->Bash 等固定改名。两者都是 v8 Messages 路径
+	// 的既有行为,count_tokens 与之保持一致。
+	rcliDivergenceCountBodyCCHOrAlias = "count-body-cch-or-mcp-alias"
 
 	rcliProdFloorUnionBetas = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,redact-thinking-2026-02-12,effort-2025-11-24"
 )
@@ -453,18 +473,36 @@ func classifyRCLIDivergence(key, prod, v8 string, prodLines, v8Lines map[string]
 		if rcliCCHDigits.ReplaceAllString(prod, "cch=?;") == rcliCCHDigits.ReplaceAllString(v8, "cch=?;") {
 			return rcliDivergenceCCHAlgorithm, ""
 		}
+	case field == "body" && endpoint == "count":
+		signed, err := signAnthropicMessagesBody([]byte(v8))
+		if err != nil || string(signed) != v8 {
+			return "", "v8 count cch is not self-consistent with the v8 signer"
+		}
+		prodNorm := rcliCCHDigits.ReplaceAllString(prod, "cch=?;")
+		v8Norm := rcliCCHDigits.ReplaceAllString(v8, "cch=?;")
+		if prodNorm == v8Norm {
+			return rcliDivergenceCountBodyCCHOrAlias, ""
+		}
+		if strings.Contains(caseKey, "client=no-ua/") && strings.Count(v8Norm, `"name":"mcp__`) == 1 &&
+			strings.Replace(v8Norm, `"name":"mcp__select_sight__term_Bash"`, `"name":"Bash"`, 1) == prodNorm {
+			return rcliDivergenceCountBodyCCHOrAlias, ""
+		}
 	case field == "body":
 		signed, err := signAnthropicMessagesBody([]byte(v8))
 		if err != nil || string(signed) != v8 {
 			return "", "v8 cch is not self-consistent with the v8 signer"
 		}
-		prodNorm := rcliCCHDigits.ReplaceAllString(prod, "cch=?;")
-		v8Norm := rcliCCHDigits.ReplaceAllString(v8, "cch=?;")
-		if prodNorm == v8Norm {
-			return rcliDivergenceCCHAlgorithm, ""
+		const prodDisplay = `"thinking":{"type":"enabled","budget_tokens":31999,"display":"summarized"}`
+		if strings.Count(prod, prodDisplay) != 1 {
+			return "", "production body lacks the summarized thinking display"
 		}
-		if endpoint == "execute" && strings.HasSuffix(prodNorm, "}") && v8Norm == strings.TrimSuffix(prodNorm, "}")+`,"stream":false}` {
-			return rcliDivergenceExecuteStreamFalse, ""
+		prodNorm := rcliCCHDigits.ReplaceAllString(strings.Replace(prod, prodDisplay, `"thinking":{"type":"enabled","budget_tokens":31999}`, 1), "cch=?;")
+		v8Norm := rcliCCHDigits.ReplaceAllString(v8, "cch=?;")
+		if endpoint == "execute" && strings.HasSuffix(prodNorm, "}") {
+			prodNorm = strings.TrimSuffix(prodNorm, "}") + `,"stream":false}`
+		}
+		if prodNorm == v8Norm {
+			return rcliDivergenceNativeBodyShape, ""
 		}
 	}
 	return "", "unclassified difference"
@@ -591,8 +629,21 @@ func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
 	rcliCompareWithGolden(t, got, func(line string) bool { return !strings.Contains(line, "/count|") }, map[string]int{
 		rcliDivergenceNativeBetaPassthrough: 96,
 		rcliDivergenceStreamTransport:       16,
-		rcliDivergenceCCHAlgorithm:          24,
-		rcliDivergenceExecuteStreamFalse:    8,
+		rcliDivergenceCCHAlgorithm:          16,
+		rcliDivergenceNativeBodyShape:       16,
 	})
 	rcliAssertVersionIndependent(t, got)
+}
+
+// TestClaudeCountTokensOutboundParityWithProductionC6C3D3AB1 (item 2):OAuth 农场号与
+// 非农场号在 api.anthropic.com 上的 count_tokens 出站,对真实 claude-cli 2.1.252 入站与无 UA
+// 的 API 客户端入站:请求头全部名字与值、Anthropic-Beta 逐项与顺序、header 名集合、
+// metadata(两边都无)、cc_version、system 块(除 cch)必须与生产 c6c3d3ab1 逐字节一致;
+// 只放行 cch 摘要与无 UA 客户端的 v8 MCP 工具别名两类,行数锁定。
+func TestClaudeCountTokensOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
+	got := collectRCLIParityLines(t, rcliItem2Cases())
+	rcliCompareWithGolden(t, got, func(line string) bool { return strings.Contains(line, "/count|") }, map[string]int{
+		rcliDivergenceCCHAlgorithm:        4,
+		rcliDivergenceCountBodyCCHOrAlias: 4,
+	})
 }
