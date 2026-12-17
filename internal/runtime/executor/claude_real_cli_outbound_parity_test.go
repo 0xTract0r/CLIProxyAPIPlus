@@ -38,6 +38,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -524,11 +525,21 @@ const (
 	// 原生客户端不补;非流式 Execute 另有 v8 显式 "stream":false(生产不写)。去掉这两处与
 	// cch 后逐字相同。
 	rcliDivergenceNativeBodyShape = "confirmed-native-body-thinking-display"
-	// count_tokens body 行:除 cch(同上 cch-digest-algorithm 原因)外逐字相同;无 UA 的 API
-	// 客户端另有 v8 默认 MCP 工具别名(prepareClaudeOAuthToolNamesForUpstream 对非内置工具名
-	// 生成 mcp__<server>__<tool>),生产只做 bash->Bash 等固定改名。两者都是 v8 Messages 路径
-	// 的既有行为,count_tokens 与之保持一致。
-	rcliDivergenceCountBodyCCHOrAlias = "count-body-cch-or-mcp-alias"
+	// count_tokens 采用真机形状(用户定:谁更像真机用谁)。生产 c6c3d3ab1 的 OAuth count_tokens
+	// 带 billing+身份+静态 system 三块(含 cch)、X-Stainless-Timeout: 600、7 项 floor 并集 beta;
+	// 真实 Claude Code 2.1.319 第一方 count_tokens(28/28 条)body 只有 {model,messages,tools}、
+	// 无 system、无 X-Stainless-Timeout,beta 为 rcliRealCLICountTokensBetas 的 5 项,会话头与
+	// 同会话 /v1/messages 相同。证据:umbrella
+	// .ai/private/realcli-capture/captures/A/sink/(events.jsonl + bodies/,全部假内容),
+	// 报告 .ai/private/realcli-capture/comparison.md §2「count_tokens 请求头」、§3、§11。
+	// 放行条件逐项见 rcliCountTokensRealCLIShapeCase;无 UA 客户端的 body 另允许 v8 既有的
+	// 默认 MCP 工具别名(prepareClaudeOAuthToolNamesForUpstream 生成 mcp__<server>__<tool>,
+	// 生产只做 bash->Bash 等固定改名;与 v8 Messages 路径一致),且必须恰好一处。
+	rcliDivergenceCountTokensRealCLIShape = "count-tokens-real-cli-shape"
+	// 真实 Claude Code 2.1.319 第一方 count_tokens 的 Anthropic-Beta(抓包 28/28 条逐字相同)。
+	rcliRealCLICountTokensBetas = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,token-counting-2024-11-01"
+	// rcliInboundHeaders(countTokens=true) 的客户端入站 count_tokens beta。
+	rcliInboundCountTokensBetas = "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,token-counting-2024-11-01"
 
 	// Haiku helper 的 beta:v8 对确认的原生 helper 逐字透传其 beta(实测 helper 序列,不含
 	// claude-code-20250219);生产把 7 项固定 floor 前置后与客户端 beta 做并集。
@@ -616,12 +627,90 @@ func classifyRCLIHelperDivergence(caseKey, field, endpoint, prod, v8 string, pro
 	return "", "unclassified helper difference"
 }
 
+// rcliCountTokensRealCLIShapeCase 对一个 count_tokens 用例整体核对真机形状;返回空串表示
+// 满足,否则为不满足的原因。四项必须同时成立:
+//  1. v8 body == 生产 body 删除 system 字段(无 UA 客户端另允许恰好一处 v8 默认 MCP 别名);
+//  2. v8 beta == 客户端入站 beta 加 oauth(withClaudeOAuthCredentialBetas(inbound, false),
+//     count_tokens 不加 extended-cache-ttl;无 UA 客户端无入站 beta,取 v8 的实测基线
+//     claudeCountTokensBetasForCredential(true)),且等于真机 5 项;生产仍是 floor 并集;
+//  3. v8 没有 x-stainless-timeout,header 名集合恰好比生产只少这一项;
+//  4. v8 的 cc_version 与 system 行都为空(body 无 system)。
+func rcliCountTokensRealCLIShapeCase(caseKey string, prodLines, v8Lines map[string]string) string {
+	noUA := strings.Contains(caseKey, "client=no-ua/")
+	prodBody, v8Body := prodLines[caseKey+"|body"], v8Lines[caseKey+"|body"]
+	if !gjson.Get(prodBody, "system").Exists() {
+		return "production count body has no system to strip"
+	}
+	stripped, err := sjson.Delete(prodBody, "system")
+	if err != nil {
+		return "strip production system: " + err.Error()
+	}
+	const v8Alias, prodName = `"name":"mcp__select_sight__term_Bash"`, `"name":"Bash"`
+	if noUA && strings.Count(v8Body, v8Alias) == 1 {
+		v8Body = strings.Replace(v8Body, v8Alias, prodName, 1)
+	}
+	if v8Body != stripped {
+		return "v8 count body is not the production body without system"
+	}
+	inbound := rcliInboundCountTokensBetas
+	wantV8Beta := withClaudeOAuthCredentialBetas(inbound, false)
+	if noUA {
+		inbound = ""
+		wantV8Beta = claudeCountTokensBetasForCredential(true)
+	}
+	if prodLines[caseKey+"|h:anthropic-beta"] != rcliProdFloorUnion(inbound) {
+		return "production count beta is not the floor union of the client betas"
+	}
+	if v8Beta := v8Lines[caseKey+"|h:anthropic-beta"]; v8Beta != wantV8Beta || v8Beta != rcliRealCLICountTokensBetas {
+		return "v8 count beta is not the client betas plus oauth (real-cli 5-beta shape)"
+	}
+	if _, ok := v8Lines[caseKey+"|h:x-stainless-timeout"]; ok {
+		return "v8 count still sends x-stainless-timeout"
+	}
+	var wantNames []string
+	for _, name := range strings.Split(prodLines[caseKey+"|header-names"], ",") {
+		if name != "x-stainless-timeout" {
+			wantNames = append(wantNames, name)
+		}
+	}
+	if v8Lines[caseKey+"|header-names"] != strings.Join(wantNames, ",") {
+		return "v8 count header names are not production minus x-stainless-timeout"
+	}
+	if v8Lines[caseKey+"|cc_version"] != "" || v8Lines[caseKey+"|system"] != "" {
+		return "v8 count still carries a system / cc_version"
+	}
+	return ""
+}
+
+// classifyRCLICountDivergence:count_tokens 用例只放行 rcliDivergenceCountTokensRealCLIShape
+// 涉及的字段(beta、x-stainless-timeout、header 名集合、cc_version、system、body),且该用例
+// 必须整体满足真机形状;会话、UA、X-Stainless-*、metadata 等其余字段必须逐字相等。
+func classifyRCLICountDivergence(key, caseKey, field, prod string, prodLines, v8Lines map[string]string) (string, string) {
+	if reason := rcliCountTokensRealCLIShapeCase(caseKey, prodLines, v8Lines); reason != "" {
+		return "", reason
+	}
+	switch {
+	case field == "h:anthropic-beta" || strings.HasPrefix(field, "beta["):
+		return rcliDivergenceCountTokensRealCLIShape, ""
+	case field == "h:x-stainless-timeout":
+		if _, ok := v8Lines[key]; !ok && prod == "600" {
+			return rcliDivergenceCountTokensRealCLIShape, ""
+		}
+	case field == "header-names", field == "cc_version", field == "system", field == "body":
+		return rcliDivergenceCountTokensRealCLIShape, ""
+	}
+	return "", "unclassified count_tokens difference"
+}
+
 func classifyRCLIDivergence(key, prod, v8 string, prodLines, v8Lines map[string]string) (string, string) {
 	caseKey := key[:strings.LastIndex(key, "|")]
 	field := key[strings.LastIndex(key, "|")+1:]
 	endpoint := caseKey[strings.LastIndex(caseKey, "/")+1:]
 	if strings.Contains(caseKey, "/helper-") {
 		return classifyRCLIHelperDivergence(caseKey, field, endpoint, prod, v8, prodLines, v8Lines)
+	}
+	if endpoint == "count" {
+		return classifyRCLICountDivergence(key, caseKey, field, prod, prodLines, v8Lines)
 	}
 	switch {
 	case field == "h:anthropic-beta" || strings.HasPrefix(field, "beta["):
@@ -643,20 +732,6 @@ func classifyRCLIDivergence(key, prod, v8 string, prodLines, v8Lines map[string]
 	case field == "system":
 		if rcliCCHDigits.ReplaceAllString(prod, "cch=?;") == rcliCCHDigits.ReplaceAllString(v8, "cch=?;") {
 			return rcliDivergenceCCHAlgorithm, ""
-		}
-	case field == "body" && endpoint == "count":
-		signed, err := signAnthropicMessagesBody([]byte(v8))
-		if err != nil || string(signed) != v8 {
-			return "", "v8 count cch is not self-consistent with the v8 signer"
-		}
-		prodNorm := rcliCCHDigits.ReplaceAllString(prod, "cch=?;")
-		v8Norm := rcliCCHDigits.ReplaceAllString(v8, "cch=?;")
-		if prodNorm == v8Norm {
-			return rcliDivergenceCountBodyCCHOrAlias, ""
-		}
-		if strings.Contains(caseKey, "client=no-ua/") && strings.Count(v8Norm, `"name":"mcp__`) == 1 &&
-			strings.Replace(v8Norm, `"name":"mcp__select_sight__term_Bash"`, `"name":"Bash"`, 1) == prodNorm {
-			return rcliDivergenceCountBodyCCHOrAlias, ""
 		}
 	case field == "body":
 		signed, err := signAnthropicMessagesBody([]byte(v8))
@@ -703,11 +778,12 @@ func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string)
 	}
 	prodLines, v8Lines := rcliLineMap(want), rcliLineMap(got)
 	// 行键数不同只允许来自 beta 项数不同(多出/缺少的 beta[NN] 行在下面逐条按已登记
-	// beta 类核对);其余任何键缺失或多出都在下面单独报错。
+	// beta 类核对),以及 count_tokens 真机形状缺少的 h:x-stainless-timeout 行(下面逐条按
+	// rcliDivergenceCountTokensRealCLIShape 核对);其余任何键缺失或多出都在下面单独报错。
 	nonBetaCount := func(lines map[string]string) int {
 		n := 0
 		for key := range lines {
-			if !strings.HasPrefix(key[strings.LastIndex(key, "|")+1:], "beta[") {
+			if !strings.HasPrefix(key[strings.LastIndex(key, "|")+1:], "beta[") && !strings.HasSuffix(key, "/count|h:x-stainless-timeout") {
 				n++
 			}
 		}
@@ -730,6 +806,15 @@ func rcliCompareWithGolden(t *testing.T, got []string, prefixFilter func(string)
 			if class, okBeta := rcliBetaIndexLineClass(key, prodLines, v8Lines); okBeta {
 				divergences[class]++
 				continue
+			}
+			if strings.HasSuffix(key, "/count|h:x-stainless-timeout") {
+				if class, reason := classifyRCLIDivergence(key, prod, "", prodLines, v8Lines); class != "" {
+					divergences[class]++
+					continue
+				} else {
+					t.Errorf("v8 is missing production line (%s) %s", reason, rcliTruncate(key+" "+prod))
+					continue
+				}
 			}
 			t.Errorf("v8 is missing production line %s", rcliTruncate(key+" "+prod))
 			continue
@@ -848,14 +933,57 @@ func TestClaudeRealCLIOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
 // TestClaudeCountTokensOutboundParityWithProductionC6C3D3AB1 (item 2):OAuth 农场号与
 // 非农场号在 api.anthropic.com 上的 count_tokens 出站,对真实 claude-cli 2.1.252 入站与无 UA
 // 的 API 客户端入站:请求头全部名字与值、Anthropic-Beta 逐项与顺序、header 名集合、
-// metadata(两边都无)、cc_version、system 块(除 cch)必须与生产 c6c3d3ab1 逐字节一致;
-// 只放行 cch 摘要与无 UA 客户端的 v8 MCP 工具别名两类,行数锁定。
+// metadata(两边都无)、会话头、UA、X-Stainless-* 必须与生产 c6c3d3ab1 逐字节一致;
+// beta / X-Stainless-Timeout / header 名集合 / cc_version / system / body 只按
+// rcliDivergenceCountTokensRealCLIShape(真机形状,用户定:谁更像真机用谁)整体放行,行数锁定。
 func TestClaudeCountTokensOutboundParityWithProductionC6C3D3AB1(t *testing.T) {
 	got := collectRCLIParityLines(t, rcliItem2Cases())
+	// 42 行 = 4 用例 x 6 字段(h:anthropic-beta、h:x-stainless-timeout、header-names、
+	// cc_version、system、body)+ beta[NN] 行(2.1.252 生产 8 项 vs v8 5 项:03/04 不同 +
+	// 05-07 缺失 = 5 行 x 2;无 UA 生产 7 项 vs v8 5 项:4 行 x 2)。
 	rcliCompareWithGolden(t, got, func(line string) bool { return strings.Contains(line, "/count|") }, map[string]int{
-		rcliDivergenceCCHAlgorithm:        4,
-		rcliDivergenceCountBodyCCHOrAlias: 4,
+		rcliDivergenceCountTokensRealCLIShape: 42,
 	})
+}
+
+// TestRCLICountTokensRealCLIShapeClassifierIsStrict:真机形状类只在四项条件同时成立时放行;
+// 任一条件被破坏(body 带回 system、仍发 timeout、beta 多一项、多一个 header 名)都必须
+// 让该用例的全部差异行变成未登记。
+func TestRCLICountTokensRealCLIShapeClassifierIsStrict(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", rcliGoldenFile))
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	var want []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "RCLI|") && strings.Contains(line, "/count|") {
+			want = append(want, line)
+		}
+	}
+	prodLines := rcliLineMap(want)
+	base := rcliLineMap(collectRCLIParityLines(t, rcliItem2Cases()))
+	for _, caseKey := range []string{"RCLI|client=2.1.252/farm/count", "RCLI|client=no-ua/nonfarm/count"} {
+		if reason := rcliCountTokensRealCLIShapeCase(caseKey, prodLines, base); reason != "" {
+			t.Fatalf("%s: current v8 shape rejected: %s", caseKey, reason)
+		}
+		mutations := map[string]func(m map[string]string){
+			"body keeps system": func(m map[string]string) { m[caseKey+"|body"] = prodLines[caseKey+"|body"] },
+			"sends timeout":     func(m map[string]string) { m[caseKey+"|h:x-stainless-timeout"] = "600" },
+			"extra beta":        func(m map[string]string) { m[caseKey+"|h:anthropic-beta"] += ",prompt-caching-scope-2026-01-05" },
+			"extra header":      func(m map[string]string) { m[caseKey+"|header-names"] += ",x-extra" },
+			"cc_version kept":   func(m map[string]string) { m[caseKey+"|cc_version"] = prodLines[caseKey+"|cc_version"] },
+		}
+		for name, mutate := range mutations {
+			v8Lines := make(map[string]string, len(base))
+			for k, v := range base {
+				v8Lines[k] = v
+			}
+			mutate(v8Lines)
+			if class, _ := classifyRCLIDivergence(caseKey+"|body", prodLines[caseKey+"|body"], v8Lines[caseKey+"|body"], prodLines, v8Lines); class != "" {
+				t.Errorf("%s / %s: classified as %s, want unregistered", caseKey, name, class)
+			}
+		}
+	}
 }
 
 // TestClaudeRealCLIHelperOutboundParityWithProductionC6C3D3AB1:真实 claude-cli 2.1.252 /

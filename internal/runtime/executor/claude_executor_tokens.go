@@ -214,16 +214,6 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 	}
 	_ = e.stripForeignClaudeAdvisorBlocksDoc(ctx, auth, apiKey, doc)
 
-	// fork(anticorr) count_tokens parity with production c6c3d3ab1: a real Claude OAuth
-	// account on api.anthropic.com sends count_tokens with the SAME system blocks
-	// (billing header + CLI identity + static prompt, CCH-signed) and the SAME header
-	// set (beta floor union, X-Stainless-Timeout) as its inference requests, as
-	// production does. Upstream a2933c773's separate "measured 2.1.220" count_tokens
-	// profile (4 betas, no timeout, system stripped) is not applied there; the rest of
-	// the v8 count_tokens body pipeline below is unchanged. See
-	// claude_executor_tokens_prod_shape.go.
-	prodCountTokensShape := claudeCountTokensUsesProdShape(apiKey, baseURL)
-
 	// MERGE-REVIEW: fork=count_tokens C1 cch signing (checkSystemInstructionsWithSigningMode cch=00000 placeholder + signAnthropicMessagesBody xxHash64 backfill, so count_tokens cch == messages cch for the same OAuth account/logical request).
 	// upstream count_tokens Doc path below does NOT re-sign the billing-header cch. Verify messages-vs-count_tokens cch parity against docs/fingerprint before prod (cross-endpoint OAuth fingerprint tell).
 	directAnthropic := isAnthropicUpstreamBase(baseURL)
@@ -285,19 +275,7 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 	// to the measured one: Claude Code 2.1.220 count_tokens carries exactly model,
 	// messages and tools, never a system block.
 	alignCLICountTokensShape := fp.ProfileClaudeCodeCLI
-	if prodCountTokensShape {
-		// fork(anticorr) count_tokens parity with production c6c3d3ab1: production keeps
-		// the caller's metadata (and context_management/diagnostics) on count_tokens and
-		// only swaps an EXISTING metadata.user_id.device_id to the same per-account
-		// value Execute uses (InjectAccountDeviceIDWithOptions(..., false): never
-		// fabricates a user_id the caller did not send). Upstream a2933c773 deleted
-		// metadata outright; that is not what production's OAuth accounts send.
-		countTokensAuthDir := ""
-		if e.cfg != nil {
-			countTokensAuthDir = e.cfg.AuthDir
-		}
-		_ = helps.InjectAccountDeviceIDDoc(doc, countTokensAuthDir, auth, apiKey, false)
-	} else if directAnthropic || alignCLICountTokensShape {
+	if directAnthropic || alignCLICountTokensShape {
 		_ = doc.Delete("metadata")
 		_ = doc.Delete("context_management")
 		_ = doc.Delete("diagnostics")
@@ -346,7 +324,7 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 		}
 		_ = helps.InjectAccountDeviceIDDoc(doc, countTokensAuthDir, auth, apiKey, false)
 	}
-	if alignCLICountTokensShape && !prodCountTokensShape {
+	if alignCLICountTokensShape {
 		stripClaudeCodeAttributionSystemDoc(doc)
 	}
 	stripPromptCacheOptionsDoc(doc)
@@ -358,42 +336,17 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *cliproxy
 	helps.FinalizePayloadDoc(ctx, doc)
 	// Convert final configured betas to headers without changing business semantics.
 	extraBetas, _ := extractAndRemoveBetasDoc(doc)
-	if prodCountTokensShape {
-		body = doc.Bytes()
-		if errMidSystem := validateClaudeMidSystemMessageModel(body, confirmedClaudeCode, directAnthropic); errMidSystem != nil {
-			return cliproxyexecutor.Response{}, errMidSystem
-		}
-		// Production installs the CLI system blocks after the caller system prompt has
-		// been handled, then signs the final body (cch placeholder -> xxHash64).
-		body = applyClaudeCountTokensSystemProd(ctx, e.cfg, auth, apiKey, baseModel, body)
-		signed, errSign := signAnthropicMessagesBody(body)
-		if errSign != nil {
-			return cliproxyexecutor.Response{}, fmt.Errorf("sign Claude CCH: %w", errSign)
-		}
-		return e.sendClaudeCountTokensUpstream(ctx, auth, apiKey, url, responseFormat, to, signed, func(r *http.Request) error {
-			applyClaudeCountTokensHeadersProd(r, auth, apiKey, extraBetas, e.cfg, confirmedClaudeCode)
-			return nil
-		})
-	}
 	// Claude Code 2.1.220's beta.messages.countTokens() always appends this beta.
 	extraBetas = append(extraBetas, claudeTokenCountingBeta)
 	body = doc.Bytes()
 	if errMidSystem := validateClaudeMidSystemMessageModel(body, confirmedClaudeCode, directAnthropic); errMidSystem != nil {
 		return cliproxyexecutor.Response{}, errMidSystem
 	}
-	return e.sendClaudeCountTokensUpstream(ctx, auth, apiKey, url, responseFormat, to, body, func(r *http.Request) error {
-		return applyClaudeHeaders(r, auth, apiKey, false, extraBetas, body, e.cfg, incomingHeaders, confirmedClaudeCode && !cloaked, claudeSessionID)
-	})
-}
-
-// sendClaudeCountTokensUpstream sends one count_tokens request with the headers set
-// by applyHeaders; it is shared by the production-shaped OAuth path and the v8 path.
-func (e *ClaudeExecutor) sendClaudeCountTokensUpstream(ctx context.Context, auth *cliproxyauth.Auth, apiKey, url string, responseFormat, to sdktranslator.Format, body []byte, applyHeaders func(*http.Request) error) (cliproxyexecutor.Response, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
-	if errHeaders := applyHeaders(httpReq); errHeaders != nil {
+	if errHeaders := applyClaudeHeaders(httpReq, auth, apiKey, false, extraBetas, body, e.cfg, incomingHeaders, confirmedClaudeCode && !cloaked, claudeSessionID); errHeaders != nil {
 		return cliproxyexecutor.Response{}, errHeaders
 	}
 	// fork(anticorr): claude 版本高水位持久化（真实 serving count_tokens 路径）——单调抬升幂等写盘。

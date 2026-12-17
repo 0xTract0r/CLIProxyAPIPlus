@@ -3171,24 +3171,13 @@ func TestClaudeExecutor_CountTokensCloakMatchesMeasuredDirectAnthropicShape(t *t
 	if errCount != nil {
 		t.Fatalf("countTokensUpstream() error = %v", errCount)
 	}
-	// fork(anticorr) count_tokens parity with production c6c3d3ab1: an OAuth account on
-	// api.anthropic.com sends count_tokens with the same system blocks as its inference
-	// requests (billing header + CLI identity + static prompt) and keeps the caller's
-	// metadata (device_id swapped to the per-account value) like production; the
-	// upstream a2933c773 "measured 2.1.220" stripped shape was replaced. Body-lifted
-	// betas still never reach the body, and the OAuth MCP tool alias is unchanged.
-	system := ojson.GetBytes(upstreamBody, "system")
-	if !system.IsArray() || len(system.Array()) != 3 ||
-		!strings.HasPrefix(system.Get("0.text").String(), "x-anthropic-billing-header: cc_version=") ||
-		system.Get("1.text").String() != claudeCodeCLIIdentity {
-		t.Fatalf("cloaked direct count system = %s, want production billing+identity+static blocks", system.Raw)
+	if got := ojson.GetBytes(upstreamBody, "system"); got.Exists() {
+		t.Fatalf("cloaked direct count system = %s, want absent", got.Raw)
 	}
-	if got := ojson.GetBytes(upstreamBody, "betas"); got.Exists() {
-		t.Fatalf("cloaked direct count betas = %s, want absent", got.Raw)
-	}
-	userID := ojson.GetBytes(upstreamBody, "metadata.user_id").String()
-	if !ojson.Get(userID, "device_id").Exists() {
-		t.Fatalf("cloaked direct count metadata.user_id = %q, want the caller user_id with the account device_id (production)", userID)
+	for _, field := range []string{"metadata", "context_management", "diagnostics", "betas"} {
+		if got := ojson.GetBytes(upstreamBody, field); got.Exists() {
+			t.Fatalf("cloaked direct count %s = %s, want absent", field, got.Raw)
+		}
 	}
 	if got := ojson.GetBytes(upstreamBody, "tools.0.name").String(); !helps.IsClaudeMCPToolName(got) {
 		t.Fatalf("cloaked direct count tool = %q, want OAuth MCP alias", got)
@@ -3245,10 +3234,9 @@ func TestClaudeExecutor_CountTokensCloakRelocatesCallerSystemAndObfuscates(t *te
 				t.Fatalf("countTokensUpstream() error = %v", errCount)
 			}
 
-			// fork(anticorr) production c6c3d3ab1 parity: the system slot carries only the
-			// Claude Code billing/identity/static blocks, never the caller's prompt.
-			if got := ojson.GetBytes(upstreamBody, "system"); !strings.HasPrefix(got.Get("0.text").String(), "x-anthropic-billing-header: cc_version=") || strings.Contains(got.Raw, "orchestrator rules") {
-				t.Fatalf("cloaked count system = %s, want production CLI blocks without the caller prompt", got.Raw)
+			// Claude Code's count_tokens never carries a system field.
+			if got := ojson.GetBytes(upstreamBody, "system"); got.Exists() {
+				t.Fatalf("cloaked count system = %s, want absent", got.Raw)
 			}
 			// The caller's system prompt must still be counted, relocated into messages.
 			// Compare decoded text so JSON escaping does not affect the assertions.
@@ -3315,10 +3303,8 @@ func TestClaudeExecutor_CountTokensCloakStrictModeDropsCallerSystem(t *testing.T
 	if errCount != nil {
 		t.Fatalf("countTokensUpstream() error = %v", errCount)
 	}
-	// fork(anticorr) production c6c3d3ab1 parity: strict mode still installs only the
-	// Claude Code system blocks; the caller prompt must not appear anywhere.
-	if got := ojson.GetBytes(upstreamBody, "system"); !strings.HasPrefix(got.Get("0.text").String(), "x-anthropic-billing-header: cc_version=") {
-		t.Fatalf("strict cloaked count system = %s, want production CLI blocks", got.Raw)
+	if got := ojson.GetBytes(upstreamBody, "system"); got.Exists() {
+		t.Fatalf("strict cloaked count system = %s, want absent", got.Raw)
 	}
 	if strings.Contains(string(upstreamBody), "secret directive") {
 		t.Fatalf("strict mode must not forward the caller system prompt: %s", upstreamBody)
@@ -3326,10 +3312,6 @@ func TestClaudeExecutor_CountTokensCloakStrictModeDropsCallerSystem(t *testing.T
 }
 
 func TestClaudeExecutor_CountTokensConfirmedNativePreservesMeasuredOAuthBody(t *testing.T) {
-	// The billing cc_version follows the process-wide device high-water (production
-	// resolveClaudeBillingVersion), so isolate it from earlier tests.
-	resetClaudeDeviceProfileCache()
-	t.Cleanup(resetClaudeDeviceProfileCache)
 	var upstreamBody []byte
 	var upstreamHeaders http.Header
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -3351,11 +3333,7 @@ func TestClaudeExecutor_CountTokensConfirmedNativePreservesMeasuredOAuthBody(t *
 	auth := &cliproxyauth.Auth{ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-ant-oat-native-count-shape"}}
 	payload := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":[{"type":"text","text":"x"}]}],"tools":[]}`)
 	incomingBetas := "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,token-counting-2024-11-01"
-	// fork(anticorr) count_tokens parity with production c6c3d3ab1: production
-	// applyClaudeHeaders unions its 7-beta floor with the client's count betas and
-	// always sends X-Stainless-Timeout; the upstream a2933c773 4-beta/no-timeout
-	// passthrough was replaced.
-	wantBetas := "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,token-counting-2024-11-01"
+	wantBetas := "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,token-counting-2024-11-01"
 	_, errCount := executor.countTokensUpstream(ctx, auth, cliproxyexecutor.Request{Model: "claude-opus-5", Payload: payload}, cliproxyexecutor.Options{
 		SourceFormat: sdktranslator.FormatClaude,
 		Headers: http.Header{
@@ -3367,17 +3345,10 @@ func TestClaudeExecutor_CountTokensConfirmedNativePreservesMeasuredOAuthBody(t *
 	if errCount != nil {
 		t.Fatalf("countTokensUpstream() error = %v", errCount)
 	}
-	// The native messages/tools stay untouched; production installs its billing and
-	// identity system blocks (the native count body carried none).
-	for _, field := range []string{"model", "messages", "tools"} {
-		if got, want := ojson.GetBytes(upstreamBody, field).Raw, ojson.GetBytes(payload, field).Raw; got != want {
-			t.Fatalf("confirmed native count %s changed\n got: %s\nwant: %s", field, got, want)
-		}
+	if !bytes.Equal(upstreamBody, payload) {
+		t.Fatalf("confirmed native count body changed\n got: %s\nwant: %s", upstreamBody, payload)
 	}
-	if got := billingVersionFromBody(t, upstreamBody); got != "2.1.321" {
-		t.Fatalf("confirmed native count billing cc_version = %q, want the client 2.1.321", got)
-	}
-	for _, field := range []string{"metadata", "context_management", "betas"} {
+	for _, field := range []string{"system", "metadata", "context_management", "betas"} {
 		if got := ojson.GetBytes(upstreamBody, field); got.Exists() {
 			t.Fatalf("confirmed native count body %s = %s, want absent", field, got.Raw)
 		}
@@ -3385,8 +3356,8 @@ func TestClaudeExecutor_CountTokensConfirmedNativePreservesMeasuredOAuthBody(t *
 	if got := strings.Join(upstreamHeaders["anthropic-beta"], ","); got != wantBetas {
 		t.Fatalf("confirmed native count beta = %q, want %q", got, wantBetas)
 	}
-	if got := upstreamHeaders.Get("X-Stainless-Timeout"); got != "600" {
-		t.Fatalf("confirmed native count timeout = %q, want 600 (production)", got)
+	if got := upstreamHeaders.Get("X-Stainless-Timeout"); got != "" {
+		t.Fatalf("confirmed native count timeout = %q, want absent", got)
 	}
 }
 
@@ -4769,13 +4740,8 @@ func TestClaudeExecutorCountTokens_StabilizesUserAgentWithoutBillingSystemBlock(
 	if captured.userAgent != "claude-cli/2.1.82 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want stabilized incoming version", captured.userAgent)
 	}
-	// fork(anticorr) count_tokens parity with production c6c3d3ab1: an OAuth account's
-	// count_tokens carries the same billing header as its inference requests, with
-	// cc_version == the stabilized UA (production
-	// TestClaudeExecutorCountTokens_AlignsBillingVersionWithStabilizedUserAgent). The
-	// upstream a2933c773 "no system on count" assertion was replaced.
-	if got := billingVersionFromBody(t, captured.body); got != "2.1.82" {
-		t.Fatalf("billing cc_version = %q, want %q (== stabilized UA, as production)", got, "2.1.82")
+	if got := ojson.GetBytes(captured.body, "system"); got.Exists() {
+		t.Fatalf("count_tokens system = %s, want absent (measured Claude Code shape, no CPA billing header on count)", got.Raw)
 	}
 }
 
@@ -4849,16 +4815,15 @@ func TestClaudeExecutorCountTokens_DropsCallerBillingHeaderFromMeasuredSystemSha
 	if captured.userAgent != "claude-cli/2.1.85 (external, cli)" {
 		t.Fatalf("User-Agent = %q, want stabilized incoming version", captured.userAgent)
 	}
-	// fork(anticorr) count_tokens parity with production c6c3d3ab1: the caller's stale
-	// billing header is rewritten to cc_version == the stabilized UA (production
-	// TestClaudeExecutorCountTokens_RewritesStaleBillingVersionToStabilizedUserAgent), so
-	// the stale 2.1.63 version can never reach Anthropic. Replaces the upstream a2933c773
-	// "no system on count" assertion; the anti-spoof check on the stale version stays.
-	if got := billingVersionFromBody(t, captured.body); got != "2.1.85" {
-		t.Fatalf("billing cc_version = %q, want %q (== stabilized UA, as production)", got, "2.1.85")
+	// Measured Claude Code shape: no top-level system field.
+	if got := ojson.GetBytes(captured.body, "system"); got.Exists() {
+		t.Fatalf("count_tokens system = %s, want absent (measured Claude Code shape)", got.Raw)
 	}
-	if body := string(captured.body); strings.Contains(body, "cc_version=2.1.63") {
-		t.Fatalf("caller-planted stale billing version leaked to count_tokens upstream: %s", body)
+	// Anti-spoof: the caller-planted billing header (cc_version=2.1.63.abc) must not reach
+	// Anthropic on the count_tokens wire at all — neither as a top-level header nor
+	// anywhere in the forwarded body.
+	if body := string(captured.body); strings.Contains(body, "cc_version=2.1.63") || strings.Contains(body, "x-anthropic-billing-header:") {
+		t.Fatalf("caller-planted billing header leaked to count_tokens upstream: %s", body)
 	}
 }
 
