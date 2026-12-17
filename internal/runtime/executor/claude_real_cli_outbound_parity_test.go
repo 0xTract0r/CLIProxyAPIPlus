@@ -502,6 +502,77 @@ func rcliItem1Cases() []rcliCase {
 	return rcliCases([]string{"execute", "stream"}, []string{"2.1.252", "2.1.260", "2.1.319", "2.1.321"})
 }
 
+func rcliHeaderSession(c rcliCapture) string {
+	for k, vs := range c.Header {
+		if strings.EqualFold(k, "X-Claude-Code-Session-Id") && len(vs) > 0 {
+			return vs[0]
+		}
+	}
+	return ""
+}
+
+func rcliBodySession(c rcliCapture) string {
+	raw := gjson.GetBytes(c.Body, "metadata.user_id").String()
+	if raw == "" || !gjson.Valid(raw) {
+		return ""
+	}
+	return gjson.Get(raw, "session_id").String()
+}
+
+// TestClaudeRealCLICountTokensSessionMatchesMessages:同一账号、同一会话(同一入站会话头、
+// 同一首轮对话)下,count_tokens 的出站 X-Claude-Code-Session-Id 必须与 Execute/ExecuteStream
+// 相同——真机 2.1.319 第一方抓包 28 条 count_tokens 与 7 条 /v1/messages 用同一个会话头
+// (umbrella .ai/private/realcli-capture/captures/A/sink/events.jsonl)。原生客户端的会话头还
+// 必须等于 Messages body 中 metadata.user_id 解析出的 session_id(即客户端自己的会话)。
+func TestClaudeRealCLICountTokensSessionMatchesMessages(t *testing.T) {
+	for _, version := range []string{"", "2.1.319"} {
+		for _, farm := range []bool{true, false} {
+			name := fmt.Sprintf("client=%s/farm=%v", version, farm)
+			if version == "" {
+				name = fmt.Sprintf("client=no-ua/farm=%v", farm)
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newRCLIFixture(t, farm)
+				osName := "MacOS"
+				if farm {
+					osName = "Linux"
+				}
+				headersFor := func(count bool) http.Header {
+					if version == "" {
+						return rcliNoUAHeaders()
+					}
+					return rcliInboundHeaders(version, osName, count)
+				}
+				exec := f.run(t, "execute", headersFor(false), rcliPayload(version, false, false))
+				stream := f.run(t, "stream", headersFor(false), rcliPayload(version, true, false))
+				count := f.run(t, "count", headersFor(true), rcliPayload(version, false, true))
+				execSession := rcliHeaderSession(exec)
+				if !rcliUUIDPattern.MatchString(execSession) {
+					t.Fatalf("execute session header = %q, want a UUID", execSession)
+				}
+				if got := rcliHeaderSession(stream); got != execSession {
+					t.Errorf("stream session header = %q, execute = %q (must be equal)", got, execSession)
+				}
+				if got := rcliHeaderSession(count); got != execSession {
+					t.Errorf("count_tokens session header = %q, execute = %q (must be equal)", got, execSession)
+				}
+				if version != "" {
+					if execSession != rcliSessionID {
+						t.Errorf("native session header = %q, want the client's own session %q", execSession, rcliSessionID)
+					}
+					if body := rcliBodySession(exec); body != execSession {
+						t.Errorf("native execute body session_id = %q, header = %q (must be equal)", body, execSession)
+					}
+					if body := rcliBodySession(stream); body != execSession {
+						t.Errorf("native stream body session_id = %q, header = %q (must be equal)", body, execSession)
+					}
+				}
+				t.Logf("session header=%s execute-body-session=%s stream-body-session=%s", execSession, rcliBodySession(exec), rcliBodySession(stream))
+			})
+		}
+	}
+}
+
 func rcliItem2Cases() []rcliCase {
 	return rcliCases([]string{"count"}, []string{"2.1.252", ""})
 }
