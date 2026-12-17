@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // raceQuotaError mirrors the auth package's planQuotaError: a plan-quota 429 body
@@ -142,7 +142,7 @@ func TestBuildAuthFileEntry_DualEmitsAccountAndAdaptiveScheduling(t *testing.T) 
 		},
 	}
 
-	entry := h.buildAuthFileEntry(auth)
+	entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 	if entry == nil {
 		t.Fatal("buildAuthFileEntry() = nil, want an entry")
 	}

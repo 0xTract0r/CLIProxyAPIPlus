@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	sdkAuth "github.com/router-for-me/CLIProxyAPI/v7/sdk/auth"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // Handler-level tests for what a card re-auth persists after the token
@@ -444,6 +444,13 @@ func TestRequestCodexTokenReauthSameAccountPreservesSettings(t *testing.T) {
 	var saved map[string]any
 	entries, _ := os.ReadDir(fx.authDir)
 	for _, entry := range entries {
+		// Only consider credential JSON files, the way production credential
+		// discovery (sdk/auth FileTokenStore.List) does. Codex persistence holds an
+		// inter-process flock, leaving a sibling <file>.lock next to the credential;
+		// it is a safety artifact, not a credential, and must not be decoded here.
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
 		if strings.Contains(entry.Name(), "target@example.test") {
 			saved = savedCredential(t, fx.authDir, entry.Name())
 		}
@@ -515,7 +522,7 @@ func TestRequestAnthropicTokenReauthFallbackStaysOnTargetProxy(t *testing.T) {
 		t.Fatal("primary exchange was never attempted; fallback path not exercised")
 	}
 	if capture.target != "api.anthropic.com:443" {
-		t.Fatalf("fallback CONNECT = %q, want api.anthropic.com:443", capture.target)
+		t.Fatalf("fallback CONNECT = %q, want api.anthropic.com:443 (production c6c3d3ab1 token host)", capture.target)
 	}
 	// Let the exchange goroutine finish (the fake proxy never completes TLS, so
 	// it ends in a session error) before the test returns; otherwise it would

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
 // TestNewCodexDeviceLoginHTTPClient_UsesUtlsRefreshTransport is an
@@ -22,7 +22,14 @@ func TestNewCodexDeviceLoginHTTPClient_UsesUtlsRefreshTransport(t *testing.T) {
 	}
 
 	got := fmt.Sprintf("%T", client.Transport)
-	const want = "*helps.oauthRefreshRoundTripper"
+	// The strict uTLS OAuth-refresh round tripper now lives in the leaf package
+	// utlsclient: it was split out of package helps (byte-for-byte, nothing in the
+	// ClientHello/JA3 logic changed) so internal/auth/claude and internal/auth/codex
+	// can import the OAuth-refresh client without the helps<->auth import cycle.
+	// helps.NewOAuthRefreshUtlsHTTPClient re-exports the same constructor, so the
+	// device-login client's transport is this exact uTLS type, never a plain
+	// *http.Transport.
+	const want = "*utlsclient.oauthRefreshRoundTripper"
 	if got != want {
 		t.Fatalf("device-login client transport = %s, want %s (a Go-default *http.Transport would leak JA3 03117a8e on auth.openai.com)", got, want)
 	}

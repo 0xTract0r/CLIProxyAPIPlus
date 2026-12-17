@@ -1,14 +1,5 @@
 package helps
 
-import (
-	"context"
-	"net/http"
-	"time"
-
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-)
-
-func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) *http.Client {
-	return newProxyAwareHTTPClient(ctx, cfg, auth, timeout)
-}
+// NewProxyAwareHTTPClient 的导出 wrapper 已合并到 proxy_helpers.go（keep-both：fork
+// fail-closed egress 守卫 + 上游 httptransport.Decorate）。此处旧的纯透传副本删除，
+// 消除重复声明。

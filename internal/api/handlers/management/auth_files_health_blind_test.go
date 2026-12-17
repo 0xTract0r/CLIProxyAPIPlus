@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // TestBuildAuthFileEntry_FarmHealthBlind covers the B1
@@ -44,7 +44,7 @@ func TestBuildAuthFileEntry_FarmHealthBlind(t *testing.T) {
 			},
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -76,7 +76,7 @@ func TestBuildAuthFileEntry_FarmHealthBlind(t *testing.T) {
 				farmHealthBlindMetadataKey: "true",
 			},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -95,7 +95,7 @@ func TestBuildAuthFileEntry_FarmHealthBlind(t *testing.T) {
 			Attributes: map[string]string{"runtime_only": "true"},
 			Metadata:   map[string]any{},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -119,7 +119,7 @@ func TestBuildAuthFileEntry_FarmHealthBlind(t *testing.T) {
 			UpdatedAt:  time.Now(),
 			Attributes: map[string]string{"runtime_only": "true"},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -146,7 +146,7 @@ func TestBuildAuthFileEntry_FarmHealthBlind(t *testing.T) {
 				farmHealthBlindAtMetadataKey: "0001-01-01T00:00:00Z",
 			},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -169,7 +169,7 @@ func TestBuildAuthFileEntry_FarmHealthBlind(t *testing.T) {
 				farmHealthBlindAtMetadataKey: "   ",
 			},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}

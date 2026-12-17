@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // TestBuildAuthFileEntry_RefreshDisabledAt covers the R5-1a (telemetry-farm)
@@ -41,7 +41,7 @@ func TestBuildAuthFileEntry_RefreshDisabledAt(t *testing.T) {
 			t.Fatal("fixture setup: MarkRefreshReauthRequired did not write refresh_disabled_at")
 		}
 
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -63,7 +63,7 @@ func TestBuildAuthFileEntry_RefreshDisabledAt(t *testing.T) {
 			Attributes: map[string]string{"runtime_only": "true"},
 			Metadata:   map[string]any{},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -80,7 +80,7 @@ func TestBuildAuthFileEntry_RefreshDisabledAt(t *testing.T) {
 			UpdatedAt:  time.Now(),
 			Attributes: map[string]string{"runtime_only": "true"},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -100,7 +100,7 @@ func TestBuildAuthFileEntry_RefreshDisabledAt(t *testing.T) {
 				"refresh_disabled_at": "   ",
 			},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -125,7 +125,7 @@ func TestBuildAuthFileEntry_RefreshDisabledAt(t *testing.T) {
 				"refresh_disabled_at": "0001-01-01T00:00:00Z",
 			},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}

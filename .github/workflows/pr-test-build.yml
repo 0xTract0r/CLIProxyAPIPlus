@@ -31,3 +31,11 @@ jobs:
           rm -f test-output
       - name: fork feature survival audit
         run: bash scripts/upstream-sync/check-fork-features-alive.sh
+      - name: Cross-build for Solaris
+        env:
+          GOOS: solaris
+          GOARCH: amd64
+          CGO_ENABLED: 0
+        run: |
+          go build -o test-output-solaris ./cmd/server
+          rm -f test-output-solaris
