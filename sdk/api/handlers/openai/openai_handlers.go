@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/ccbridge"
 	. "github.com/router-for-me/CLIProxyAPI/v7/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
@@ -62,16 +63,30 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// Upstream Codex clients request a trimmed catalog via the client_version query.
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
-		c.JSON(http.StatusOK, h.codexClientModelsResponse())
+		catalog := h.codexClientModelsResponse()
+		if h.PrivateCC.Allowed(c) {
+			extra := CodexClientModelsResponse([]map[string]any{ccbridge.Model()})
+			entries, _ := extra["models"].([]map[string]any)
+			if len(entries) == 1 {
+				ccbridge.Decorate(entries[0])
+				current, _ := catalog["models"].([]map[string]any)
+				catalog["models"] = append(current, entries[0])
+			}
+		}
+		c.JSON(http.StatusOK, catalog)
 		return
 	}
 
 	// Return the full model metadata so fork-specific capability fields
 	// (e.g. supported_parameters, additional_speed_tiers, service_tiers) are
 	// preserved for standard OpenAI /v1/models consumers.
+	models := h.Models()
+	if h.PrivateCC.Allowed(c) {
+		models = append(append([]map[string]any(nil), models...), ccbridge.Model())
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"object": "list",
-		"data":   h.Models(),
+		"data":   models,
 	})
 }
 
@@ -94,6 +109,10 @@ func (h *OpenAIAPIHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
+	if ccbridge.Reserved(gjson.GetBytes(rawJSON, "model").String()) {
+		c.AbortWithStatusJSON(404, gin.H{"error": gin.H{"message": "Model unavailable"}})
+		return
+	}
 	// Check if the client requested a streaming response.
 	streamResult := gjson.GetBytes(rawJSON, "stream")
 	stream := streamResult.Type == gjson.True

@@ -31,6 +31,10 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		baseURL = "https://chatgpt.com/backend-api/codex"
 	}
 
+	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
+	if privateVision && (strings.TrimRight(baseURL, "/") != "https://chatgpt.com/backend-api/codex" || req.Model != gjson.GetBytes(req.Payload, "model").String() || (req.Model != "gpt-6.2-sol" && req.Model != "gpt-6.1-sol")) {
+		return resp, statusErr{code: 403, msg: "private vision route unavailable"}
+	}
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
 	defer reporter.TrackFailure(ctx, &err)
 
@@ -49,28 +53,39 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		return resp, err
 	}
 
-	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
-	requestPath := helps.PayloadRequestPath(opts)
-	body = helps.ApplyPayloadConfigWithRequest(e.cfg, baseModel, to.String(), from.String(), "", body, originalTranslated, requestedModel, requestPath, opts.Headers)
-	body = helps.SetStringIfDifferent(body, "model", baseModel)
-	body = helps.SetBoolIfDifferent(body, "stream", true)
-	body, _ = sjson.DeleteBytes(body, "previous_response_id")
-	body, _ = sjson.DeleteBytes(body, "generate")
-	body, _ = sjson.DeleteBytes(body, "prompt_cache_retention")
-	body, _ = sjson.DeleteBytes(body, "safety_identifier")
-	body, _ = sjson.DeleteBytes(body, "stream_options")
-	body = normalizeCodexInstructions(body)
-	// fork: 图像策略统一走 applyImageGenerationPolicy —— DisableImageGenerationOff 时注入
-	// （仍跳过 free/spark/responses-lite），其余档位（含 nil cfg）剥离 image_generation。
-	// opts.Headers 必须透传，responses-lite 通过请求头 X-OpenAI-Internal-Codex-Responses-Lite
-	// 判定；缺失 headers 会让该跳过逻辑失效并错误注入 image_generation 工具。
-	body = applyImageGenerationPolicy(e.cfg, body, baseModel, auth, opts.Headers)
-	body = sanitizeOpenAIResponsesReasoningEncryptedContent(ctx, "codex executor", body)
-	body = normalizeCodexParallelToolCalls(body, opts.Headers)
-	body, optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2Request(ctx, opts.Headers, body, e.cfg)
-	body, replayScope, errReplay := applyCodexReasoningReplayCacheRequired(ctx, from, req, opts, body)
-	if errReplay != nil {
-		return resp, errReplay
+	var replayScope codexReasoningReplayScope
+	var optimizeMultiAgentV2 bool
+	if privateVision {
+		body = helps.SetBoolIfDifferent(body, "stream", true)
+		body = helps.SetBoolIfDifferent(body, "store", false)
+		body = normalizeCodexInstructions(body)
+		body, _ = sjson.DeleteBytes(body, "tools")
+		body, _ = sjson.DeleteBytes(body, "tool_choice")
+	} else {
+		requestedModel := helps.PayloadRequestedModel(opts, req.Model)
+		requestPath := helps.PayloadRequestPath(opts)
+		body = helps.ApplyPayloadConfigWithRequest(e.cfg, baseModel, to.String(), from.String(), "", body, originalTranslated, requestedModel, requestPath, opts.Headers)
+		body = helps.SetStringIfDifferent(body, "model", baseModel)
+		body = helps.SetBoolIfDifferent(body, "stream", true)
+		body, _ = sjson.DeleteBytes(body, "previous_response_id")
+		body, _ = sjson.DeleteBytes(body, "generate")
+		body, _ = sjson.DeleteBytes(body, "prompt_cache_retention")
+		body, _ = sjson.DeleteBytes(body, "safety_identifier")
+		body, _ = sjson.DeleteBytes(body, "stream_options")
+		body = normalizeCodexInstructions(body)
+		// fork: 图像策略统一走 applyImageGenerationPolicy —— DisableImageGenerationOff 时注入
+		// （仍跳过 free/spark/responses-lite），其余档位（含 nil cfg）剥离 image_generation。
+		// opts.Headers 必须透传，responses-lite 通过请求头 X-OpenAI-Internal-Codex-Responses-Lite
+		// 判定；缺失 headers 会让该跳过逻辑失效并错误注入 image_generation 工具。
+		body = applyImageGenerationPolicy(e.cfg, body, baseModel, auth, opts.Headers)
+		body = sanitizeOpenAIResponsesReasoningEncryptedContent(ctx, "codex executor", body)
+		body = normalizeCodexParallelToolCalls(body, opts.Headers)
+		body, optimizeMultiAgentV2 = helps.OptimizeCodexMultiAgentV2Request(ctx, opts.Headers, body, e.cfg)
+		var errReplay error
+		body, replayScope, errReplay = applyCodexReasoningReplayCacheRequired(ctx, from, req, opts, body)
+		if errReplay != nil {
+			return resp, errReplay
+		}
 	}
 	body = applyCodexServiceTierPolicy(body, auth, baseModel)
 	reporter.SetTranslatedReasoningEffort(body, to.String())
@@ -87,27 +102,34 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	// 解析画像之后）。挂真实 serving 路径而非 PrepareRequest，否则持久化永不触发。
 	e.persistCodexDeviceHighWater(httpReq.Context(), auth)
 	applyCodexIdentityConfuseHeaders(httpReq.Header, &identityState)
-	var authID, authLabel, authType, authValue string
-	if auth != nil {
-		authID = auth.ID
-		authLabel = auth.Label
-		authType, authValue = auth.AccountInfo()
+	if !privateVision {
+		var authID, authLabel, authType, authValue string
+		if auth != nil {
+			authID = auth.ID
+			authLabel = auth.Label
+			authType, authValue = auth.AccountInfo()
+		}
+		helps.RecordAPIRequest(ctx, e.cfg, helps.UpstreamRequestLog{
+			URL:       url,
+			Method:    http.MethodPost,
+			Headers:   httpReq.Header.Clone(),
+			Body:      upstreamBody,
+			Provider:  e.Identifier(),
+			AuthID:    authID,
+			AuthLabel: authLabel,
+			AuthType:  authType,
+			AuthValue: authValue,
+		})
 	}
-	helps.RecordAPIRequest(ctx, e.cfg, helps.UpstreamRequestLog{
-		URL:       url,
-		Method:    http.MethodPost,
-		Headers:   httpReq.Header.Clone(),
-		Body:      upstreamBody,
-		Provider:  e.Identifier(),
-		AuthID:    authID,
-		AuthLabel: authLabel,
-		AuthType:  authType,
-		AuthValue: authValue,
-	})
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
 	reporter.SetCodexFastContext(originalPayloadSource, upstreamBody, codexFastEnabled(auth, baseModel))
 	reporter.UseDecodedContentTelemetry()
 	httpClient = reporter.TrackHTTPClient(httpClient)
+	if privateVision {
+		isolated := *httpClient
+		isolated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &isolated
+	}
 	httpResp, err := httpClient.Do(httpReq)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
@@ -118,8 +140,13 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 			log.Errorf("codex executor: close response body error: %v", errClose)
 		}
 	}()
-	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
+	if !privateVision {
+		helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
+	}
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		if privateVision {
+			return resp, statusErr{code: httpResp.StatusCode, msg: "private vision request failed"}
+		}
 		b, _ := io.ReadAll(httpResp.Body)
 		b = applyCodexIdentityConfuseResponsePayload(b, identityState)
 		if errClearReplay := clearCodexReasoningReplayOnInvalidSignature(ctx, replayScope, httpResp.StatusCode, b); errClearReplay != nil {
@@ -132,7 +159,9 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 	data, errRead := io.ReadAll(io.TeeReader(httpResp.Body, reporter.ContentEventObserver()))
 	upstreamData := applyCodexIdentityConfuseResponsePayload(data, identityState)
-	helps.AppendAPIResponseChunk(ctx, e.cfg, upstreamData)
+	if !privateVision {
+		helps.AppendAPIResponseChunk(ctx, e.cfg, upstreamData)
+	}
 
 	lines := bytes.Split(upstreamData, []byte("\n"))
 	outputItemsByIndex := make(map[int64][]byte)
@@ -147,6 +176,9 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		eventType := gjson.GetBytes(eventData, "type").String()
 
 		if streamErr, terminalBody, ok := codexTerminalFailureErr(eventData); ok {
+			if privateVision {
+				return resp, statusErr{code: streamErr.StatusCode(), msg: "private vision response failed"}
+			}
 			if errClearReplay := clearCodexReasoningReplayOnInvalidSignature(ctx, replayScope, streamErr.StatusCode(), terminalBody); errClearReplay != nil {
 				return resp, errClearReplay
 			}
@@ -178,7 +210,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		publishCodexImageToolUsage(ctx, reporter, body, eventData)
 
 		completedData := patchCodexCompletedOutput(eventData, outputItemsByIndex, outputItemsFallback)
-		if eventType == "response.completed" {
+		if eventType == "response.completed" && !privateVision {
 			cacheCodexReasoningReplayFromCompleted(replayScope, completedData)
 		}
 
