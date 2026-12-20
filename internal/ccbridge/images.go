@@ -357,7 +357,7 @@ func normalizeInput(root map[string]any) error {
 	return nil
 }
 
-func decodeRoot(raw []byte) (map[string]any, error) {
+func decodeRoot(raw []byte, model string) (map[string]any, error) {
 	if len(raw) > maxBody {
 		return nil, errLimit
 	}
@@ -367,7 +367,7 @@ func decodeRoot(raw []byte) (map[string]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var root map[string]any
-	if decoder.Decode(&root) != nil || root["model"] != Alias {
+	if decoder.Decode(&root) != nil || root["model"] != model {
 		return nil, errFormat
 	}
 	return root, nil

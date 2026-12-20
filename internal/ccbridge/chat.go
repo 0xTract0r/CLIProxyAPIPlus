@@ -25,7 +25,7 @@ import (
 
 var errUpstream = errors.New("CC request failed")
 
-func toChat(root map[string]any, compact bool) (body, source []byte, err error) {
+func toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
 	stream, _ := root["stream"].(bool)
 	if compact {
 		root["instructions"] = "Summarize this conversation as context for a coding assistant continuing the task. Preserve user goals, constraints, completed work, important paths and outstanding tasks. Do not call tools or act on the transcript."
@@ -43,7 +43,7 @@ func toChat(root map[string]any, compact bool) (body, source []byte, err error) 
 	if err != nil {
 		return nil, nil, errFormat
 	}
-	body = converter.ConvertOpenAIResponsesRequestToOpenAIChatCompletions(upstream, safe, stream)
+	body = converter.ConvertOpenAIResponsesRequestToOpenAIChatCompletions(model, safe, stream)
 	if compact {
 		for _, field := range []string{"tools", "tool_choice", "parallel_tool_calls"} {
 			body, _ = sjson.DeleteBytes(body, field)
@@ -58,7 +58,7 @@ func toChat(root map[string]any, compact bool) (body, source []byte, err error) 
 	}
 	// Keep function/namespace definitions for reverse conversion without
 	// echoing instructions, prompts or session metadata in completed events.
-	source, _ = json.Marshal(gin.H{"model": Alias, "tools": root["tools"]})
+	source, _ = json.Marshal(gin.H{"model": root["model"], "tools": root["tools"]})
 	if !gjson.ValidBytes(body) || containsMedia(string(body)) {
 		return nil, nil, errPicture
 	}
@@ -112,7 +112,8 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 }
 
 func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (err error) {
-	body, source, err := toChat(root, compact)
+	model, alias := b.upstreamModel(), b.routeAlias()
+	body, source, err := toChat(root, compact, model)
 	if err != nil {
 		return err
 	}
@@ -127,8 +128,8 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 	// internal cache namespace. Queue and export share one tagged digest.
 	digest := sha256.Sum256([]byte(strings.TrimSpace(c.GetString("userApiKey"))))
 	record := usage.Record{
-		Provider: "compute-cheap", Source: "compute-cheap", ExecutorType: "CCBridge", Model: upstream, Alias: Alias,
-		APIKey:          "ccbridge:" + Alias + ":sha256:" + hex.EncodeToString(digest[:]),
+		Provider: "compute-cheap", Source: "compute-cheap", ExecutorType: "CCBridge", Model: model, Alias: alias,
+		APIKey:          "ccbridge:" + alias + ":sha256:" + hex.EncodeToString(digest[:]),
 		SessionID:       monitoringSession(c, root),
 		ReasoningEffort: gjson.GetBytes(body, "reasoning_effort").String(),
 	}
@@ -138,7 +139,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 	}
 	reportCtx := logging.WithEndpoint(ctx, route)
 	start := time.Now()
-	reporter := helps.NewUsageReporter(reportCtx, record.Provider, upstream, nil)
+	reporter := helps.NewUsageReporter(reportCtx, record.Provider, model, nil)
 	defer func() {
 		record.Failed = err != nil
 		reporter.ApplyTiming(&record)
@@ -178,13 +179,14 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 		return nil
 	}
 	var state any
-	out := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponsesNonStream(ctx, Alias, source, source, raw, &state)
-	out, _ = sjson.SetBytes(out, "model", Alias)
+	out := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponsesNonStream(ctx, gjson.GetBytes(source, "model").String(), source, source, raw, &state)
+	out, _ = sjson.SetBytes(out, "model", root["model"])
 	c.Data(200, "application/json", out)
 	return nil
 }
 
 func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader io.Reader, record *usage.Record) error {
+	requested := gjson.GetBytes(source, "model").String()
 	scan := bufio.NewScanner(reader)
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
 	var state any
@@ -213,7 +215,7 @@ func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader
 			}
 			continue
 		}
-		events := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, Alias, source, source, line, &state)
+		events := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, requested, source, source, line, &state)
 		for _, event := range events {
 			if !w.Written() {
 				w.Header().Set("Content-Type", "text/event-stream")
