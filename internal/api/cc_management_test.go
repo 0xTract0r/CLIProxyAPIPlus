@@ -66,6 +66,16 @@ func TestCCManagement(t *testing.T) {
 		call("PATCH", route, admin, patch, 400)
 		delete(patch, field)
 	}
+	for _, field := range []string{"alias", "upstream_model", "display_name", "description"} {
+		before := patch[field]
+		prefix := "cc-"
+		if field == "upstream_model" {
+			prefix = "deepseek-"
+		}
+		patch[field] = prefix + "cck_notapublicsetting"
+		call("PATCH", route, admin, patch, 400)
+		patch[field] = before
+	}
 	patch["alias"] = "gpt-6.2-sol"
 	call("PATCH", route, admin, patch, 400)
 	patch["alias"] = "ds-team"
@@ -109,7 +119,12 @@ func TestCCManagement(t *testing.T) {
 	patch["revision"] = rev
 	patch["key_box"] = base64.StdEncoding.EncodeToString(append(append(ephem[:], nonce[:]...), payload...))
 	patch["disabled"] = true
+	patch["alias"] = "ds-renamed"
+	patch["upstream_model"] = "deepseek-next"
 	call("PATCH", route, admin, patch, 200)
+	for _, id := range []string{"ds-team", "ds-renamed", "deepseek-v4.1-flash", "deepseek-next"} {
+		call("POST", "/v1/responses", "test-key", map[string]string{"model": id, "input": "fixture"}, 404)
+	}
 	raw, _ = os.ReadFile(path)
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0600 || gjson.GetBytes(raw, "api_key").String() != next || gjson.GetBytes(raw, "caller_scope").String() != scope {
@@ -119,4 +134,14 @@ func TestCCManagement(t *testing.T) {
 		t.Fatal("disabled model present")
 	}
 	call("POST", "/v1/responses", "test-key", map[string]string{"model": "ds-team", "input": "fixture"}, 404)
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"ds-team", "ds-renamed", "deepseek-v4.1-flash", "deepseek-next"} {
+		call("POST", "/v1/responses", "test-key", map[string]string{"model": id, "input": "fixture"}, 404)
+	}
+	names, err := os.ReadFile(path + ".reserved")
+	if err != nil || bytes.Contains(names, []byte("ds-team")) || bytes.Contains(names, []byte("cck_")) {
+		t.Fatal("unsafe name reservations")
+	}
 }
