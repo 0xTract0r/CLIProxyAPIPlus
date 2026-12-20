@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +14,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
 	converter "github.com/router-for-me/CLIProxyAPI/v7/internal/translator/openai/openai/responses"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
@@ -88,6 +92,25 @@ func toChat(root map[string]any, compact bool) (body, source []byte, err error) 
 	return body, source, nil
 }
 
+// Only canonical Codex UUIDs may be joined to locally synced titles. Never
+// copy arbitrary prompt cache keys or client metadata to usage storage.
+func monitoringSession(c *gin.Context, root map[string]any) string {
+	for _, value := range []any{
+		c.GetHeader("Thread-Id"), c.GetHeader("Session-Id"), c.GetHeader("Session_id"), c.GetHeader("X-Session-Id"),
+		root["session_id"], root["conversation_id"], root["prompt_cache_key"],
+	} {
+		raw, _ := value.(string)
+		raw = strings.TrimPrefix(strings.TrimSpace(raw), "codex:")
+		if len(raw) != 36 {
+			continue
+		}
+		if id, err := uuid.Parse(raw); err == nil && id != uuid.Nil {
+			return "codex:" + id.String()
+		}
+	}
+	return ""
+}
+
 func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (err error) {
 	body, source, err := toChat(root, compact)
 	if err != nil {
@@ -100,14 +123,28 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+b.key)
+	// Keep the authenticated caller separate from the upstream key and the
+	// internal cache namespace. Queue and export share one tagged digest.
+	digest := sha256.Sum256([]byte(strings.TrimSpace(c.GetString("userApiKey"))))
+	record := usage.Record{
+		Provider: "compute-cheap", Source: "compute-cheap", ExecutorType: "CCBridge", Model: upstream, Alias: Alias,
+		APIKey:          "ccbridge:" + Alias + ":sha256:" + hex.EncodeToString(digest[:]),
+		SessionID:       monitoringSession(c, root),
+		ReasoningEffort: gjson.GetBytes(body, "reasoning_effort").String(),
+	}
+	route := "POST /v1/responses"
+	if compact {
+		route += "/compact"
+	}
+	reportCtx := logging.WithEndpoint(ctx, route)
 	start := time.Now()
-	record := usage.Record{Provider: "compute-cheap", ExecutorType: "CCBridge", Model: upstream, Alias: Alias, RequestedAt: start, ReasoningEffort: gjson.GetBytes(body, "reasoning_effort").String()}
+	reporter := helps.NewUsageReporter(reportCtx, record.Provider, upstream, nil)
 	defer func() {
-		record.Latency = time.Since(start)
 		record.Failed = err != nil
-		usage.PublishRecord(ctx, record)
+		reporter.ApplyTiming(&record)
+		usage.PublishRecord(reportCtx, record)
 	}()
-	resp, err := b.client.Do(req)
+	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
 	if err != nil {
 		return errUpstream
 	}

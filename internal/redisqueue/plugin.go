@@ -97,6 +97,12 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		ResponseHeaders: record.ResponseHeaders,
 	}
 
+	// CCBridge sets a validated Codex UUID. Keep the existing queue contract
+	// for other executors, whose session metadata may be arbitrary user input.
+	if provider == "compute-cheap" && executorType == "CCBridge" {
+		detail.SessionID = record.SessionID
+	}
+
 	payload, err := json.Marshal(queuedUsageDetail{
 		requestDetail:       detail,
 		AccountingVersion:   coreusage.TokenAccountingSchemaVersion,
@@ -141,6 +147,7 @@ type requestDetail struct {
 	Timestamp       time.Time            `json:"timestamp"`
 	LatencyMs       int64                `json:"latency_ms"`
 	TTFTMs          int64                `json:"ttft_ms"`
+	SessionID       string               `json:"session_id,omitempty"`
 	Source          string               `json:"source"`
 	AuthIndex       string               `json:"auth_index"`
 	Tokens          tokenStats           `json:"tokens"`
