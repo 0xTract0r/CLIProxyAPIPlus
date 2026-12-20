@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,6 +17,10 @@ func init() {
 }
 
 type usageQueuePlugin struct{}
+
+// Only Codex thread UUIDs can be matched by the monitor. Other affinity keys
+// can be arbitrary client metadata and must not be copied into queue payloads.
+var codexThreadID = regexp.MustCompile(`^codex:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Record) {
 	if p == nil {
@@ -83,7 +88,16 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 	}
 	fail := resolveFail(ctx, record, failed)
 
+	// CCBridge supplies its validated thread ID directly on the usage record.
+	sessionID := strings.TrimSpace(record.SessionID)
+	if sessionID == "" {
+		sessionID = coreusage.SessionIDFromContext(ctx)
+	}
+	if !codexThreadID.MatchString(sessionID) {
+		sessionID = ""
+	}
 	detail := requestDetail{
+		SessionID:       sessionID,
 		Telemetry:       record.Telemetry,
 		Timestamp:       timestamp,
 		LatencyMs:       record.Latency.Milliseconds(),
@@ -95,12 +109,6 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		Generate:        coreusage.GenerateEnabled(record.Generate),
 		Fail:            fail,
 		ResponseHeaders: record.ResponseHeaders,
-	}
-
-	// CCBridge sets a validated Codex UUID. Keep the existing queue contract
-	// for other executors, whose session metadata may be arbitrary user input.
-	if provider == "compute-cheap" && executorType == "CCBridge" {
-		detail.SessionID = record.SessionID
 	}
 
 	payload, err := json.Marshal(queuedUsageDetail{

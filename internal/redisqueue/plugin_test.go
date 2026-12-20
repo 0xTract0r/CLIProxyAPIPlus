@@ -551,3 +551,38 @@ func requireHeaderField(t *testing.T, payload map[string]json.RawMessage, field,
 		}
 	}
 }
+
+func TestUsageQueueSessionID(t *testing.T) {
+	const first = "codex:01234567-0123-4567-8abc-123456789abc"
+	const second = "codex:00000000-0000-4000-8000-000000000002"
+	for _, tc := range []struct {
+		name, record, contextID, want string
+		failed                        bool
+	}{
+		{"explicit", " " + first + " ", second, first, false},
+		{"context", "", second, second, false},
+		{"failure", " ", first, first, true},
+		{"missing", "", "", "", false},
+		{"affinity-fallback", "", "user:private", "", false},
+		{"invalid", "codex:not-a-thread", "", "", false},
+		{"conflicting", "header:other", first, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withEnabledQueue(t, func() {
+				mgr := coreusage.NewManager(16)
+				defer mgr.Stop()
+				mgr.Register(&usageQueuePlugin{})
+				ctx := coreusage.WithSessionID(context.Background(), tc.contextID)
+				ctx = internallogging.WithRequestID(ctx, "request-"+tc.name)
+				mgr.Publish(ctx, coreusage.Record{Model: "test", Provider: "codex", SessionID: tc.record, Failed: tc.failed})
+				payload := waitForSinglePayload(t, 2*time.Second)
+				requireStringField(t, payload, "request_id", "request-"+tc.name)
+				if tc.want == "" {
+					requireMissingField(t, payload, "session_id")
+				} else {
+					requireStringField(t, payload, "session_id", tc.want)
+				}
+			})
+		})
+	}
+}
