@@ -151,6 +151,7 @@ func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader
 	scan := bufio.NewScanner(reader)
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
 	var state any
+	limited := false
 	for scan.Scan() {
 		line, ok := bytes.CutPrefix(scan.Bytes(), []byte("data:"))
 		if !ok {
@@ -166,8 +167,14 @@ func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader
 				record.Detail = helps.ParseOpenAIUsage(line)
 			}
 			if gjson.GetBytes(line, "choices.0.finish_reason").String() == "length" {
+				limited = true
+			}
+		}
+		if limited {
+			if done {
 				return errLimit
 			}
+			continue
 		}
 		events := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, Alias, source, source, line, &state)
 		for _, event := range events {

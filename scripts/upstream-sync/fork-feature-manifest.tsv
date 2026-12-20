@@ -439,5 +439,5 @@ request-log-archive	reader-regression	symbol	^func TestRequestLogArchiveReadAndL
 codex-client-catalog	non-template-supported-in-api	pattern	entry\["supported_in_api"\] = true	internal/client/codex/models/models.go
 codex-client-catalog	non-template-supported-in-api-regression	symbol	^func TestCodexClientModelsResponse_NonTemplateModelsSupportedInAPI\(	internal/client/codex/models/models_test.go
 cc-private	guard-responses	pattern	h.PrivateCC.Handle\(c, rawJSON, false\)	sdk/api/handlers/openai/openai_responses_handlers.go
-cc-private	guard-logs	pattern	ccbridge.OmitLog\(c.Request\)	internal/api/middleware/request_logging.go
+cc-private	guard-logs	pattern	ccbridge.OnDecodedBody\(c, body\)	sdk/api/handlers/request_body.go
 cc-private	identity-test	symbol	^func TestPrivateCCGateway\(	internal/api/private_cc_test.go

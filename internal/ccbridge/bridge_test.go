@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+
 	"errors"
 	"image"
 	"image/png"
@@ -15,9 +15,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/klauspost/compress/zstd"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/session"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
 	"github.com/tidwall/gjson"
 )
 
@@ -171,29 +171,18 @@ data: [DONE]
 	}
 }
 
-func TestOmitLogRestoresBody(t *testing.T) {
-	enc, _ := zstd.NewWriter(nil)
-	defer enc.Close()
-	for _, m := range []string{Alias, upstream, "gpt-6.2-sol", "claude"} {
-		for _, n := range []int{0, 4090, 5000} {
-			for _, compress := range []bool{false, true} {
-				raw, _ := json.Marshal(map[string]any{"input": strings.Repeat("x", n), "model": m})
-				if compress {
-					raw = enc.EncodeAll(raw, nil)
-				}
-				r := httptest.NewRequest("POST", "/v1/responses", bytes.NewReader(raw))
-				if compress {
-					r.Header.Set("Content-Encoding", "zstd")
-				}
-				if OmitLog(r) != Reserved(m) {
-					t.Errorf("wrong logging decision %s n=%d compressed=%t", m, n, compress)
-				}
-				actual, _ := io.ReadAll(r.Body)
-				if !bytes.Equal(actual, raw) {
-					t.Fatal("body not restored")
-				}
-			}
-		}
+func TestStreamLengthRetainsUsage(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	var record usage.Record
+	r := strings.NewReader(`data: {"choices":[{"index":0,"delta":{"content":"a"}}]}
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}
+data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":3,"total_tokens":12}}
+data: [DONE]
+`)
+	err := streamChat(context.Background(), c.Writer, nil, r, &record)
+	if err != errLimit || record.Detail.TotalTokens != 12 || strings.Contains(w.Body.String(), "response.completed") {
+		t.Fatal("usage or termination incorrect")
 	}
 }
 
