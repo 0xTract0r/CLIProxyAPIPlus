@@ -64,8 +64,8 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// Upstream Codex clients request a trimmed catalog via the client_version query.
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		catalog := h.codexClientModelsResponse()
-		if h.PrivateCC.Allowed(c) {
-			extra := CodexClientModelsResponse([]map[string]any{ccbridge.Model()})
+		if model := h.PrivateCC.Model(c); model != nil {
+			extra := CodexClientModelsResponse([]map[string]any{model})
 			entries, _ := extra["models"].([]map[string]any)
 			if len(entries) == 1 {
 				ccbridge.Decorate(entries[0])
@@ -81,8 +81,8 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// (e.g. supported_parameters, additional_speed_tiers, service_tiers) are
 	// preserved for standard OpenAI /v1/models consumers.
 	models := h.Models()
-	if h.PrivateCC.Allowed(c) {
-		models = append(append([]map[string]any(nil), models...), ccbridge.Model())
+	if model := h.PrivateCC.Model(c); model != nil {
+		models = append(append([]map[string]any(nil), models...), model)
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"object": "list",

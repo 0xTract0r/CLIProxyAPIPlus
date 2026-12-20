@@ -441,3 +441,5 @@ codex-client-catalog	non-template-supported-in-api-regression	symbol	^func TestC
 cc-private	guard-responses	pattern	h.PrivateCC.Handle\(c, rawJSON, false\)	sdk/api/handlers/openai/openai_responses_handlers.go
 cc-private	guard-logs	pattern	ccbridge.OnDecodedBody\(c, body\)	sdk/api/handlers/request_body.go
 cc-private	identity-test	symbol	^func TestPrivateCCGateway\(	internal/api/private_cc_test.go
+cc-private	settings-get	pattern	mgmt.GET\("/config/cc-bridge", s.handlers.PrivateCC.Manage\)	internal/api/server_management.go
+cc-private	settings-patch	pattern	mgmt.PATCH\("/config/cc-bridge", s.handlers.PrivateCC.Manage\)	internal/api/server_management.go
