@@ -8,6 +8,9 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
 )
 
+// PrivateVisionAlt marks the internal, HTTP-only Codex image inspection call.
+const PrivateVisionAlt = "cc-private-inspection"
+
 // RequestedModelMetadataKey stores the client-requested model name in Options.Metadata.
 const RequestedModelMetadataKey = "requested_model"
 
