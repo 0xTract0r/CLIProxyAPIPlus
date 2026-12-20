@@ -6,9 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +28,7 @@ const (
 
 type Bridge struct {
 	key, scope, model string
+	settings          Settings
 	client            *http.Client
 	vision            visionFunc
 	cache             *noteCache
@@ -41,59 +40,37 @@ type Route struct {
 	manager *auth.Manager
 	path    string
 	cache   noteCache
+	lock    settingsLock
 }
 
 func New(manager *auth.Manager) *Route {
-	path := os.Getenv("CPA_CC_CONFIG")
-	if path == "" {
-		path = "/CLIProxyAPI/config/.cc-1214-sol"
-	}
-	return &Route{manager: manager, path: path}
+	return &Route{manager: manager, path: configPath()}
 }
 
-func (r *Route) Allowed(c *gin.Context) bool { return r.active().Allowed(c) }
 func (r *Route) Handle(c *gin.Context, raw []byte, compact bool) bool {
-	if !Reserved(gjson.GetBytes(raw, "model").String()) {
+	name := gjson.GetBytes(raw, "model").String()
+	reserved := Reserved(name)
+	if before, ok := c.Get(privateRequest); ok && before != reserved {
+		fail(c, 409, "Model configuration changed")
+		return true
+	}
+	if !reserved {
 		return false
 	}
-	return r.active().Handle(c, raw, compact)
+	return r.active().handlePrivate(c, raw, compact)
 }
 
 func (r *Route) active() *Bridge {
 	if r == nil || r.manager == nil || r.manager.HomeEnabled() {
 		return nil
 	}
-	st, err := os.Lstat(r.path)
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() > 4096 {
-		return nil
-	}
-	f, err := os.Open(r.path)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !os.SameFile(st, info) || info.Mode().Perm() != 0600 {
-		return nil
-	}
-	data, err := io.ReadAll(io.LimitReader(f, 4097))
-	var cfg struct {
-		Key    string `json:"api_key"`
-		Scope  string `json:"caller_scope"`
-		Vision string `json:"vision_model"`
-	}
-	if err != nil || len(data) > 4096 || json.Unmarshal(data, &cfg) != nil || cfg.Key == "" || len(cfg.Scope) != 64 {
+	cfg, err := readConfig(r.path)
+	if err != nil || cfg.Disabled {
 		return nil
 	}
 	model := cfg.Vision
-	if model == "" {
-		model = "gpt-6.2-sol"
-	}
-	if model != "gpt-6.2-sol" && model != "gpt-6.1-sol" {
-		return nil
-	}
 	manager := r.manager
-	b := &Bridge{key: cfg.Key, scope: cfg.Scope, model: model, cache: &r.cache,
+	b := &Bridge{key: cfg.Key, scope: cfg.Scope, model: model, cache: &r.cache, settings: cfg.Settings,
 		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	b.vision = func(ctx context.Context, data, question string) (string, error) {
 		if manager.HomeEnabled() {
@@ -139,8 +116,32 @@ func Reserved(model string) bool {
 		if base == Alias || base == upstream {
 			return true
 		}
+		if aliasPattern.MatchString(base) || modelPattern.MatchString(base) {
+			names, err := readReservations(configPath() + ".reserved")
+			if err != nil || names[nameDigest(base)] {
+				return true
+			}
+			cfg, err := readConfig(configPath())
+			if err == nil && (strings.EqualFold(cfg.Alias, base) || cfg.Upstream == base) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+func (b *Bridge) routeAlias() string {
+	if b.settings.Alias != "" {
+		return b.settings.Alias
+	}
+	return Alias
+}
+
+func (b *Bridge) upstreamModel() string {
+	if b.settings.Upstream != "" {
+		return b.settings.Upstream
+	}
+	return upstream
 }
 
 func (b *Bridge) Allowed(c *gin.Context) bool {
@@ -151,8 +152,12 @@ func (b *Bridge) Allowed(c *gin.Context) bool {
 	return principal != "" && subtle.ConstantTimeCompare([]byte(session.CallerScope(principal)), []byte(b.scope)) == 1
 }
 
-func Model() map[string]any {
-	return gin.H{"id": Alias, "object": "model", "owned_by": "compute-cheap", "display_name": "CC-1214-Sol", "context_length": contextSize, "input_modalities": []string{"text", "image"}, "supported_input_modalities": []string{"text", "image"}}
+func (r *Route) Model(c *gin.Context) map[string]any {
+	b := r.active()
+	if !b.Allowed(c) {
+		return nil
+	}
+	return gin.H{"id": b.routeAlias(), "object": "model", "owned_by": "compute-cheap", "display_name": b.settings.DisplayName, "description": b.settings.Description, "context_length": contextSize, "input_modalities": []string{"text", "image"}, "supported_input_modalities": []string{"text", "image"}}
 }
 
 // Decorate only a freshly synthesized entry, never a cached model template.
@@ -176,15 +181,20 @@ func fail(c *gin.Context, code int, message string) {
 // Handle runs after CPA authentication, before any shared handler or fallback.
 func (b *Bridge) Handle(c *gin.Context, raw []byte, compact bool) bool {
 	model := gjson.GetBytes(raw, "model").String()
-	if !Reserved(model) {
+	if !Reserved(model) && (b == nil || model != b.routeAlias()) {
 		return false
 	}
-	if !b.Allowed(c) || model != Alias || !strings.HasPrefix(c.Request.URL.Path, "/v1/responses") {
+	return b.handlePrivate(c, raw, compact)
+}
+
+func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
+	model := gjson.GetBytes(raw, "model").String()
+	if !b.Allowed(c) || (model != Alias && model != b.routeAlias()) || !strings.HasPrefix(c.Request.URL.Path, "/v1/responses") {
 		fail(c, 404, "Model unavailable")
 		return true
 	}
 	c.Header("Cache-Control", "no-store")
-	root, err := decodeRoot(raw)
+	root, err := decodeRoot(raw, model)
 	if err == nil {
 		if compact {
 			if items, ok := root["input"].([]any); ok && len(items) > 0 {

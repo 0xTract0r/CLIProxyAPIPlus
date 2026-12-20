@@ -117,6 +117,18 @@ func (r *UsageReporter) SetTranslatedReasoningEffort(payload []byte, format stri
 	r.reasoning = thinking.ExtractTranslatedReasoningEffort(payload, format)
 }
 
+// ApplyTiming copies only request timing and numeric observations into a
+// caller-owned record. The caller controls attribution and publication.
+func (r *UsageReporter) ApplyTiming(record *usage.Record) {
+	if r == nil || record == nil {
+		return
+	}
+	record.RequestedAt = r.requestedAt
+	record.Latency = r.latency()
+	record.TTFT = r.ttftDuration()
+	record.Telemetry = r.telemetrySnapshot(record.Failed, record.Fail)
+}
+
 func (r *UsageReporter) TrackHTTPClient(client *http.Client) *http.Client {
 	if r == nil || client == nil {
 		return client

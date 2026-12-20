@@ -11,6 +11,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -136,6 +137,20 @@ func containsMedia(s string) bool {
 		strings.Contains(s, "R0lGOD") || strings.Contains(s, "UklGR")
 }
 
+// A clipped data URL inside a printed HTML tag is diagnostic text, not a
+// screenshot. Require both halves, the Codex marker and a closed attribute.
+// Anything ambiguous still goes through the normal media rejection checks.
+const clippedImageURL = `data:image/(?:jpe?g|png|webp);base64,[a-zA-Z0-9+/]+…[0-9,]+ tokens truncated…[a-zA-Z0-9+/]+={0,2}`
+
+var clippedImageTag = regexp.MustCompile(`(?i)<img\s[^<>]*?\bsrc\s*=\s*(?:"` + clippedImageURL + `"|'` + clippedImageURL + `')[^<>]*>`)
+
+func cleanToolText(text string) string {
+	if !strings.Contains(text, " tokens truncated…") {
+		return text
+	}
+	return clippedImageTag.ReplaceAllString(text, "[truncated embedded image omitted]")
+}
+
 // Only images at supported Responses input positions may trigger a
 // visual request. Never walk tool schemas, instructions or metadata for work.
 func collectPictures(root map[string]any) ([]picture, error) {
@@ -184,6 +199,10 @@ func collectPictures(root map[string]any) ([]picture, error) {
 			content = item["content"]
 		case "function_call_output", "custom_tool_call_output":
 			content = item["output"]
+			if text, ok := content.(string); ok {
+				content = cleanToolText(text)
+				item["output"] = content
+			}
 			if encoded, ok := content.(string); ok && containsMedia(encoded) {
 				var decoded any
 				if json.Unmarshal([]byte(encoded), &decoded) != nil {
@@ -195,6 +214,17 @@ func collectPictures(root map[string]any) ([]picture, error) {
 			if obj, ok := content.(map[string]any); ok {
 				content = []any{obj}
 				item["output"] = content
+			}
+			if parts, ok := content.([]any); ok {
+				for _, part := range parts {
+					block, _ := part.(map[string]any)
+					switch block["type"] {
+					case "text", "input_text", "output_text", nil:
+						if text, ok := block["text"].(string); ok {
+							block["text"] = cleanToolText(text)
+						}
+					}
+				}
 			}
 		case "function_call", "custom_tool_call", "reasoning", "additional_tools", "compaction_summary":
 			continue
@@ -327,7 +357,7 @@ func normalizeInput(root map[string]any) error {
 	return nil
 }
 
-func decodeRoot(raw []byte) (map[string]any, error) {
+func decodeRoot(raw []byte, model string) (map[string]any, error) {
 	if len(raw) > maxBody {
 		return nil, errLimit
 	}
@@ -337,7 +367,7 @@ func decodeRoot(raw []byte) (map[string]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var root map[string]any
-	if decoder.Decode(&root) != nil || root["model"] != Alias {
+	if decoder.Decode(&root) != nil || root["model"] != model {
 		return nil, errFormat
 	}
 	return root, nil

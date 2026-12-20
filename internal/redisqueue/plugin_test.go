@@ -30,6 +30,7 @@ func TestUsageQueuePluginPayloadIncludesStableFieldsAndSuccess(t *testing.T) {
 			Model:               "gpt-5.4",
 			Alias:               "client-gpt",
 			APIKey:              "test-key",
+			SessionID:           "not-a-private-cc-call",
 			AuthIndex:           "0",
 			AuthType:            "apikey",
 			Source:              "user@example.com",
@@ -56,6 +57,7 @@ func TestUsageQueuePluginPayloadIncludesStableFieldsAndSuccess(t *testing.T) {
 		requireStringField(t, payload, "endpoint", "POST /v1/chat/completions")
 		requireStringField(t, payload, "auth_type", "apikey")
 		requireMissingField(t, payload, "user_api_key")
+		requireMissingField(t, payload, "session_id")
 		requireStringField(t, payload, "request_id", "ctx-request-id")
 		requireStringField(t, payload, "reasoning_effort", "medium")
 		requireStringField(t, payload, "service_tier", "auto")
