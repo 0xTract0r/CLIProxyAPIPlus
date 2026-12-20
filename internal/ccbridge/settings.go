@@ -57,6 +57,9 @@ func configPath() string {
 }
 
 func (s Settings) valid() bool {
+	if strings.Contains(strings.ToLower(s.Alias+s.Upstream+s.DisplayName+s.Description), "cck_") {
+		return false
+	}
 	if !aliasPattern.MatchString(s.Alias) || !modelPattern.MatchString(s.Upstream) ||
 		(s.Vision != "gpt-6.2-sol" && s.Vision != "gpt-6.1-sol") {
 		return false
@@ -117,6 +120,45 @@ func (s *settingsLock) unwrap(encoded, version string) (string, bool) {
 	return key, ok && keyPattern.MatchString(key)
 }
 
+// Keep only name digests separately from the credentials. Old conversations
+// must stay private even when an operator revokes or renames the route.
+func nameDigest(name string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(name)))
+	return hex.EncodeToString(sum[:])
+}
+
+func readReservations(path string) (map[string]bool, error) {
+	names := map[string]bool{}
+	st, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return names, nil
+	}
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
+		return nil, errSettings
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &names) != nil || len(names) == 0 {
+		return nil, errSettings
+	}
+	return names, nil
+}
+
+func storeReservations(path string, old, updated Settings) error {
+	path += ".reserved"
+	names, err := readReservations(path)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{old.Alias, old.Upstream, updated.Alias, updated.Upstream} {
+		names[nameDigest(name)] = true
+	}
+	data, err := json.Marshal(names)
+	if err != nil || len(data) > 65536 {
+		return errSettings
+	}
+	return atomicWrite(path, data, "")
+}
+
 func writeConfig(path string, cfg privateConfig) error {
 	var generation [16]byte
 	if _, err := rand.Read(generation[:]); err != nil {
@@ -127,6 +169,10 @@ func writeConfig(path string, cfg privateConfig) error {
 	if err != nil || len(data) > 4096 {
 		return errSettings
 	}
+	return atomicWrite(path, data, cfg.Revision)
+}
+
+func atomicWrite(path string, data []byte, revision string) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".cc-update-*")
 	if err != nil {
 		return err
@@ -142,9 +188,11 @@ func writeConfig(path string, cfg privateConfig) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	old, err := readConfig(path)
-	if err != nil || old.Revision != cfg.Revision {
-		return errSettings
+	if revision != "" {
+		old, err := readConfig(path)
+		if err != nil || old.Revision != revision {
+			return errSettings
+		}
 	}
 	return os.Rename(f.Name(), path)
 }
@@ -211,10 +259,12 @@ func (r *Route) Manage(c *gin.Context) {
 		}
 		patch.DisplayName = strings.TrimSpace(patch.DisplayName)
 		patch.Description = strings.TrimSpace(patch.Description)
-		if strings.Contains(patch.DisplayName+patch.Description, cfg.Key) || strings.Contains(patch.DisplayName+patch.Description, cfg.Scope) {
+		publicFields := patch.Alias + patch.Upstream + patch.DisplayName + patch.Description
+		if strings.Contains(publicFields, cfg.Key) || strings.Contains(publicFields, cfg.Scope) {
 			c.Status(400)
 			return
 		}
+		previous := cfg.Settings
 		cfg.Settings = patch.Settings
 		if patch.KeyBox != "" {
 			key, ok := r.lock.unwrap(patch.KeyBox, cfg.Revision)
@@ -224,8 +274,8 @@ func (r *Route) Manage(c *gin.Context) {
 			}
 			cfg.Key = key
 		}
-		if strings.Contains(cfg.DisplayName+cfg.Description, cfg.Key) || strings.Contains(cfg.DisplayName+cfg.Description, "cck_") {
-			c.Status(400)
+		if err = storeReservations(r.path, previous, cfg.Settings); err != nil {
+			c.Status(500)
 			return
 		}
 		if err = writeConfig(r.path, cfg); err != nil {

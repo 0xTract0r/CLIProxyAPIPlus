@@ -2,9 +2,12 @@ package middleware
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +19,16 @@ import (
 )
 
 func TestCCDeferredLogging(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private")
+	t.Setenv("CPA_CC_CONFIG", path)
+	if err := os.WriteFile(path, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	marker := fmt.Sprintf(`{"%x":true,"%x":true}`, sha256.Sum256([]byte("ds-retired")), sha256.Sum256([]byte("deepseek-former")))
+	if err := os.WriteFile(path+".reserved", []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	enc, _ := zstd.NewWriter(nil)
 	defer enc.Close()
 	for _, enabled := range []bool{false, true} {
@@ -33,7 +46,7 @@ func TestCCDeferredLogging(t *testing.T) {
 			}
 			c.AbortWithStatus(400)
 		})
-		for _, model := range []string{"cc-1214-sol", "gpt-6.2-sol"} {
+		for _, model := range []string{"cc-1214-sol", "ds-retired", "prefix/deepseek-former(high)", "gpt-6.2-sol"} {
 			raw := []byte(`{"input":"` + strings.Repeat("a", 2<<20) + `","model":"` + model + `"}`)
 			for _, z := range []bool{false, true} {
 				data := raw
@@ -62,10 +75,10 @@ func TestCCDeferredLogging(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if model == "cc-1214-sol" && len(files) != 0 {
+					if model != "gpt-6.2-sol" && len(files) != 0 {
 						t.Fatal("persisted private request")
 					}
-					if auth && model != "cc-1214-sol" && len(files) == 0 {
+					if auth && model == "gpt-6.2-sol" && len(files) == 0 {
 						t.Fatal("ordinary error log lost")
 					}
 				}

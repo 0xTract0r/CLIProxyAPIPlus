@@ -117,6 +117,10 @@ func Reserved(model string) bool {
 			return true
 		}
 		if aliasPattern.MatchString(base) || modelPattern.MatchString(base) {
+			names, err := readReservations(configPath() + ".reserved")
+			if err != nil || names[nameDigest(base)] {
+				return true
+			}
 			cfg, err := readConfig(configPath())
 			if err == nil && (strings.EqualFold(cfg.Alias, base) || cfg.Upstream == base) {
 				return true
