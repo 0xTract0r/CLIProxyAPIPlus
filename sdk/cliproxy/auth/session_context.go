@@ -2,17 +2,9 @@ package auth
 
 import (
 	"context"
-	"strings"
-)
 
-// sessionIDContextKey is the context key used to carry the request's session
-// identifier (as computed by ExtractSessionID, see selector.go) from the
-// request entry point through to usage reporting. It mirrors the
-// WithServiceTier/WithReasoningEffort style already used by
-// sdk/cliproxy/usage.Record's context helpers, and the
-// internal/runtime/executor/helps.APIKeyFromContext style used for the
-// usage-sink-facing API key.
-type sessionIDContextKey struct{}
+	coreusage "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
+)
 
 // WithSessionID stores id (the session identifier resolved via
 // ExtractSessionID) on ctx for downstream usage-sink consumption
@@ -24,14 +16,7 @@ type sessionIDContextKey struct{}
 // the "unknown is not a number" contract already used elsewhere in this
 // package (see buildAccountSchedulingView's doc comment).
 func WithSessionID(ctx context.Context, id string) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, sessionIDContextKey{}, id)
+	return coreusage.WithSessionID(ctx, id)
 }
 
 // SessionIDFromContext returns the session identifier stored on ctx by
@@ -40,14 +25,5 @@ func WithSessionID(ctx context.Context, id string) context.Context {
 // into any session (see ExtractSessionID's fallback chain) -- and callers
 // must not coerce it into a synthetic/shared bucket.
 func SessionIDFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	raw := ctx.Value(sessionIDContextKey{})
-	switch value := raw.(type) {
-	case string:
-		return strings.TrimSpace(value)
-	default:
-		return ""
-	}
+	return coreusage.SessionIDFromContext(ctx)
 }

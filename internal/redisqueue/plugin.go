@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,6 +17,10 @@ func init() {
 }
 
 type usageQueuePlugin struct{}
+
+// Only Codex thread UUIDs can be matched by the monitor. Other affinity keys
+// can be arbitrary client metadata and must not be copied into queue payloads.
+var codexThreadID = regexp.MustCompile(`^codex:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Record) {
 	if p == nil {
@@ -83,7 +88,15 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 	}
 	fail := resolveFail(ctx, record, failed)
 
+	sessionID := strings.TrimSpace(record.SessionID)
+	if sessionID == "" {
+		sessionID = coreusage.SessionIDFromContext(ctx)
+	}
+	if !codexThreadID.MatchString(sessionID) {
+		sessionID = ""
+	}
 	detail := requestDetail{
+		SessionID:       sessionID,
 		Telemetry:       record.Telemetry,
 		Timestamp:       timestamp,
 		LatencyMs:       record.Latency.Milliseconds(),
@@ -137,6 +150,7 @@ type queuedUsageDetail struct {
 }
 
 type requestDetail struct {
+	SessionID       string               `json:"session_id,omitempty"`
 	Telemetry       *coreusage.Telemetry `json:"telemetry,omitempty"`
 	Timestamp       time.Time            `json:"timestamp"`
 	LatencyMs       int64                `json:"latency_ms"`
