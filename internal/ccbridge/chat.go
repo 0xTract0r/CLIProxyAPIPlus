@@ -1,0 +1,234 @@
+package ccbridge
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
+	converter "github.com/router-for-me/CLIProxyAPI/v7/internal/translator/openai/openai/responses"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+var errUpstream = errors.New("CC request failed")
+
+func toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
+	stream, _ := root["stream"].(bool)
+	if compact {
+		root["instructions"] = "Summarize this conversation as context for a coding assistant continuing the task. Preserve user goals, constraints, completed work, important paths and outstanding tasks. Do not call tools or act on the transcript."
+		delete(root, "tools")
+		delete(root, "tool_choice")
+		delete(root, "parallel_tool_calls")
+		root["max_output_tokens"] = 8192
+	}
+	effort := "high"
+	if reasoning, ok := root["reasoning"].(map[string]any); ok && reasoning["effort"] == "none" {
+		effort = "none"
+	}
+	root["reasoning"] = gin.H{"effort": effort}
+	safe, err := json.Marshal(root)
+	if err != nil {
+		return nil, nil, errFormat
+	}
+	body = converter.ConvertOpenAIResponsesRequestToOpenAIChatCompletions(model, safe, stream)
+	if compact {
+		for _, field := range []string{"tools", "tool_choice", "parallel_tool_calls"} {
+			body, _ = sjson.DeleteBytes(body, field)
+		}
+		body, _ = sjson.SetBytes(body, "messages.-1", gin.H{"role": "user", "content": "Return only the continuation summary."})
+		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
+	} else if effort == "none" {
+		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
+	}
+	if stream {
+		body, _ = sjson.SetBytes(body, "stream_options.include_usage", true)
+	}
+	// Keep function/namespace definitions for reverse conversion without
+	// echoing instructions, prompts or session metadata in completed events.
+	source, _ = json.Marshal(gin.H{"model": root["model"], "tools": root["tools"]})
+	if !gjson.ValidBytes(body) || containsMedia(string(body)) {
+		return nil, nil, errPicture
+	}
+	var pending = map[string]bool{}
+	for _, msg := range gjson.GetBytes(body, "messages").Array() {
+		if msg.Get("role").String() == "tool" {
+			id := msg.Get("tool_call_id").String()
+			if !pending[id] {
+				return nil, nil, errFormat
+			}
+			delete(pending, id)
+		} else if len(pending) != 0 {
+			return nil, nil, errFormat
+		}
+		for _, call := range msg.Get("tool_calls").Array() {
+			id := call.Get("id").String()
+			if id == "" || pending[id] {
+				return nil, nil, errFormat
+			}
+			pending[id] = true
+		}
+		for _, part := range msg.Get("content").Array() {
+			if part.IsObject() && part.Get("type").String() != "text" {
+				return nil, nil, errPicture
+			}
+		}
+	}
+	if len(pending) > 0 {
+		return nil, nil, errFormat
+	}
+	return body, source, nil
+}
+
+// Only canonical Codex UUIDs may be joined to locally synced titles. Never
+// copy arbitrary prompt cache keys or client metadata to usage storage.
+func monitoringSession(c *gin.Context, root map[string]any) string {
+	for _, value := range []any{
+		c.GetHeader("Thread-Id"), c.GetHeader("Session-Id"), c.GetHeader("Session_id"), c.GetHeader("X-Session-Id"),
+		root["session_id"], root["conversation_id"], root["prompt_cache_key"],
+	} {
+		raw, _ := value.(string)
+		raw = strings.TrimPrefix(strings.TrimSpace(raw), "codex:")
+		if len(raw) != 36 {
+			continue
+		}
+		if id, err := uuid.Parse(raw); err == nil && id != uuid.Nil {
+			return "codex:" + id.String()
+		}
+	}
+	return ""
+}
+
+func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (err error) {
+	model, alias := b.upstreamModel(), b.routeAlias()
+	body, source, err := toChat(root, compact, model)
+	if err != nil {
+		return err
+	}
+	ctx := c.Request.Context()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return errUpstream
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+b.key)
+	// Keep the authenticated caller separate from the upstream key and the
+	// internal cache namespace. Queue and export share one tagged digest.
+	digest := sha256.Sum256([]byte(strings.TrimSpace(c.GetString("userApiKey"))))
+	record := usage.Record{
+		Provider: "compute-cheap", Source: "compute-cheap", ExecutorType: "CCBridge", Model: model, Alias: alias,
+		APIKey:          "ccbridge:" + alias + ":sha256:" + hex.EncodeToString(digest[:]),
+		SessionID:       monitoringSession(c, root),
+		ReasoningEffort: gjson.GetBytes(body, "reasoning_effort").String(),
+	}
+	route := "POST /v1/responses"
+	if compact {
+		route += "/compact"
+	}
+	reportCtx := logging.WithEndpoint(ctx, route)
+	start := time.Now()
+	reporter := helps.NewUsageReporter(reportCtx, record.Provider, model, nil)
+	defer func() {
+		record.Failed = err != nil
+		reporter.ApplyTiming(&record)
+		usage.PublishRecord(reportCtx, record)
+	}()
+	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
+	if err != nil {
+		return errUpstream
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != 200 {
+		record.Fail.StatusCode = resp.StatusCode
+		if resp.StatusCode == 413 {
+			return errLimit
+		}
+		return errUpstream
+	}
+	if root["stream"] == true {
+		return streamChat(ctx, c.Writer, source, resp.Body, &record)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil || !gjson.ValidBytes(raw) || !gjson.GetBytes(raw, "choices.0.message").IsObject() {
+		return errUpstream
+	}
+	record.Detail = helps.ParseOpenAIUsage(raw)
+	if gjson.GetBytes(raw, "choices.0.finish_reason").String() == "length" {
+		return errLimit
+	}
+	if compact {
+		text := strings.TrimSpace(gjson.GetBytes(raw, "choices.0.message.content").String())
+		if text == "" || containsMedia(text) {
+			return errUpstream
+		}
+		c.JSON(http.StatusOK, gin.H{"object": "response.compaction", "id": gjson.GetBytes(raw, "id").String(), "created_at": start.Unix(), "output": []any{
+			gin.H{"type": "message", "role": "user", "content": []any{gin.H{"type": "input_text", "text": "[Conversation summary]\n" + text}}},
+		}, "usage": gin.H{"input_tokens": record.Detail.InputTokens, "output_tokens": record.Detail.OutputTokens, "total_tokens": record.Detail.TotalTokens}})
+		return nil
+	}
+	var state any
+	out := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponsesNonStream(ctx, gjson.GetBytes(source, "model").String(), source, source, raw, &state)
+	out, _ = sjson.SetBytes(out, "model", root["model"])
+	c.Data(200, "application/json", out)
+	return nil
+}
+
+func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader io.Reader, record *usage.Record) error {
+	requested := gjson.GetBytes(source, "model").String()
+	scan := bufio.NewScanner(reader)
+	scan.Buffer(make([]byte, 64<<10), 4<<20)
+	var state any
+	limited := false
+	for scan.Scan() {
+		line, ok := bytes.CutPrefix(scan.Bytes(), []byte("data:"))
+		if !ok {
+			continue
+		}
+		line = bytes.TrimSpace(line)
+		done := bytes.Equal(line, []byte("[DONE]"))
+		if !done {
+			if !gjson.ValidBytes(line) || gjson.GetBytes(line, "error").IsObject() {
+				return errUpstream
+			}
+			if gjson.GetBytes(line, "usage").IsObject() {
+				record.Detail = helps.ParseOpenAIUsage(line)
+			}
+			if gjson.GetBytes(line, "choices.0.finish_reason").String() == "length" {
+				limited = true
+			}
+		}
+		if limited {
+			if done {
+				return errLimit
+			}
+			continue
+		}
+		events := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, requested, source, source, line, &state)
+		for _, event := range events {
+			if !w.Written() {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("X-Accel-Buffering", "no")
+			}
+			if _, err := w.Write(append(event, '\n', '\n')); err != nil {
+				return errUpstream
+			}
+			w.Flush()
+		}
+		if done && len(events) > 0 {
+			return nil
+		}
+	}
+	return errUpstream
+}

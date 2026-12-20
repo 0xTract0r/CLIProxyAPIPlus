@@ -9,11 +9,20 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/ccbridge"
 )
 
 // ReadRequestBody reads the incoming request body and decodes supported
 // Content-Encoding values before handlers inspect JSON fields.
 func ReadRequestBody(c *gin.Context) ([]byte, error) {
+	body, err := readDecodedRequestBody(c)
+	if err == nil {
+		ccbridge.OnDecodedBody(c, body)
+	}
+	return body, err
+}
+
+func readDecodedRequestBody(c *gin.Context) ([]byte, error) {
 	raw, err := c.GetRawData()
 	if err != nil {
 		return nil, err
