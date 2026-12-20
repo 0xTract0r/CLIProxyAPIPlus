@@ -88,6 +88,7 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 	}
 	fail := resolveFail(ctx, record, failed)
 
+	// CCBridge supplies its validated thread ID directly on the usage record.
 	sessionID := strings.TrimSpace(record.SessionID)
 	if sessionID == "" {
 		sessionID = coreusage.SessionIDFromContext(ctx)
@@ -150,11 +151,11 @@ type queuedUsageDetail struct {
 }
 
 type requestDetail struct {
-	SessionID       string               `json:"session_id,omitempty"`
 	Telemetry       *coreusage.Telemetry `json:"telemetry,omitempty"`
 	Timestamp       time.Time            `json:"timestamp"`
 	LatencyMs       int64                `json:"latency_ms"`
 	TTFTMs          int64                `json:"ttft_ms"`
+	SessionID       string               `json:"session_id,omitempty"`
 	Source          string               `json:"source"`
 	AuthIndex       string               `json:"auth_index"`
 	Tokens          tokenStats           `json:"tokens"`

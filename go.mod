@@ -122,6 +122,7 @@ require (
 	github.com/x448/float16 v0.8.4
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 	golang.org/x/arch v0.8.0 // indirect
+	golang.org/x/image v0.44.0
 	golang.org/x/term v0.45.0
 	golang.org/x/text v0.40.0 // indirect
 	google.golang.org/protobuf v1.34.1
