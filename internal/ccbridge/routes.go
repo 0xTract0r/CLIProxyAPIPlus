@@ -37,6 +37,7 @@ var (
 // Public fields are separated from the credentials in storage. All routes
 // inherit the single, operator-provisioned caller scope.
 type routeFields struct {
+	Mode string `json:"compaction_mode,omitempty"`
 	Settings
 	Provider string `json:"provider_name"`
 	BaseURL  string `json:"base_url"`
@@ -65,6 +66,12 @@ type routeChange struct {
 }
 
 func (s routeFields) valid() bool {
+	switch s.Mode {
+	case "", standardMode, structuredMode, recentMode:
+	default:
+		return false
+	}
+
 	return routeAlias.MatchString(s.Alias) && !strings.EqualFold(s.Alias, "auto") &&
 		routeModel.MatchString(s.Upstream) && !strings.EqualFold(s.Upstream, "auto") &&
 		!strings.EqualFold(s.Alias, s.Upstream) && validBaseURL(s.BaseURL) &&
@@ -83,7 +90,7 @@ func (f routeFile) valid() bool {
 	aliases := make(map[string]bool)
 	for _, r := range f.Routes {
 		alias := strings.ToLower(r.Alias)
-		if !r.valid() || (r.ID != legacyID && !routeID.MatchString(r.ID)) || ids[r.ID] || aliases[alias] ||
+		if (r.Mode != "" && !supportsHandoff(r.ID, r.BaseURL, r.Upstream)) || !r.valid() || (r.ID != legacyID && !routeID.MatchString(r.ID)) || ids[r.ID] || aliases[alias] ||
 			(r.ID != legacyID && alias == Alias) || alias == upstream || !genericKey.MatchString(r.Key) {
 			return false
 		}
@@ -185,6 +192,14 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 		return errSettings
 	}
 	fields := *p.Fields
+	if !supportsHandoff(item.ID, fields.BaseURL, fields.Upstream) {
+		if fields.Mode != "" {
+			return errSettings
+		}
+	} else if fields.Mode == "" {
+		// Preserve a previously selected mode when older clients omit it.
+		fields.Mode = item.Mode
+	}
 	fields.Provider = strings.TrimSpace(fields.Provider)
 	fields.DisplayName = strings.TrimSpace(fields.DisplayName)
 	fields.Description = strings.TrimSpace(fields.Description)
@@ -300,7 +315,11 @@ func (r *Route) ManageRoutes(c *gin.Context) {
 	}
 	views := make([]routeView, 0, len(f.Routes))
 	for _, item := range f.Routes {
-		views = append(views, item.routeView)
+		view := item.routeView
+		if supportsHandoff(item.ID, item.BaseURL, item.Upstream) && view.Mode == "" {
+			view.Mode = standardMode
+		}
+		views = append(views, view)
 	}
 	c.JSON(200, gin.H{"configured": true, "routes": views, "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
 }

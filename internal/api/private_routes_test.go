@@ -115,6 +115,23 @@ func TestPrivateRoutesLifecycle(t *testing.T) {
 		return data
 	}
 	fields := map[string]any{"provider_name": "Sample", "base_url": "https://api.example.com/v1", "alias": "private-moon", "display_name": "Moon", "description": "Text only", "upstream_model": "lab/model-1", "vision_model": "off", "disabled": false}
+	if state.Get("routes.0.compaction_mode").String() != "standard" {
+		t.Fatal("missing capability")
+	}
+	eligible := state.Get("routes.0").Value().(map[string]any)
+	delete(eligible, "id")
+	eligible["compaction_mode"] = "invalid"
+	patch(change("update", "legacy", eligible, ""), 400)
+	eligible["compaction_mode"] = "structured"
+	state = patch(change("update", "legacy", eligible, ""), 200)
+	delete(eligible, "compaction_mode")
+	state = patch(change("update", "legacy", eligible, ""), 200)
+	if state.Get("routes.0.compaction_mode").String() != "structured" {
+		t.Fatal("old client lost choice")
+	}
+	fields["compaction_mode"] = "structured"
+	patch(change("create", "", fields, key), 400)
+	delete(fields, "compaction_mode")
 	patch(change("create", "", fields, ""), 400)
 	tampered := change("create", "", fields, key)
 	fields["base_url"] = "https://changed.example.com/v1"
@@ -143,6 +160,9 @@ func TestPrivateRoutesLifecycle(t *testing.T) {
 	create := change("create", "", fields, key)
 	state = patch(create, 200)
 	patch(create, 409)
+	if state.Get("routes.1.compaction_mode").Exists() {
+		t.Fatal("unrelated route exposed mode")
+	}
 	id := state.Get("routes.1.id").String()
 	if len(id) != 32 || state.Get("routes.1.alias").String() != "private-moon" {
 		t.Fatal("missing new route")

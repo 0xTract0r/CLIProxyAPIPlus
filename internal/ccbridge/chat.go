@@ -25,13 +25,16 @@ import (
 
 var errUpstream = errors.New("CC request failed")
 
-func toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
+func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
 	stream, _ := root["stream"].(bool)
 	if compact {
 		// Only the downstream Responses protocol streams a compaction.
 		stream = false
 		root["stream"] = false
 		root["instructions"] = "Summarize this conversation as context for a coding assistant continuing the task. Preserve user goals, constraints, completed work, important paths and outstanding tasks. Do not call tools or act on the transcript."
+		if b.enhanced() {
+			root["instructions"] = handoffPrompt
+		}
 		delete(root, "tools")
 		delete(root, "tool_choice")
 		delete(root, "parallel_tool_calls")
@@ -61,7 +64,15 @@ func toChat(root map[string]any, compact bool, model string) (body, source []byt
 	}
 	// Keep function/namespace definitions for reverse conversion without
 	// echoing instructions, prompts or session metadata in completed events.
-	source, _ = json.Marshal(responseSource(root))
+	if b.desktop1214() {
+		src, sourceErr := desktopToolSource(root)
+		if sourceErr != nil {
+			return nil, nil, sourceErr
+		}
+		source, _ = json.Marshal(src)
+	} else {
+		source, _ = json.Marshal(responseSource(root))
+	}
 	if !gjson.ValidBytes(body) || containsMedia(string(body)) {
 		return nil, nil, errPicture
 	}
@@ -121,7 +132,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 		// Plain Chat Completions providers may reject CC-specific effort hints.
 		root["reasoning"] = map[string]any{"effort": "none"}
 	}
-	body, source, err := toChat(root, compact, model)
+	body, source, err := b.toChat(root, compact, model)
 	if err != nil {
 		return err
 	}
@@ -183,11 +194,24 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 			return errUpstream
 		}
 		tokens := gin.H{"input_tokens": record.Detail.InputTokens, "output_tokens": record.Detail.OutputTokens, "total_tokens": record.Detail.TotalTokens}
-		if stream {
+		if stream || b.enhanced() {
 			if gjson.GetBytes(raw, "choices.0.finish_reason").String() != "stop" || gjson.GetBytes(raw, "error").Value() != nil ||
 				gjson.GetBytes(raw, "choices.0.message.refusal").String() != "" || gjson.GetBytes(raw, "choices.0.message.tool_calls.#").Int() != 0 {
 				return errUpstream
 			}
+		}
+		if b.enhanced() {
+			if !validHandoff(text) {
+				return errUpstream
+			}
+			if b.mode == recentMode {
+				text += recentNotes(body)
+			}
+			if len(text) > maxSummaryBytes {
+				return errLimit
+			}
+		}
+		if stream {
 			return b.streamCompaction(c.Writer, root["model"].(string), start, text, tokens)
 		}
 		c.JSON(http.StatusOK, gin.H{"object": "response.compaction", "id": gjson.GetBytes(raw, "id").String(), "created_at": start.Unix(), "output": []any{
