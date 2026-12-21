@@ -93,7 +93,7 @@ func (b *Bridge) openSummary(value string) (string, error) {
 	return string(text), nil
 }
 
-func (b *Bridge) streamCompaction(w gin.ResponseWriter, model string, start time.Time, text string, tokens gin.H) error {
+func (b *Bridge) streamCompaction(w gin.ResponseWriter, model string, start time.Time, text string, tokens gin.H, history historyRequest, tail []historyGroup) error {
 	if len(text) > maxSummaryBytes {
 		return errLimit
 	}
@@ -104,6 +104,9 @@ func (b *Bridge) streamCompaction(w gin.ResponseWriter, model string, start time
 	sealed := aead.Seal(nil, nil, []byte(text), nil)
 	item := gin.H{"type": "compaction", "id": "cmp_" + uuid.NewString(),
 		"encrypted_content": compactPrefix + base64.RawURLEncoding.EncodeToString(sealed)}
+	if len(tail) > 0 {
+		history.store.put(history.key(item["encrypted_content"].(string)), tail)
+	}
 	created := gin.H{"id": "resp_" + uuid.NewString(), "object": "response", "model": model,
 		"created_at": start.Unix(), "status": "in_progress", "output": []gin.H{}}
 	completed := maps.Clone(created)
