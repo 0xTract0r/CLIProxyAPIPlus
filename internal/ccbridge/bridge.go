@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/constant"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
@@ -82,7 +83,7 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	manager := r.manager
 	b := &Bridge{key: rec.Key, scope: scope, model: model, id: rec.ID, mode: rec.Mode, base: rec.BaseURL, cache: &r.cache, settings: rec.Settings, client: providerClient(rec.BaseURL)}
 	b.vision = func(ctx context.Context, data, question string) (string, error) {
-		if model == "off" || manager.HomeEnabled() {
+		if !registry.PrivateVisionAllowed(model) || manager.HomeEnabled() {
 			return "", errVision
 		}
 		// No Gin context, user headers, conversation IDs, tool definitions,
@@ -227,6 +228,10 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
 	}
+	var refs []string
+	if err == nil && b.enhanced() && b.mode == recentMode {
+		refs = markHistory(root, compact)
+	}
 	if err == nil && b.desktop1214() {
 		err = normalizeDesktopReceipts(root)
 	}
@@ -244,7 +249,7 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		err = normalizeInput(root)
 	}
 	if err == nil {
-		err = b.complete(c, root, compact)
+		err = b.complete(c, root, compact, refs)
 	}
 	if err != nil && c.Writer.Written() {
 		_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")

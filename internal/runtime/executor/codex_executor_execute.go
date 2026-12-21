@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/thinking"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
@@ -32,7 +33,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 
 	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
-	if privateVision && (strings.TrimRight(baseURL, "/") != "https://chatgpt.com/backend-api/codex" || req.Model != gjson.GetBytes(req.Payload, "model").String() || (req.Model != "gpt-6.2-sol" && req.Model != "gpt-6.1-sol")) {
+	if privateVision && (strings.TrimRight(baseURL, "/") != "https://chatgpt.com/backend-api/codex" || req.Model != gjson.GetBytes(req.Payload, "model").String() || !registry.PrivateVisionAllowed(req.Model)) {
 		return resp, statusErr{code: 403, msg: "private vision route unavailable"}
 	}
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)

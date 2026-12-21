@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -75,7 +76,7 @@ func (s routeFields) valid() bool {
 	return routeAlias.MatchString(s.Alias) && !strings.EqualFold(s.Alias, "auto") &&
 		routeModel.MatchString(s.Upstream) && !strings.EqualFold(s.Upstream, "auto") &&
 		!strings.EqualFold(s.Alias, s.Upstream) && validBaseURL(s.BaseURL) &&
-		(s.Vision == "off" || s.Vision == "gpt-6.2-sol" || s.Vision == "gpt-6.1-sol") &&
+		(s.Vision == "off" || registry.PrivateVisionName(s.Vision)) &&
 		strings.TrimSpace(s.Provider) != "" && utf8.RuneCountInString(s.Provider) <= 64 &&
 		strings.TrimSpace(s.DisplayName) != "" && utf8.RuneCountInString(s.DisplayName) <= 80 &&
 		utf8.RuneCountInString(s.Description) <= 240 &&
@@ -192,6 +193,9 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 		return errSettings
 	}
 	fields := *p.Fields
+	if fields.Vision != "off" && fields.Vision != item.Vision && !registry.PrivateVisionAllowed(fields.Vision) {
+		return errSettings
+	}
 	if !supportsHandoff(item.ID, fields.BaseURL, fields.Upstream) {
 		if fields.Mode != "" {
 			return errSettings
@@ -321,5 +325,5 @@ func (r *Route) ManageRoutes(c *gin.Context) {
 		}
 		views = append(views, view)
 	}
-	c.JSON(200, gin.H{"configured": true, "routes": views, "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
+	c.JSON(200, gin.H{"configured": true, "routes": views, "vision_models": registry.PrivateVisionModels(), "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
 }

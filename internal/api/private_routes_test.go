@@ -120,6 +120,21 @@ func TestPrivateRoutesLifecycle(t *testing.T) {
 	}
 	eligible := state.Get("routes.0").Value().(map[string]any)
 	delete(eligible, "id")
+	eligible["vision_model"] = "gpt-98-sol"
+	patch(change("update", "legacy", eligible, ""), 400)
+	visionRegistry := registry.GetGlobalRegistry()
+	visionRegistry.RegisterClient("private-vision-fixture", "codex", []*registry.ModelInfo{{ID: "gpt-98-sol", SupportedInputModalities: []string{"text", "image"}}})
+	t.Cleanup(func() { visionRegistry.UnregisterClient("private-vision-fixture") })
+	state = patch(change("update", "legacy", eligible, ""), 200)
+	if !state.Get(`vision_models.#(=="gpt-98-sol")`).Exists() {
+		t.Fatal("missing vision option")
+	}
+	visionRegistry.UnregisterClient("private-vision-fixture")
+	state = call("GET", endpoint, admin, nil, 200)
+	if state.Get(`vision_models.#(=="gpt-98-sol")`).Exists() || state.Get("routes.0.vision_model").String() != "gpt-98-sol" {
+		t.Fatal("offline choice lost or offered")
+	}
+	eligible["vision_model"] = "gpt-6.2-sol"
 	eligible["compaction_mode"] = "invalid"
 	patch(change("update", "legacy", eligible, ""), 400)
 	eligible["compaction_mode"] = "structured"
