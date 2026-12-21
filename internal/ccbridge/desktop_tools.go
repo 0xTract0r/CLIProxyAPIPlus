@@ -5,6 +5,39 @@ import (
 	"strings"
 )
 
+const maxReceiptBytes = 64 << 10
+
+// Desktop TurnToolOutput 既能发送字符串，也能发送 input_text 块。
+// 只按原序接收纯文本，拒绝未知字段、文件、图片和混合数组。
+func receiptText(raw any) (string, error) {
+	switch v := raw.(type) {
+	case string:
+		if len(v) <= maxReceiptBytes && strings.TrimSpace(v) != "" {
+			return v, nil
+		}
+	case []any:
+		var line strings.Builder
+		for i, part := range v {
+			block, _ := part.(map[string]any)
+			text, ok := block["text"].(string)
+			if !ok || len(block) != 2 || block["type"] != "input_text" || strings.TrimSpace(text) == "" {
+				return "", errFormat
+			}
+			if i > 0 {
+				line.WriteByte('\n')
+			}
+			if line.Len()+len(text) > maxReceiptBytes {
+				return "", errFormat
+			}
+			line.WriteString(text)
+		}
+		if line.Len() > 0 {
+			return line.String(), nil
+		}
+	}
+	return "", errFormat
+}
+
 // 客户端独立回执没有 call_id。只允许已知的两类纯文本数据，绝不据此
 // 赋予权限、构造调用或重投消息。普通工具的配对检查继续在 toChat 中执行。
 func normalizeDesktopReceipts(root map[string]any) error {
@@ -32,10 +65,9 @@ func normalizeDesktopReceipts(root map[string]any) error {
 			}
 			name, _ := item["name"].(string)
 			receipt, _ := item["id"].(string)
-			output, _ := item["output"].(string)
 			if kind != "function_call_output" || len(pending) > 0 || item["namespace"] != "codex_app" ||
 				(name != "create_thread" && name != "send_message_to_thread") ||
-				strings.TrimSpace(receipt) == "" || seen[receipt] || strings.TrimSpace(output) == "" || len(output) > 64<<10 {
+				strings.TrimSpace(receipt) == "" || seen[receipt] {
 				return errFormat
 			}
 			for k := range item {
@@ -45,8 +77,13 @@ func normalizeDesktopReceipts(root map[string]any) error {
 					return errFormat
 				}
 			}
+			output, err := receiptText(item["output"])
+			if err != nil {
+				return err
+			}
 			data, err := json.Marshal(item)
-			if err != nil || containsMedia(string(data)) {
+			// 仅在检测副本中去空白，避免媒体标识被分块或换行后漏检。
+			if err != nil || containsMedia(string(data)) || containsMedia(strings.Join(strings.Fields(output), "")) {
 				return errPicture
 			}
 			seen[receipt] = true
