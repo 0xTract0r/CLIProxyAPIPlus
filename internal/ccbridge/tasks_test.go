@@ -61,3 +61,15 @@ func TestReferenceBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiBlockTaskReferences(t *testing.T) {
+	a := map[string]any{"type": "input_text", "text": "# Files mentioned by the user"}
+	b := map[string]any{"type": "input_text", "text": "1) report"}
+	c := map[string]any{"type": "input_text", "text": "2) verify"}
+	picture := map[string]any{"type": "input_image", "image_url": "fixture"}
+	input := map[string]any{"input": []any{map[string]any{"role": "user", "content": []any{a, b, picture, c}}}}
+	ids := markHistory(input, true)
+	if len(ids) != 2 || b["text"] != "1) report" || picture["image_url"] != "fixture" || !strings.HasPrefix(c["text"].(string), "2) verify\n[Historical") || strings.Contains(c["text"].(string), "report") {
+		t.Fatal("split user message lost or duplicated")
+	}
+}

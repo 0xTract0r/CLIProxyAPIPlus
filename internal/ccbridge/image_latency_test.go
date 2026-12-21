@@ -78,3 +78,46 @@ func TestPrivateImageOrderBudgetAndIsolation(t *testing.T) {
 		t.Fatal("failure did not block")
 	}
 }
+
+func TestFollowupRechecksOnlyLatestImageGroup(t *testing.T) {
+	b := desktopFixture(t, func([]byte) string { t.Fatal("unexpected upstream"); return "" })
+	a, z := pngFixture(t, 3), pngFixture(t, 5)
+	var detailed, brief atomic.Int32
+	b.vision = func(_ context.Context, img, q string) (string, error) {
+		if strings.Contains(q, "bounding boxes") {
+			if img == a {
+				t.Error("unrelated history sent for detailed inspection")
+			}
+			detailed.Add(1)
+		} else {
+			brief.Add(1)
+		}
+		return "note", nil
+	}
+	type obj = map[string]any
+	pic := func(img string) obj { return obj{"type": "input_image", "image_url": img} }
+	msg := func(img string) obj { return obj{"role": "user", "content": []any{pic(img)}} }
+	run := func(items ...any) {
+		t.Helper()
+		if err := b.sanitize(t.Context(), obj{"input": items}, "follow", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(msg(a), msg(z))
+	run(msg(a), msg(z), obj{"role": "user", "content": "请复查上图的点击坐标"})
+	if brief.Load() != 2 || detailed.Load() != 1 {
+		t.Fatal("follow-up used brief cache or replayed history")
+	}
+	for _, reverse := range []bool{false, true} {
+		pair := []any{obj{"type": "input_text", "text": "exact coordinates"}, pic(z)}
+		if reverse {
+			pair[0], pair[1] = pair[1], pair[0]
+		}
+		if err := b.sanitize(t.Context(), obj{"input": pair}, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if detailed.Load() != 3 {
+		t.Fatal("top-level blocks missed detailed mode")
+	}
+}

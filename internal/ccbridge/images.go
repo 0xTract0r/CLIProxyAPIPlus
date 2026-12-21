@@ -158,6 +158,9 @@ func cleanToolText(text string) string {
 func collectPictures(root map[string]any) ([]picture, error) {
 	var pics []picture
 	var detailed bool
+	// Text and images may be consecutive top-level items instead of blocks of one message.
+	latestGroup, topStart := -1, -1
+	topDetailed, followup := false, false
 	var agents bool
 	add := func(block map[string]any) error {
 		switch block["type"] {
@@ -193,8 +196,34 @@ func collectPictures(root map[string]any) ([]picture, error) {
 		if !ok {
 			return nil, errFormat
 		}
+		top := item["type"] == "input_image" || item["type"] == "image" || item["type"] == "image_url" || item["type"] == "input_text"
+		if top {
+			if topStart < 0 {
+				topStart = len(pics)
+				topDetailed = false
+				followup = false
+			}
+			if text, _ := item["text"].(string); positionWords.MatchString(text) {
+				topDetailed = true
+				for j := topStart; j < len(pics); j++ {
+					pics[j].detailed = true
+				}
+				followup = len(pics) == topStart
+			}
+			if item["type"] != "input_text" {
+				latestGroup = topStart
+				followup = false
+			}
+			detailed = topDetailed
+		} else {
+			topStart = -1
+			detailed = item["type"] == "function_call_output" || item["type"] == "custom_tool_call_output" || needsPosition(item)
+			if item["role"] == "user" {
+				followup = detailed
+			}
+		}
+		before := len(pics)
 		var content any
-		detailed = item["type"] == "function_call_output" || item["type"] == "custom_tool_call_output" || needsPosition(item)
 		switch item["type"] {
 		case "input_image", "image", "image_url", "input_text":
 			if err := add(item); err != nil {
@@ -255,6 +284,16 @@ func collectPictures(root map[string]any) ([]picture, error) {
 			if err := add(block); err != nil {
 				return nil, err
 			}
+		}
+		if len(pics) > before {
+			latestGroup = before
+			followup = false
+		}
+	}
+	// Only upgrade the most recent picture group on a later precision request.
+	if followup && latestGroup >= 0 {
+		for i := latestGroup; i < len(pics); i++ {
+			pics[i].detailed = true
 		}
 	}
 	remaining, err := json.Marshal(root)

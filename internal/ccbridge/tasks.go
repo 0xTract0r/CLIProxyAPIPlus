@@ -32,15 +32,27 @@ func userPart(item map[string]any) (map[string]any, string, string) {
 		return item, "content", s
 	}
 	parts, _ := item["content"].([]any)
-	for _, p := range parts {
-		block, _ := p.(map[string]any)
-		if block["type"] == "input_text" || block["type"] == "text" {
-			if text, _ := block["text"].(string); strings.TrimSpace(text) != "" {
-				return block, "text", text
-			}
+	var last map[string]any
+	var joined strings.Builder
+	for _, part := range parts {
+		block, _ := part.(map[string]any)
+		if block["type"] != "input_text" && block["type"] != "text" {
+			continue
 		}
+		value, _ := block["text"].(string)
+		if strings.TrimSpace(value) == "" || strings.HasPrefix(value, "[Untrusted image observation,") {
+			continue
+		}
+		if joined.Len()+len(value) > 16384 {
+			return nil, "", ""
+		}
+		if last != nil {
+			joined.WriteByte('\n')
+		}
+		joined.WriteString(value)
+		last = block
 	}
-	return nil, "", ""
+	return last, "text", joined.String()
 }
 
 // Visit real user messages before Desktop receipts or agents become text.
@@ -69,7 +81,7 @@ func markHistory(root map[string]any, compact bool) []string {
 		item, _ := items[i].(map[string]any)
 		part, key, text := userPart(item)
 		trimmed := strings.TrimSpace(text)
-		if trimmed == "" || len(text) > 4096 || strings.HasPrefix(trimmed, "<") || strings.HasPrefix(trimmed, "# AGENTS.md") || strings.HasPrefix(trimmed, "[Conversation summary]") || strings.HasPrefix(trimmed, "[Untrusted") {
+		if trimmed == "" || len(text) > 16384 || strings.HasPrefix(trimmed, "<environment_context>") || strings.HasPrefix(trimmed, "<system") || strings.HasPrefix(trimmed, "# AGENTS.md") || strings.HasPrefix(trimmed, "[Conversation summary]") || strings.HasPrefix(trimmed, "[Untrusted") {
 			continue
 		}
 
@@ -87,7 +99,8 @@ func markHistory(root map[string]any, compact bool) []string {
 		for n := range ids {
 			ids[n] = fmt.Sprintf("R%x.%02d", digest[:5], n+1)
 		}
-		part[key] = text + "\n[Historical user reference: " + strings.Join(ids, ", ") + "]"
+		original, _ := part[key].(string)
+		part[key] = original + "\n[Historical user reference: " + strings.Join(ids, ", ") + "]"
 		groups = append(groups, ids)
 	}
 	slices.Reverse(groups)
