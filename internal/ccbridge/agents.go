@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Codex forks before the parent's spawn result is appended. Only remove
@@ -18,6 +19,7 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 		}
 	}
 	replay := items[:0]
+	seenAgent := false
 	for _, raw := range items {
 		item, _ := raw.(map[string]any)
 		if item["type"] != "agent_message" {
@@ -44,13 +46,15 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 				}
 				header := content[0].(map[string]any)["text"].(string)
 				echo, _ := block["encrypted_content"].(string)
-				n, task, err := inheritedSpawn(replay, author, recipient, header, echo)
+				n, task, err := agentTask(replay, author, recipient, header, echo, !seenAgent)
 				if err != nil {
 					return nil, err
 				}
-				call := replay[n].(map[string]any)
-				if !paired[call["call_id"].(string)] {
-					replay = append(replay[:n], replay[n+1:]...)
+				if n >= 0 {
+					call := replay[n].(map[string]any)
+					if !paired[call["call_id"].(string)] {
+						replay = append(replay[:n], replay[n+1:]...)
+					}
 				}
 				text = task
 			default:
@@ -58,24 +62,67 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 			}
 			content[i] = map[string]any{"type": "input_text", "text": text}
 		}
+		seenAgent = true
 		replay = append(replay, map[string]any{"type": "message", "role": "user", "content": content})
 	}
 	return replay, nil
 }
 
-// A NEW_TASK message can echo the visible spawn argument in a field
-// labelled encrypted_content. Never decode or forward that field itself.
 var (
 	agentPath  = regexp.MustCompile(`^/root(?:/[A-Za-z0-9_-]+)*$`)
 	opaqueTask = regexp.MustCompile(`^(?:gAAAA|-----BEGIN |[A-Za-z0-9_+./=-]{48,}$)`)
 )
 
-func inheritedSpawn(replay []any, author, recipient, header, echo string) (int, string, error) {
+// With fork_turns=none Codex sends a fresh child bootstrap, not the
+// parent's dispatch. Accept only the initial text-only developer messages
+// and a single user context whose final block is the environment envelope.
+func freshAgentContext(replay []any) bool {
+	if len(replay) < 2 {
+		return false
+	}
+	var last string
+	for i, raw := range replay {
+		item, _ := raw.(map[string]any)
+		role := "developer"
+		if i == len(replay)-1 {
+			role = "user"
+		}
+		parts, _ := item["content"].([]any)
+		if item["type"] != "message" || item["role"] != role || len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			block, _ := part.(map[string]any)
+			last, _ = block["text"].(string)
+			last = strings.TrimSpace(last)
+			if block["type"] != "input_text" || last == "" {
+				return false
+			}
+		}
+	}
+	return strings.HasPrefix(last, "<environment_context>") && strings.HasSuffix(last, "</environment_context>")
+}
+
+// Both wire formats use the encrypted_content label. Do not decode it.
+// A nonnegative index identifies an inherited spawn, -1 a fresh task.
+func agentTask(replay []any, author, recipient, header, echo string, first bool) (int, string, error) {
 	child, ok := strings.CutPrefix(recipient, author+"/")
 	if !ok || !agentPath.MatchString(author) || !agentPath.MatchString(recipient) || strings.Contains(child, "/") ||
 		!strings.HasPrefix(header, "Message Type: NEW_TASK\n") || !strings.HasSuffix(strings.TrimSpace(header), "Payload:") ||
 		strings.TrimSpace(echo) == "" || opaqueTask.MatchString(strings.TrimSpace(echo)) {
 		return 0, "", errFormat
+	}
+	if first && freshAgentContext(replay) {
+		expected := "Message Type: NEW_TASK\nTask name: " + recipient + "\nSender: " + author + "\nPayload:\n"
+		if header != expected || opaqueTask.MatchString(strings.Join(strings.FieldsFunc(strings.TrimSpace(echo), func(r rune) bool { return r == '\r' || r == '\n' }), "")) {
+			return 0, "", errFormat
+		}
+		for _, r := range echo {
+			if !unicode.IsPrint(r) && r != '\n' && r != '\r' && r != '\t' {
+				return 0, "", errFormat
+			}
+		}
+		return -1, echo, nil
 	}
 	for _, line := range strings.Split(header, "\n") {
 		if name, ok := strings.CutPrefix(line, "Task name:"); ok && strings.TrimSpace(name) != recipient {
