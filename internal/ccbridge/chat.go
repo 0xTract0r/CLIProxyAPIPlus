@@ -28,6 +28,9 @@ var errUpstream = errors.New("CC request failed")
 func toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
 	stream, _ := root["stream"].(bool)
 	if compact {
+		// Only the downstream Responses protocol streams a compaction.
+		stream = false
+		root["stream"] = false
 		root["instructions"] = "Summarize this conversation as context for a coding assistant continuing the task. Preserve user goals, constraints, completed work, important paths and outstanding tasks. Do not call tools or act on the transcript."
 		delete(root, "tools")
 		delete(root, "tool_choice")
@@ -113,6 +116,7 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 
 func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (err error) {
 	model, alias := b.upstreamModel(), b.routeAlias()
+	stream := root["stream"] == true
 	if b.baseURL() != defaultURL {
 		// Plain Chat Completions providers may reject CC-specific effort hints.
 		root["reasoning"] = map[string]any{"effort": "none"}
@@ -138,7 +142,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 		ReasoningEffort: gjson.GetBytes(body, "reasoning_effort").String(),
 	}
 	route := "POST /v1/responses"
-	if compact {
+	if compact && !stream {
 		route += "/compact"
 	}
 	reportCtx := logging.WithEndpoint(ctx, route)
@@ -161,7 +165,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 		}
 		return errUpstream
 	}
-	if root["stream"] == true {
+	if stream && !compact {
 		return streamChat(ctx, c.Writer, source, resp.Body, &record)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -173,13 +177,22 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 		return errLimit
 	}
 	if compact {
-		text := strings.TrimSpace(gjson.GetBytes(raw, "choices.0.message.content").String())
-		if text == "" || containsMedia(text) {
+		content := gjson.GetBytes(raw, "choices.0.message.content")
+		text := strings.TrimSpace(content.String())
+		if content.Type != gjson.String || text == "" || containsMedia(text) {
 			return errUpstream
+		}
+		tokens := gin.H{"input_tokens": record.Detail.InputTokens, "output_tokens": record.Detail.OutputTokens, "total_tokens": record.Detail.TotalTokens}
+		if stream {
+			if gjson.GetBytes(raw, "choices.0.finish_reason").String() != "stop" || gjson.GetBytes(raw, "error").Value() != nil ||
+				gjson.GetBytes(raw, "choices.0.message.refusal").String() != "" || gjson.GetBytes(raw, "choices.0.message.tool_calls.#").Int() != 0 {
+				return errUpstream
+			}
+			return b.streamCompaction(c.Writer, root["model"].(string), start, text, tokens)
 		}
 		c.JSON(http.StatusOK, gin.H{"object": "response.compaction", "id": gjson.GetBytes(raw, "id").String(), "created_at": start.Unix(), "output": []any{
 			gin.H{"type": "message", "role": "user", "content": []any{gin.H{"type": "input_text", "text": "[Conversation summary]\n" + text}}},
-		}, "usage": gin.H{"input_tokens": record.Detail.InputTokens, "output_tokens": record.Detail.OutputTokens, "total_tokens": record.Detail.TotalTokens}})
+		}, "usage": tokens})
 		return nil
 	}
 	var state any

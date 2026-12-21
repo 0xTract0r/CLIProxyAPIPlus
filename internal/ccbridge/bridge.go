@@ -221,14 +221,9 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	c.Header("Cache-Control", "no-store")
 	root, err := decodeRoot(raw, model)
 	if err == nil {
-		if compact {
-			if items, ok := root["input"].([]any); ok && len(items) > 0 {
-				last, _ := items[len(items)-1].(map[string]any)
-				if last["type"] == "compaction_trigger" {
-					root["input"] = items[:len(items)-1]
-				}
-			}
-		}
+		compact, err = b.prepareCompaction(root, compact)
+	}
+	if err == nil {
 		sessionID := strings.TrimSpace(c.GetHeader("session_id"))
 		if sessionID == "" {
 			sessionID = strings.TrimSpace(c.GetHeader("X-Session-Id"))
@@ -236,11 +231,7 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		if sessionID == "" {
 			sessionID, _ = root["prompt_cache_key"].(string)
 		}
-		if compact && root["stream"] == true {
-			err = errFormat
-		} else {
-			err = b.sanitize(c.Request.Context(), root, sessionID, c.GetHeader("X-CPA-Vision-Refresh") == "1")
-		}
+		err = b.sanitize(c.Request.Context(), root, sessionID, c.GetHeader("X-CPA-Vision-Refresh") == "1")
 	}
 	if err == nil {
 		err = normalizeInput(root)
