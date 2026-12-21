@@ -121,10 +121,27 @@ func (h historyRequest) key(envelope string) [32]byte {
 
 // Reject the whole group rather than replacing secret text inside a command.
 // Also check decoded strings, including JSON-encoded function arguments.
-var historySensitive = regexp.MustCompile(`(?i)--(?:pass(?:word|wd)?|api[-_]?key|(?:access[-_]|refresh[-_]|auth[-_])?token|secret|client[-_]secret|cookie|credentials?|user)(?:[=\s]|$)|(?:authorization|proxy-authorization|set-cookie|cookie|api[_ -]?key|password|passwd|(?:access|refresh|id|auth|session)[_-]?token|client[_-]?secret|private[_-]?key|secret|token)["'\s\\]*[:=]|bearer\s+|(?:sk[-_]|cck_|gh[pousr]_|github_pat_|xox[baprs]-)[a-z0-9_.-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY|https?://[^/\s]+:[^/\s]+@|data:image/|[a-z0-9+/=_-]{160,}`)
+var historySensitive = regexp.MustCompile(`(?i)--(?:pass(?:word|wd)?|api[-_]?key|(?:access[-_]|refresh[-_]|auth[-_])?token|secret|client[-_]secret|cookie|credentials?|user)(?:[^a-z0-9_-]|$)|(?:authorization|proxy-authorization|set-cookie|cookie|api[_ -]?key|password|passwd|(?:access|refresh|id|auth|session)[_-]?token|client[_-]?secret|private[_-]?key|secret|token)["'\s\\]*[:=]|bearer\s+|(?:sk[-_]|cck_|gh[pousr]_|github_pat_|xox[baprs]-)[a-z0-9_.-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY|https?://[^/\s]+:[^/\s]+@|data:image/|[a-z0-9+/=_-]{160,}`)
 
 func safeHistoryText(text, routeKey, callerKey string) bool {
 	return !((routeKey != "" && strings.Contains(text, routeKey)) || (callerKey != "" && strings.Contains(text, callerKey)) || historySensitive.MatchString(text) || containsMedia(text))
+}
+
+// JSON arguments can carry escaped option names or split a flag and its
+// value into separate argv elements. Reject the entire batch in either case.
+func safeHistoryArgs(args, routeKey, callerKey string) bool {
+	if !safeHistoryText(args, routeKey, callerKey) {
+		return false
+	}
+	if !strings.Contains(args, "\\") {
+		return true
+	}
+	var decoded any
+	if json.Unmarshal([]byte(args), &decoded) != nil {
+		return false
+	}
+	normalized, err := json.Marshal(decoded)
+	return err == nil && safeHistoryText(string(normalized), routeKey, callerKey)
 }
 
 func safeHistoryContent(c gjson.Result, routeKey, callerKey string) bool {
@@ -229,7 +246,7 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 		safe := true
 		for _, call := range calls {
 			id := call.Get("id").String()
-			if len(id) > 256 || !safeHistoryText(call.Get("function.arguments").String(), routeKey, callerKey) {
+			if len(id) > 256 || !safeHistoryArgs(call.Get("function.arguments").String(), routeKey, callerKey) {
 				safe = false
 				break
 			}

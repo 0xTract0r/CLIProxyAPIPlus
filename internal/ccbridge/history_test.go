@@ -218,3 +218,23 @@ func TestRecentHistoryDropsSecretGroups(t *testing.T) {
 		t.Fatal("sensitive text split across blocks")
 	}
 }
+
+func TestHistoryStructuredArgs(t *testing.T) {
+	for _, arg := range []string{
+		`{"argv":["--password","sample-value"]}`,
+		`{"cmd":["cmd","--api-key","sample-value"]}`,
+		`{"cmd":["cmd","--token","sample-value"]}`,
+		`{"argv":["--p\u0061ssword","sample-value"]}`,
+		`{"nested":{"api\u005fkey":"sample-value"}}`,
+	} {
+		rows := sampleMessages(t, []sampleResult{{"read", "ordinary"}, {"read", "sensitive"}})
+		encoded, _ := json.Marshal(arg)
+		ms := gjson.Parse(strings.Replace(string(rows), `"private-command"`, string(encoded), 1)).Get("messages").Array()
+		if len(selectHistory(ms, nil, 80000, "", "")) != 0 {
+			t.Fatal("sensitive argv: kept a partial group")
+		}
+	}
+	if !safeHistoryArgs(`{"argv":["--verbose","--quiet"]}`, "", "") {
+		t.Error("ordinary argv rejected")
+	}
+}
