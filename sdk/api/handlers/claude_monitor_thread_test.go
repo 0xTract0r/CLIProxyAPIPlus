@@ -33,3 +33,23 @@ func TestClaudeMonitorHeaderSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestGetAltHidesInternalChannels(t *testing.T) {
+	h := &BaseAPIHandler{}
+	for query, want := range map[string]string{
+		"alt=cpa-private-title":      "",
+		"$alt=cpa-private-title":     "",
+		"alt=cc-private-inspection":  "",
+		"$alt=cc-private-inspection": "",
+		"alt=sse":                    "",
+		"alt=json":                   "json",
+		"$alt=media":                 "media",
+		"":                           "",
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/chat/completions?"+query, nil)
+		if got := h.GetAlt(c); got != want {
+			t.Fatalf("GetAlt(%q) = %q want %q", query, got, want)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/constant"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/convtitle"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
@@ -225,6 +226,10 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	c.Header("Cache-Control", "no-store")
 	root, err := decodeRoot(raw, model)
+	titleID := ""
+	if err == nil {
+		titleID = monitoringSession(c, root)
+	}
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
 	}
@@ -250,6 +255,11 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	if err == nil {
 		err = b.complete(c, root, compact, refs)
+	}
+	if err == nil && !compact {
+		// The original client body is used; sanitized roots may carry image
+		// descriptions and must never reach the title excerpt.
+		convtitle.OfferCodex(c, titleID, raw)
 	}
 	if err != nil && c.Writer.Written() {
 		_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")

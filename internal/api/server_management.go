@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/convtitle"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/managementasset"
 	log "github.com/sirupsen/logrus"
 )
@@ -32,6 +33,8 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.PATCH("/config/cc-bridge", s.handlers.PrivateCC.Manage)
 		mgmt.GET("/config/private-routes", s.handlers.PrivateCC.ManageRoutes)
 		mgmt.PATCH("/config/private-routes", s.handlers.PrivateCC.ManageRoutes)
+		mgmt.GET("/conversation-titles", convtitle.Manage)
+		mgmt.POST("/conversation-titles", convtitle.Manage)
 		mgmt.GET("/config.yaml", s.mgmt.GetConfigYAML)
 		mgmt.PUT("/config.yaml", s.mgmt.PutConfigYAML)
 		mgmt.GET("/latest-version", s.mgmt.GetLatestVersion)
