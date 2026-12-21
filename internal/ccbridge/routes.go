@@ -38,7 +38,8 @@ var (
 // Public fields are separated from the credentials in storage. All routes
 // inherit the single, operator-provisioned caller scope.
 type routeFields struct {
-	Mode string `json:"compaction_mode,omitempty"`
+	Mode         string `json:"compaction_mode,omitempty"`
+	RecentTokens *int   `json:"recent_history_tokens,omitempty"`
 	Settings
 	Provider string `json:"provider_name"`
 	BaseURL  string `json:"base_url"`
@@ -67,6 +68,9 @@ type routeChange struct {
 }
 
 func (s routeFields) valid() bool {
+	if s.RecentTokens != nil && *s.RecentTokens != 0 && *s.RecentTokens != 80000 && *s.RecentTokens != 120000 {
+		return false
+	}
 	switch s.Mode {
 	case "", standardMode, structuredMode, recentMode:
 	default:
@@ -91,7 +95,7 @@ func (f routeFile) valid() bool {
 	aliases := make(map[string]bool)
 	for _, r := range f.Routes {
 		alias := strings.ToLower(r.Alias)
-		if (r.Mode != "" && !supportsHandoff(r.ID, r.BaseURL, r.Upstream)) || !r.valid() || (r.ID != legacyID && !routeID.MatchString(r.ID)) || ids[r.ID] || aliases[alias] ||
+		if ((r.Mode != "" || r.RecentTokens != nil) && !supportsHandoff(r.ID, r.BaseURL, r.Upstream)) || !r.valid() || (r.ID != legacyID && !routeID.MatchString(r.ID)) || ids[r.ID] || aliases[alias] ||
 			(r.ID != legacyID && alias == Alias) || alias == upstream || !genericKey.MatchString(r.Key) {
 			return false
 		}
@@ -197,12 +201,15 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 		return errSettings
 	}
 	if !supportsHandoff(item.ID, fields.BaseURL, fields.Upstream) {
-		if fields.Mode != "" {
+		if fields.Mode != "" || fields.RecentTokens != nil {
 			return errSettings
 		}
 	} else if fields.Mode == "" {
 		// Preserve a previously selected mode when older clients omit it.
 		fields.Mode = item.Mode
+	}
+	if fields.RecentTokens == nil && supportsHandoff(item.ID, fields.BaseURL, fields.Upstream) {
+		fields.RecentTokens = item.RecentTokens
 	}
 	fields.Provider = strings.TrimSpace(fields.Provider)
 	fields.DisplayName = strings.TrimSpace(fields.DisplayName)
