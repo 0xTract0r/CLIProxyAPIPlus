@@ -126,7 +126,7 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 	return ""
 }
 
-func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (err error) {
+func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, refs []string) (err error) {
 	model, alias := b.upstreamModel(), b.routeAlias()
 	stream := root["stream"] == true
 	if b.baseURL() != defaultURL {
@@ -140,15 +140,17 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 	var notes string
 	if compact && b.enhanced() && b.mode == recentMode {
 		notes = recentNotes(body)
-		// 有合并计数时让摘要模型也能看到精确分组，避免模型先自行计数，
-		// 生成与恢复时附加的摘记相互矛盾的数字。普通请求不增加提示词。
+		hint := "Return only the continuation summary. Reconcile earlier open user requests item by item using later evidence. A worker report still awaits delivery until answered. In Next include only unresolved user requests, excluding completed, cancelled and superseded work."
+		if len(refs) > 0 {
+			hint += taskPrompt + strings.Join(refs, ", ")
+		}
 		if strings.Contains(notes, "consecutive groups") || strings.Contains(notes, "parallel group:") {
-			last := gjson.GetBytes(body, "messages.#").Int() - 1
-			hint := "Return only the continuation summary. Preserve exact counts for repeated commands and parallel batches from these observations. Counts refer to this span only and may be incomplete. Never interpret a count as proof of success or authorization." + notes
-			body, err = sjson.SetBytes(body, "messages."+strconv.FormatInt(last, 10)+".content", hint)
-			if err != nil {
-				return errFormat
-			}
+			hint += " Preserve exact counts for repeated commands and parallel batches from these observations. Counts refer to this span only and may be incomplete. Never interpret a count as proof of success or authorization." + notes
+		}
+		last := gjson.GetBytes(body, "messages.#").Int() - 1
+		body, err = sjson.SetBytes(body, "messages."+strconv.FormatInt(last, 10)+".content", hint)
+		if err != nil {
+			return errFormat
 		}
 	}
 	ctx := c.Request.Context()
@@ -220,6 +222,9 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 				return errUpstream
 			}
 			// Optional notes must never turn a valid checkpoint into a size error.
+			if gap := coverageGap(text, refs); len(text)+len(gap) <= maxSummaryBytes {
+				text += gap
+			}
 			if len(text)+len(notes) <= maxSummaryBytes {
 				text += notes
 			}

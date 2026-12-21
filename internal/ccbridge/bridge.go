@@ -227,6 +227,10 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
 	}
+	var refs []string
+	if err == nil && b.enhanced() && b.mode == recentMode {
+		refs = markHistory(root, compact)
+	}
 	if err == nil && b.desktop1214() {
 		err = normalizeDesktopReceipts(root)
 	}
@@ -244,7 +248,7 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		err = normalizeInput(root)
 	}
 	if err == nil {
-		err = b.complete(c, root, compact)
+		err = b.complete(c, root, compact, refs)
 	}
 	if err != nil && c.Writer.Written() {
 		_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")
