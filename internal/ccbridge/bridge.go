@@ -1,4 +1,4 @@
-// Package ccbridge serves a private Responses alias without registering a
+// Package ccbridge serves private Responses aliases without registering a
 // provider, credential, or fallback in the shared model router.
 package ccbridge
 
@@ -22,12 +22,13 @@ import (
 const (
 	Alias       = "cc-1214-sol"
 	upstream    = "deepseek-v4.1-flash-1214-uncensored"
-	endpoint    = "https://inference.compute.cheap/v1/chat/completions"
+	endpoint    = defaultURL + completions
 	contextSize = 1048576
 )
 
 type Bridge struct {
 	key, scope, model string
+	id, base          string
 	settings          Settings
 	client            *http.Client
 	vision            visionFunc
@@ -57,23 +58,31 @@ func (r *Route) Handle(c *gin.Context, raw []byte, compact bool) bool {
 	if !reserved {
 		return false
 	}
-	return r.active().handlePrivate(c, raw, compact)
+	return r.active(name).handlePrivate(c, raw, compact)
 }
 
-func (r *Route) active() *Bridge {
+func (r *Route) active(name string) *Bridge {
 	if r == nil || r.manager == nil || r.manager.HomeEnabled() {
 		return nil
 	}
-	cfg, err := readConfig(r.path)
-	if err != nil || cfg.Disabled {
+	cfg, err := loadRoutes(r.path)
+	if err != nil {
 		return nil
 	}
-	model := cfg.Vision
+	for _, rec := range cfg.Routes {
+		if !rec.Disabled && (name == rec.Alias || name == Alias && rec.ID == legacyID) {
+			return r.bridge(rec, cfg.Scope)
+		}
+	}
+	return nil
+}
+
+func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
+	model := rec.Vision
 	manager := r.manager
-	b := &Bridge{key: cfg.Key, scope: cfg.Scope, model: model, cache: &r.cache, settings: cfg.Settings,
-		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	b := &Bridge{key: rec.Key, scope: scope, model: model, id: rec.ID, base: rec.BaseURL, cache: &r.cache, settings: rec.Settings, client: providerClient(rec.BaseURL)}
 	b.vision = func(ctx context.Context, data, question string) (string, error) {
-		if manager.HomeEnabled() {
+		if model == "off" || manager.HomeEnabled() {
 			return "", errVision
 		}
 		// No Gin context, user headers, conversation IDs, tool definitions,
@@ -109,27 +118,6 @@ func (r *Route) active() *Bridge {
 	return b
 }
 
-func Reserved(model string) bool {
-	name := strings.ToLower(strings.TrimSpace(model))
-	for _, part := range strings.Split(name, "/") {
-		base, _, _ := strings.Cut(part, "(")
-		if base == Alias || base == upstream {
-			return true
-		}
-		if aliasPattern.MatchString(base) || modelPattern.MatchString(base) {
-			names, err := readReservations(configPath() + ".reserved")
-			if err != nil || names[nameDigest(base)] {
-				return true
-			}
-			cfg, err := readConfig(configPath())
-			if err == nil && (strings.EqualFold(cfg.Alias, base) || cfg.Upstream == base) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (b *Bridge) routeAlias() string {
 	if b.settings.Alias != "" {
 		return b.settings.Alias
@@ -144,34 +132,71 @@ func (b *Bridge) upstreamModel() string {
 	return upstream
 }
 
-func (b *Bridge) Allowed(c *gin.Context) bool {
-	if b == nil || b.key == "" || b.vision == nil || c.GetString("accessProvider") != access.DefaultAccessProviderName {
+func allowed(c *gin.Context, scope string) bool {
+	if c.GetString("accessProvider") != access.DefaultAccessProviderName {
 		return false
 	}
 	principal := c.GetString("userApiKey")
-	return principal != "" && subtle.ConstantTimeCompare([]byte(session.CallerScope(principal)), []byte(b.scope)) == 1
+	return principal != "" && subtle.ConstantTimeCompare([]byte(session.CallerScope(principal)), []byte(scope)) == 1
 }
 
-func (r *Route) Model(c *gin.Context) map[string]any {
-	b := r.active()
-	if !b.Allowed(c) {
+func (b *Bridge) Allowed(c *gin.Context) bool {
+	return b != nil && b.key != "" && b.vision != nil && allowed(c, b.scope)
+}
+
+// A nil slice means there is no authorized snapshot. An empty, non-nil slice
+// means this caller has disabled all routes and a sync client may prune them.
+func (r *Route) Models(c *gin.Context) []map[string]any {
+	if r == nil || r.manager == nil || r.manager.HomeEnabled() {
 		return nil
 	}
-	return gin.H{"id": b.routeAlias(), "object": "model", "owned_by": "compute-cheap", "display_name": b.settings.DisplayName, "description": b.settings.Description, "context_length": contextSize, "input_modalities": []string{"text", "image"}, "supported_input_modalities": []string{"text", "image"}}
+	cfg, err := loadRoutes(r.path)
+	if err != nil || !allowed(c, cfg.Scope) {
+		return nil
+	}
+	models := make([]map[string]any, 0, len(cfg.Routes))
+	for _, rec := range cfg.Routes {
+		if rec.Disabled {
+			continue
+		}
+		modalities := []string{"text"}
+		if rec.Vision != "off" {
+			modalities = append(modalities, "image")
+		}
+		size, provider := contextSize, "compute-cheap"
+		if rec.BaseURL != defaultURL {
+			size, provider = 128000, "private-route"
+		}
+		models = append(models, gin.H{"id": rec.Alias, "private_route_id": rec.ID, "object": "model", "owned_by": provider, "display_name": rec.DisplayName, "description": rec.Description, "context_length": size, "input_modalities": modalities, "supported_input_modalities": modalities})
+	}
+	return models
 }
 
 // Decorate only a freshly synthesized entry, never a cached model template.
-func Decorate(entry map[string]any) {
-	entry["input_modalities"] = []string{"text", "image"}
-	entry["supports_image_detail_original"] = true
+func Decorate(entry, model map[string]any) {
+	for _, field := range []string{"private_route_id", "input_modalities", "display_name", "description"} {
+		entry[field] = model[field]
+	}
+	entry["supports_image_detail_original"] = len(model["input_modalities"].([]string)) > 1
+	entry["context_window"] = model["context_length"]
+	entry["max_context_window"] = model["context_length"]
+	entry["supported_in_api"] = true
+	entry["visibility"] = "list"
 	entry["prefer_websockets"] = false
 	entry["use_responses_lite"] = false
 	entry["supports_search_tool"] = false
 	entry["supports_reasoning_summaries"] = false
 	entry["supports_reasoning_summary_parameter"] = false
-	entry["default_reasoning_level"] = "high"
-	entry["auto_compact_token_limit"] = 800000
-	entry["supported_reasoning_levels"] = []gin.H{{"effort": "none", "description": "No reasoning"}, {"effort": "high", "description": "High reasoning"}}
+	entry["supports_reasoning_effort_updates"] = false
+	if model["owned_by"] == "compute-cheap" {
+		entry["default_reasoning_level"] = "high"
+		entry["auto_compact_token_limit"] = 800000
+		entry["supported_reasoning_levels"] = []gin.H{{"effort": "none", "description": "No reasoning"}, {"effort": "high", "description": "High reasoning"}}
+	} else {
+		entry["default_reasoning_level"] = "none"
+		entry["auto_compact_token_limit"] = 100000
+		entry["supported_reasoning_levels"] = []gin.H{{"effort": "none", "description": "Provider default"}}
+	}
 }
 
 func fail(c *gin.Context, code int, message string) {
@@ -189,7 +214,7 @@ func (b *Bridge) Handle(c *gin.Context, raw []byte, compact bool) bool {
 
 func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	model := gjson.GetBytes(raw, "model").String()
-	if !b.Allowed(c) || (model != Alias && model != b.routeAlias()) || !strings.HasPrefix(c.Request.URL.Path, "/v1/responses") {
+	if !b.Allowed(c) || (model != b.routeAlias() && (model != Alias || (b.id != "" && b.id != legacyID))) || !strings.HasPrefix(c.Request.URL.Path, "/v1/responses") {
 		fail(c, 404, "Model unavailable")
 		return true
 	}
