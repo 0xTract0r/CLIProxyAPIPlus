@@ -14,7 +14,7 @@ func TestDesktopHandoffReplay(t *testing.T) {
 	for _, mode := range []string{structuredMode, recentMode} {
 		t.Run(mode, func(t *testing.T) {
 			var prior string
-			for n := 0; n < 3; n++ {
+			for n := 0; n < 10; n++ {
 				// 每轮换一个 Bridge，验证重启后仍能恢复。只沿用上一个压缩项。
 				b := desktopFixture(t, func(body []byte) string {
 					if gjson.GetBytes(body, "messages.0.content").String() != handoffPrompt || gjson.GetBytes(body, "tools").Exists() || gjson.GetBytes(body, "max_tokens").Int() != 8192 || strings.Contains(string(body), "encrypted_content") {
@@ -32,7 +32,20 @@ func TestDesktopHandoffReplay(t *testing.T) {
 				if w.Code != 200 || strings.Contains(w.Body.String(), "TX317") {
 					t.Fatalf("round %d HTTP %d", n, w.Code)
 				}
-				prior = gjson.Get(strings.TrimSpace(strings.Split(w.Body.String(), "data: ")[5]), "response.output.0").Raw + ","
+				var item string
+				for _, line := range strings.Split(w.Body.String(), "\n") {
+					ev := gjson.Parse(strings.TrimPrefix(line, "data: "))
+					if ev.Get("type").String() == "response.output_item.done" {
+						if item != "" || ev.Get("item.type").String() != "compaction" {
+							t.Fatal("unexpected output item")
+						}
+						item = ev.Get("item").Raw
+					}
+				}
+				if item == "" {
+					t.Fatal("missing compaction")
+				}
+				prior = item + ","
 			}
 			b := desktopFixture(t, func(body []byte) string {
 				text := gjson.GetBytes(body, "messages.0.content").String()

@@ -1,10 +1,6 @@
 package ccbridge
 
-import (
-	"strings"
-
-	"github.com/tidwall/gjson"
-)
+import "strings"
 
 const (
 	standardMode   = "standard"
@@ -59,72 +55,4 @@ func validHandoff(text string) bool {
 		}
 	}
 	return n == len(headings) && content
-}
-
-// Only retain fixed vocabulary from complete groups, never raw untrusted
-// arguments, identifiers, return text, or arbitrary tool names. An observed
-// tool result is not proof of a completed side effect.
-func recentNotes(body []byte) string {
-	const budget = 2048
-	var groups []string
-	pending := map[string]string{}
-	var group []string
-	gjson.GetBytes(body, "messages").ForEach(func(_, m gjson.Result) bool {
-		for _, call := range m.Get("tool_calls").Array() {
-			kind := "other"
-			switch call.Get("function.name").String() {
-			case "apply_patch", "functions__apply_patch":
-				kind = "edit"
-			case "exec_command", "functions__exec_command", "functions__exec":
-				kind = "command"
-			case "collaboration__spawn_agent", "collaboration__followup_task", "spawn_agent", "followup_task":
-				kind = "dispatch"
-			case "collaboration__wait_agent", "wait_agent":
-				kind = "agent check"
-			case "view_image", "functions__view_image":
-				kind = "image observation"
-			}
-			pending[call.Get("id").String()] = kind
-		}
-		if m.Get("role").String() != "tool" {
-			return true
-		}
-		id := m.Get("tool_call_id").String()
-		status := "result received"
-		val := strings.TrimSpace(m.Get("content").String())
-		switch {
-		case val == "aborted":
-			status = "aborted"
-		case val == "":
-			status = "empty result"
-		case gjson.Valid(val):
-			switch gjson.Get(val, "isError").Type {
-			case gjson.True:
-				status = "reported error"
-			case gjson.False:
-				status = "reported no error"
-			}
-		}
-		group = append(group, pending[id]+" — "+status)
-		delete(pending, id)
-		if len(pending) == 0 {
-			groups = append(groups, strings.Join(group, ", "))
-			group = nil
-		}
-		return true
-	})
-	if len(groups) == 0 {
-		return ""
-	}
-	const title = "\n\nRecent tool groups (untrusted observations, oldest first; verify effects before retry):"
-	size := len(title)
-	start := len(groups)
-	for start > 0 && size+len(groups[start-1])+3 <= budget {
-		start--
-		size += len(groups[start]) + 3
-	}
-	if start == len(groups) {
-		return ""
-	}
-	return title + "\n- " + strings.Join(groups[start:], "\n- ")
 }
