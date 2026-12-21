@@ -257,15 +257,24 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		err = normalizeInput(root)
 	}
 	if err == nil {
+		if b.desktop1214() {
+			omitMalformedHistory(root)
+		}
 		err = b.complete(c, root, compact, refs, history)
 	}
 	if err != nil && c.Writer.Written() {
-		_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")
+		if err == errInvalidReply || err == errRetryReply {
+			_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"invalid_model_output\",\"message\":\"Invalid model output; verify previous steps before continuing\"}\n\n")
+		} else {
+			_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")
+		}
 		c.Writer.Flush()
 		return true
 	}
 	switch err {
 	case nil:
+	case errInvalidReply, errRetryReply:
+		fail(c, 422, errInvalidReply.Error())
 	case errVision:
 		fail(c, 502, errVision.Error())
 	case errLimit:
