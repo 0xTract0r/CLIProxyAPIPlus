@@ -20,9 +20,32 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 	}
 	replay := items[:0]
 	seenAgent := false
+	// Keep this binding local to this replay. Only a validated NEW_TASK
+	// establishes the active parent and child, never a plain notification.
+	var activeHeader string
+	afterTaskOrReply := false
+	ordinary := make(map[string]string)
 	for _, raw := range items {
 		item, _ := raw.(map[string]any)
 		if item["type"] != "agent_message" {
+			// Follow-ups can also arrive just after a normal tool result.
+			// A new spawn must never serve as its own continuation proof.
+			// toChat still enforces pairing and ordering for the full replay.
+			id, _ := item["call_id"].(string)
+			afterTaskOrReply = false
+			switch item["type"] {
+			case "message", nil, "":
+				afterTaskOrReply = item["role"] == "assistant"
+			case "function_call", "custom_tool_call":
+				name, _ := item["name"].(string)
+				delete(ordinary, id)
+				if activeHeader != "" && id != "" && name != "" && name != "spawn_agent" && !strings.HasSuffix(name, "__spawn_agent") {
+					ordinary[id] = item["type"].(string) + "_output"
+				}
+			case "function_call_output", "custom_tool_call_output":
+				afterTaskOrReply = ordinary[id] == item["type"]
+				delete(ordinary, id)
+			}
 			replay = append(replay, raw)
 			continue
 		}
@@ -32,6 +55,8 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 		if strings.TrimSpace(author) == "" || strings.TrimSpace(recipient) == "" || len(content) == 0 {
 			return nil, errFormat
 		}
+		followup := afterTaskOrReply
+		afterTaskOrReply = false
 		for i, part := range content {
 			block, _ := part.(map[string]any)
 			text, _ := block["text"].(string)
@@ -46,7 +71,10 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 				}
 				header := content[0].(map[string]any)["text"].(string)
 				echo, _ := block["encrypted_content"].(string)
-				n, task, err := agentTask(replay, author, recipient, header, echo, !seenAgent)
+				// A retry can follow the first task immediately. When a new
+				// spawn is present it must pass the original dispatch checks.
+				standalone := (!seenAgent && freshAgentContext(replay)) || (followup && header == activeHeader)
+				n, task, err := agentTask(replay, author, recipient, header, echo, standalone)
 				if err != nil {
 					return nil, err
 				}
@@ -56,6 +84,9 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 						replay = append(replay[:n], replay[n+1:]...)
 					}
 				}
+				clear(ordinary)
+				activeHeader = header
+				afterTaskOrReply = true
 				text = task
 			default:
 				return nil, errFormat
@@ -103,16 +134,16 @@ func freshAgentContext(replay []any) bool {
 	return strings.HasPrefix(last, "<environment_context>") && strings.HasSuffix(last, "</environment_context>")
 }
 
-// Both wire formats use the encrypted_content label. Do not decode it.
-// A nonnegative index identifies an inherited spawn, -1 a fresh task.
-func agentTask(replay []any, author, recipient, header, echo string, first bool) (int, string, error) {
+// Codex uses the encrypted_content label for task text. Do not decode it.
+// A nonnegative index identifies an inherited spawn, -1 a fresh or follow-up task.
+func agentTask(replay []any, author, recipient, header, echo string, standalone bool) (int, string, error) {
 	child, ok := strings.CutPrefix(recipient, author+"/")
 	if !ok || !agentPath.MatchString(author) || !agentPath.MatchString(recipient) || strings.Contains(child, "/") ||
 		!strings.HasPrefix(header, "Message Type: NEW_TASK\n") || !strings.HasSuffix(strings.TrimSpace(header), "Payload:") ||
 		strings.TrimSpace(echo) == "" || opaqueTask.MatchString(strings.TrimSpace(echo)) {
 		return 0, "", errFormat
 	}
-	if first && freshAgentContext(replay) {
+	if standalone {
 		expected := "Message Type: NEW_TASK\nTask name: " + recipient + "\nSender: " + author + "\nPayload:\n"
 		if header != expected || opaqueTask.MatchString(strings.Join(strings.FieldsFunc(strings.TrimSpace(echo), func(r rune) bool { return r == '\r' || r == '\n' }), "")) {
 			return 0, "", errFormat

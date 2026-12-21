@@ -187,6 +187,86 @@ func TestPrivateAgentRejectsInvalidFreshTask(t *testing.T) {
 	}
 }
 
+func TestPrivateAgentFollowup(t *testing.T) {
+	const assistant = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Completed."}]}`
+	const read = `{"type":"function_call","name":"read","arguments":"{}","call_id":"call_read"}`
+	const output = `{"type":"function_call_output","call_id":"call_read","output":"ok"}`
+	const abort = `{"type":"function_call_output","call_id":"call_worker","output":"aborted"}`
+	fresh := strings.Join([]string{forkContext, environment, assignment}, ",")
+	inherited := strings.Join([]string{spawn, abort, forkContext, assignment}, ",")
+	follow := strings.Replace(assignment, "Synthetic task.", "Additional task.", 1)
+	nested := strings.ReplaceAll(spawn+","+forkContext+","+assignment, "/root", "/root/worker")
+	wrap := func(input string) string { return `{"model":"cc-1214-sol","input":[` + input + `]}` }
+	for _, tc := range []struct {
+		name, input  string
+		pairs, tasks int
+	}{
+		{"fresh", fresh + "," + assistant + "," + follow, 0, 1},
+		{"inherited", inherited + "," + assistant + "," + follow, 1, 1},
+		{"adjacent retry", inherited + "," + follow, 1, 1},
+		{"repeated", fresh + "," + follow + "," + assistant + "," + follow, 0, 2},
+		{"after ordinary result", fresh + "," + assistant + "," + read + "," + output + "," + follow, 1, 1},
+		{"after inherited result", inherited + "," + assistant + "," + read + "," + output + "," + follow, 2, 1},
+		{"tools", fresh + "," + read + "," + output + "," + assistant + "," + follow, 1, 1},
+		{"nested", fresh + "," + nested + "," + assistant + "," + strings.ReplaceAll(follow, "/root", "/root/worker"), 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := fixture(t, func(body []byte) string {
+				if strings.Contains(string(body), "encrypted_content") || strings.Contains(string(body), "internal-marker") {
+					t.Fatal("agent envelope leaked")
+				}
+				var count, calls, outputs int
+				for _, m := range gjson.GetBytes(body, "messages").Array() {
+					if m.Get("role").String() == "user" && m.Get("content.1.text").String() == "Additional task." {
+						count++
+					}
+					if m.Get("tool_calls.0.id").Exists() {
+						calls++
+					}
+					if m.Get("tool_call_id").Exists() {
+						outputs++
+					}
+				}
+				if count != tc.tasks || calls != tc.pairs || outputs != tc.pairs {
+					t.Fatal("task or tool pair lost")
+				}
+				return reply
+			})
+			if w := request(t, b, wrap(tc.input), "owner", "child", false, false); w.Code != 200 {
+				t.Fatal("follow-up failed", w.Code)
+			}
+		})
+	}
+	prefix := fresh + "," + assistant + ","
+	for name, input := range map[string]string{
+		"no prior task":          assistant + "," + follow,
+		"plain notice":           notification + "," + assistant + "," + follow,
+		"other child":            prefix + strings.ReplaceAll(follow, "worker", "other"),
+		"other sender":           prefix + strings.ReplaceAll(follow, "/root", "/root/other"),
+		"missing sender":         prefix + strings.Replace(follow, `Sender: /root\n`, "", 1),
+		"wrong task header":      prefix + strings.Replace(follow, "Task name: /root/worker", "Task name: /root/other", 1),
+		"wrong envelope":         prefix + strings.Replace(follow, "/root/worker", "/root/other", 1),
+		"new aborted dispatch":   prefix + spawn + "," + abort + "," + follow,
+		"new completed dispatch": prefix + spawn + "," + spawnOutput + "," + follow,
+		"unpaired result":        prefix + output + "," + follow,
+		"wrong result ID":        prefix + read + "," + strings.Replace(output, "call_read", "other", 1) + "," + follow,
+		"wrong result type":      prefix + read + "," + strings.Replace(output, "function_call_output", "custom_tool_call_output", 1) + "," + follow,
+		"new dispatch mismatch":  fresh + "," + spawn + "," + abort + "," + forkContext + "," + follow,
+		"nested stale parent":    fresh + "," + nested + "," + assistant + "," + follow,
+		"unrelated tool":         fresh + "," + read + "," + assistant + "," + follow,
+		"opaque":                 prefix + strings.Replace(follow, "Additional task.", strings.Repeat("A", 64), 1),
+		"nonprinting":            prefix + strings.Replace(follow, "Additional task.", `test\u0000hidden`, 1),
+		"media":                  prefix + strings.Replace(follow, "Additional task.", pngFixture(t, 3), 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := fixture(t, func([]byte) string { t.Fatal("invalid follow-up reached provider"); return "" })
+			if w := request(t, b, wrap(input), "owner", "child", false, false); w.Code != 400 {
+				t.Fatal("unexpected status", w.Code)
+			}
+		})
+	}
+}
+
 func TestPrivateAgentDynamicNamespace(t *testing.T) {
 	const raw = `{"model":"cc-1214-sol","input":[{"type":"additional_tools","role":"developer","tools":[{"type":"namespace","name":"collaboration","tools":[{"type":"function","name":"spawn_agent","description":"private-schema","parameters":{"type":"object"}}]}]},{"role":"user","content":"private-message"}]}`
 	const toolsResponse = `{"id":"resp0","choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"collaboration__spawn_agent","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`
