@@ -81,6 +81,47 @@ data: [DONE]
 	}
 }
 
+func TestPrivateAgentDesktopAbortedSpawn(t *testing.T) {
+	const placeholder = `{"type":"function_call_output","call_id":"call_worker","output":"aborted"}`
+	child := strings.Join([]string{spawn, placeholder, forkContext, forkContext, forkContext, assignment}, ",")
+	wrap := func(input string) string { return `{"model":"cc-1214-sol","input":[` + input + `]}` }
+	calls := 0
+	b := fixture(t, func(body []byte) string {
+		calls++
+		messages := gjson.GetBytes(body, "messages").Array()
+		if len(messages) != 6 ||
+			messages[0].Get("tool_calls.0.id").String() != "call_worker" ||
+			messages[1].Get("role").String() != "tool" ||
+			messages[1].Get("tool_call_id").String() != "call_worker" ||
+			messages[1].Get("content").String() != "aborted" ||
+			messages[5].Get("role").String() != "user" ||
+			messages[5].Get("content.1.text").String() != "Synthetic task." {
+			t.Fatal("inherited spawn pair or child task was lost")
+		}
+		return reply
+	})
+	if w := request(t, b, wrap(child), "owner", "child", false, false); w.Code != 200 || calls != 1 {
+		t.Fatal("Desktop child failed", w.Code)
+	}
+	for name, input := range map[string]string{
+		"mismatched ID":    strings.Replace(child, "call_worker", "other", 1),
+		"other result":     strings.Replace(child, "aborted", "started", 1),
+		"other tool":       strings.Replace(child, "spawn_agent", "read", 1),
+		"other namespace":  strings.Replace(child, "collaboration", "other", 1),
+		"custom result":    strings.Replace(child, "function_call_output", "custom_tool_call_output", 1),
+		"intervening item": strings.Replace(child, placeholder, forkContext+","+placeholder, 1),
+		"missing spawn":    strings.TrimPrefix(child, spawn+","),
+		"wrong task":       strings.Replace(child, "Synthetic task.", "Other task.", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := fixture(t, func([]byte) string { t.Fatal("malformed pair forwarded"); return "" })
+			if w := request(t, b, wrap(input), "owner", "child", false, false); w.Code != 400 {
+				t.Fatal("unexpected status", w.Code)
+			}
+		})
+	}
+}
+
 func TestPrivateAgentReplayRejectsInvalidHandoffs(t *testing.T) {
 	b := fixture(t, func([]byte) string { t.Fatal("invalid handoff reached provider"); return "" })
 	child := strings.Join([]string{spawn, forkContext, assignment}, ",")
