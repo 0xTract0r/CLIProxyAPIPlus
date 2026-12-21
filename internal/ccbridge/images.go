@@ -159,8 +159,11 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	networkEvents := false
 	clean := func(text string) string {
 		if b.desktop1214() {
-			networkEvents = networkEvents || strings.Contains(text, "Network.requestWillBeSent") || strings.Contains(text, "Network.responseReceived")
-			text = cleanNetworkImageURLs(text)
+			updated := cleanNetworkImageURLs(text)
+			// A decoded method may use JSON escapes. Every projection requires
+			// the residual guard, even if no literal method is present.
+			networkEvents = networkEvents || updated != text || strings.Contains(text, "Network.") || strings.Contains(text, `\u`)
+			text = updated
 		}
 		return cleanToolText(text)
 	}
