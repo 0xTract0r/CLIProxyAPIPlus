@@ -59,6 +59,11 @@ func TestNetworkImageURLStrictBoundaries(t *testing.T) {
 		strings.Replace(event, "url", "preview", 1),
 		strings.Replace(event, img, "data:image/png;base64,AAAA", 1),
 		event + " plain text",
+		`{"method":"Network.responseReceived","url":"data:image/svg+xml,%3Csvg%3E"}`,
+		`[` + event + `,{"method":"Network.responseReceived","url":"data:image/svg+xml,%3Csvg%3E"}]`,
+		strings.TrimSuffix(event, "}") + `,"preview":{"url":"Data:Image/svg+xml,%3Csvg%3E"}}`,
+		strings.TrimSuffix(event, "}") + `,"preview":"d\u0061ta:image/svg+xml,%3Csvg%3E"}`,
+		strings.TrimSuffix(event, "}") + `,"preview":"data:image\/svg+xml,%3Csvg%3E"}`,
 		strings.TrimSuffix(event, "}") + fmt.Sprintf(`,"screenshot":%q}`, img),
 	} {
 		payload, _ := json.Marshal(s)

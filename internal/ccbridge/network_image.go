@@ -2,6 +2,8 @@ package ccbridge
 
 import (
 	"encoding/json"
+	"io"
+	"regexp"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -58,4 +60,42 @@ func cleanNetworkImageURLs(text string) string {
 	}
 	result.WriteString(text[offset:])
 	return result.String()
+}
+
+var imageScheme = regexp.MustCompile(`(?i)data:image/[a-z0-9.+_-]+[;,]`)
+
+// Scan JSON keys and values (including duplicate keys) after projection.
+// Chrome may also emit percent-encoded SVG data, without a base64 marker.
+func nestedImageURL(text string, depth int) bool {
+	if imageScheme.MatchString(strings.ReplaceAll(text, `\/`, "/")) {
+		return true
+	}
+	if !strings.Contains(text, `\`) {
+		return false
+	}
+	if depth > 3 {
+		return true
+	}
+
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return true
+		}
+		v, ok := tok.(string)
+		if ok && imageScheme.MatchString(strings.ReplaceAll(v, `\/`, "/")) {
+			return true
+		}
+		if ok && strings.Contains(v, `\u`) && json.Valid([]byte(v)) {
+			if nestedImageURL(v, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }

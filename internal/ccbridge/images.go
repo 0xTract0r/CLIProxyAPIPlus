@@ -156,8 +156,10 @@ func cleanToolText(text string) string {
 // Only images at supported Responses input positions may trigger a
 // visual request. Never walk tool schemas, instructions or metadata for work.
 func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
+	networkEvents := false
 	clean := func(text string) string {
 		if b.desktop1214() {
+			networkEvents = networkEvents || strings.Contains(text, "Network.requestWillBeSent") || strings.Contains(text, "Network.responseReceived")
 			text = cleanNetworkImageURLs(text)
 		}
 		return cleanToolText(text)
@@ -303,7 +305,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 		}
 	}
 	remaining, err := json.Marshal(root)
-	if err != nil || containsMedia(string(remaining)) {
+	if err != nil || containsMedia(string(remaining)) || (networkEvents && nestedImageURL(string(remaining), 0)) {
 		return nil, errPicture
 	}
 	if agents {
