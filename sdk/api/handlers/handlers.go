@@ -426,6 +426,11 @@ func (h *BaseAPIHandler) GetContextWithCancel(handler interfaces.APIHandler, c *
 	}
 	if endpoint != "" {
 		newCtx = logging.WithEndpoint(newCtx, endpoint)
+		if endpoint == "POST /v1/messages" {
+			if values := c.Request.Header.Values("X-Claude-Code-Session-Id"); len(values) == 1 {
+				newCtx = coreusage.WithClaudeCodeThread(newCtx, values[0])
+			}
+		}
 	}
 	newCtx = logging.WithResponseStatusHolder(newCtx)
 	newCtx = logging.WithResponseHeadersHolder(newCtx)

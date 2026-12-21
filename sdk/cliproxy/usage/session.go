@@ -29,3 +29,23 @@ func SessionIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(sessionIDContextKey{}).(string)
 	return strings.TrimSpace(id)
 }
+
+// Snapshot only the inbound Claude Code header. The affinity ID may be
+// rewritten or derived from content and must not identify a monitor thread.
+type claudeCodeThreadKey struct{}
+
+func WithClaudeCodeThread(ctx context.Context, id string) context.Context {
+	id = strings.TrimSpace(id)
+	if len(id) != 36 {
+		return ctx
+	}
+	return context.WithValue(ctx, claudeCodeThreadKey{}, id)
+}
+
+func ClaudeCodeThread(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(claudeCodeThreadKey{}).(string)
+	return id
+}
