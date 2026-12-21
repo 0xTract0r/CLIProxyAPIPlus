@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -146,19 +145,6 @@ func (f *routeFile) save(path string, previous []Settings) error {
 	sum := sha256.Sum256(data)
 	f.Revision = hex.EncodeToString(sum[:])
 	return nil
-}
-
-func sharedModel(name string) bool {
-	reg := registry.GetGlobalRegistry()
-	if len(reg.GetModelProviders(name)) > 0 {
-		return true
-	}
-	for _, model := range reg.GetAvailableModels("openai") {
-		if id, ok := model["id"].(string); ok && strings.EqualFold(id, name) {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *Route) applyChange(f *routeFile, p routeChange) error {

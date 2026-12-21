@@ -118,44 +118,6 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	return b
 }
 
-// Match raw names, prefixed requests and effort suffixes before the shared
-// router or body logger can observe them. The sidecar retains digests after
-// rename, deletion or withdrawal of the private file.
-func Reserved(model string) bool {
-	name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(model)), "(")
-	if name == "" {
-		return false
-	}
-	path := configPath()
-	names, readErr := readReservations(path + ".reserved")
-	if len(names) == 0 {
-		if names == nil {
-			names = make(map[string]bool)
-		}
-		if cfg, err := loadRoutes(path); err == nil {
-			for _, v := range cfg.Routes {
-				names[nameDigest(v.Alias)] = true
-				names[nameDigest(v.Upstream)] = true
-			}
-		}
-	}
-	// Only suffixes up to the maximum upstream ID length can be reserved.
-	// Bound hashing work even for a request with a very large prefix.
-	for suffix := name; ; {
-		if suffix == Alias || suffix == upstream || len(suffix) <= 160 && names[nameDigest(suffix)] {
-			return true
-		}
-		_, rest, ok := strings.Cut(suffix, "/")
-		if !ok {
-			break
-		}
-		suffix = rest
-	}
-	// An unreadable tombstone file must not disable unrelated registered
-	// public models. Unknown names remain private until recovery.
-	return readErr != nil && !sharedModel(name)
-}
-
 func (b *Bridge) routeAlias() string {
 	if b.settings.Alias != "" {
 		return b.settings.Alias

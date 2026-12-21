@@ -19,7 +19,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -269,7 +268,7 @@ func (r *Route) Manage(c *gin.Context) {
 			return
 		}
 		for _, name := range []string{patch.Alias, patch.Upstream} {
-			if name != cfg.Alias && name != cfg.Upstream && len(registry.GetGlobalRegistry().GetModelProviders(name)) > 0 {
+			if name != cfg.Alias && name != cfg.Upstream && sharedModel(name) {
 				c.JSON(422, gin.H{"error": "model_conflict"})
 				return
 			}

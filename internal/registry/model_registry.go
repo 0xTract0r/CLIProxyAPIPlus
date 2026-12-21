@@ -1106,6 +1106,18 @@ func (r *ModelRegistry) GetModelCount(modelID string) int {
 	return 0
 }
 
+// RegisteredModelIDs includes temporarily suspended models, which must
+// not lose their names to new routes while they are unavailable.
+func (r *ModelRegistry) RegisteredModelIDs() []string {
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+	ids := make([]string, 0, len(r.models))
+	for id := range r.models {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // GetModelProviders returns provider identifiers that currently supply the given model
 // Parameters:
 //   - modelID: The model ID to check

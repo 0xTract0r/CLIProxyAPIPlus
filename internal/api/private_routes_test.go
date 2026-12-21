@@ -3,8 +3,10 @@ package api
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -123,6 +125,21 @@ func TestPrivateRoutesLifecycle(t *testing.T) {
 		patch(change("create", "", fields, key), 400)
 		delete(fields, param)
 	}
+	// Neither an alias nor a raw upstream name can capture a registered
+	// model behind a prefix, even during temporary suspension.
+	reg := registry.GetGlobalRegistry()
+	reg.RegisterClient("prefix-fixture", "codex", []*registry.ModelInfo{{ID: "org/sub/Public-Name"}})
+	t.Cleanup(func() { reg.UnregisterClient("prefix-fixture") })
+	reg.SuspendClientModel("prefix-fixture", "org/sub/Public-Name", "maintenance")
+	for _, field := range []string{"alias", "upstream_model"} {
+		original := fields[field]
+		fields[field] = "public-name"
+		patch(change("create", "", fields, key), 422)
+		fields[field] = original
+	}
+	if ccbridge.Reserved("org/sub/Public-Name") {
+		t.Fatal("shared model captured")
+	}
 	create := change("create", "", fields, key)
 	state = patch(create, 200)
 	patch(create, 409)
@@ -192,5 +209,32 @@ func TestPrivateRoutesProtectSharedModels(t *testing.T) {
 	}
 	if ccbridge.Reserved("public-shared-model(high)") || !ccbridge.Reserved("unknown-retired") || !ccbridge.Reserved("cc-1214-sol") {
 		t.Fatal("unexpected routing after reservation read failure")
+	}
+}
+
+func TestPrivateRoutesRestoreAlongsideHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routes")
+	t.Setenv("CPA_CC_CONFIG", path)
+	digest := sha256.Sum256([]byte("retired"))
+	if err := os.WriteFile(path+".reserved", []byte(fmt.Sprintf(`{"%x":true}`, digest)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !ccbridge.Reserved("retired") || ccbridge.Reserved("ds-restored") {
+		t.Fatal("unexpected initial names")
+	}
+	data := []byte(`{"alias":"ds-restored","upstream_model":"deepseek-restored","api_key":"fixture-key","caller_scope":"` + session.CallerScope("owner") + `"}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"DS-restored", "org/ds-restored(high)", "deepseek-restored", "retired"} {
+		if !ccbridge.Reserved(name) {
+			t.Fatalf("unprotected after restore: %s", name)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if !ccbridge.Reserved("retired") {
+		t.Fatal("lost retained names")
 	}
 }
