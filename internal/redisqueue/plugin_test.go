@@ -586,3 +586,32 @@ func TestUsageQueueSessionID(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeMonitorThread(t *testing.T) {
+	const id = "abcdef01-0123-4567-8abc-123456789abc"
+	for _, tc := range []struct{ name, endpoint, header, want string }{
+		{"messages", "POST /v1/messages", id, "claude:" + id},
+		{"no-header", "POST /v1/messages", "", ""},
+		{"opaque", "POST /v1/messages", "user-private", ""},
+		{"invalid", "POST /v1/messages", "zzzzzzzz-0123-4567-8abc-123456789abc", ""},
+		{"other-endpoint", "POST /v1/responses", id, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withEnabledQueue(t, func() {
+				ctx := internallogging.WithEndpoint(context.Background(), tc.endpoint)
+				ctx = coreusage.WithClaudeCodeThread(ctx, tc.header)
+				ctx = coreusage.WithSessionID(ctx, "claude:00000000-0000-4000-8000-000000000002")
+				mgr := coreusage.NewManager(16)
+				defer mgr.Stop()
+				mgr.Register(&usageQueuePlugin{})
+				mgr.Publish(ctx, coreusage.Record{Model: "test", Provider: "claude", ExecutorType: "ClaudeExecutor"})
+				data := waitForSinglePayload(t, 2*time.Second)
+				if tc.want == "" {
+					requireMissingField(t, data, "session_id")
+				} else {
+					requireStringField(t, data, "session_id", tc.want)
+				}
+			})
+		})
+	}
+}
