@@ -113,12 +113,16 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 
 func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (err error) {
 	model, alias := b.upstreamModel(), b.routeAlias()
+	if b.baseURL() != defaultURL {
+		// Plain Chat Completions providers may reject CC-specific effort hints.
+		root["reasoning"] = map[string]any{"effort": "none"}
+	}
 	body, source, err := toChat(root, compact, model)
 	if err != nil {
 		return err
 	}
 	ctx := c.Request.Context()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.baseURL()+completions, bytes.NewReader(body))
 	if err != nil {
 		return errUpstream
 	}
@@ -128,7 +132,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 	// internal cache namespace. Queue and export share one tagged digest.
 	digest := sha256.Sum256([]byte(strings.TrimSpace(c.GetString("userApiKey"))))
 	record := usage.Record{
-		Provider: "compute-cheap", Source: "compute-cheap", ExecutorType: "CCBridge", Model: model, Alias: alias,
+		Provider: b.source(), Source: b.source(), ExecutorType: "CCBridge", Model: model, Alias: alias,
 		APIKey:          "ccbridge:" + alias + ":sha256:" + hex.EncodeToString(digest[:]),
 		SessionID:       monitoringSession(c, root),
 		ReasoningEffort: gjson.GetBytes(body, "reasoning_effort").String(),

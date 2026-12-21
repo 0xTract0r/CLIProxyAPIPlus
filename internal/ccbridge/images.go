@@ -262,7 +262,7 @@ func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session stri
 	}
 	seen := make(map[[32]byte]string)
 	for _, p := range pics {
-		if b.vision == nil {
+		if b.vision == nil || b.model == "off" {
 			return errVision
 		}
 		text, ok := seen[p.digest]
@@ -280,7 +280,7 @@ func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session stri
 			if session == "" {
 				text, err = load()
 			} else {
-				key := sha256.Sum256([]byte(b.scope + "\x00" + b.model + "\x00" + session + "\x00" + string(p.digest[:])))
+				key := sha256.Sum256([]byte(b.scope + "\x00" + b.id + "\x00" + b.baseURL() + "\x00" + b.model + "\x00" + session + "\x00" + string(p.digest[:])))
 				text, err = b.cache.lookup(ctx, key, refresh, load)
 			}
 			if err != nil {

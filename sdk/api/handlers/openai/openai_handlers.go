@@ -62,27 +62,31 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 // and specifications in OpenAI-compatible format.
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// Upstream Codex clients request a trimmed catalog via the client_version query.
+	private := h.PrivateCC.Models(c)
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		catalog := h.codexClientModelsResponse()
-		if model := h.PrivateCC.Model(c); model != nil {
-			extra := CodexClientModelsResponse([]map[string]any{model})
-			entries, _ := extra["models"].([]map[string]any)
-			if len(entries) == 1 {
-				ccbridge.Decorate(entries[0])
-				current, _ := catalog["models"].([]map[string]any)
-				catalog["models"] = append(current, entries[0])
+		if private != nil {
+			current, _ := catalog["models"].([]map[string]any)
+			ids := make([]string, 0, len(private))
+			for _, model := range private {
+				entries, _ := CodexClientModelsResponse([]map[string]any{model})["models"].([]map[string]any)
+				if len(entries) != 1 {
+					c.Status(http.StatusServiceUnavailable)
+					return
+				}
+				ccbridge.Decorate(entries[0], model)
+				current = append(current, entries[0])
+				ids = append(ids, model["private_route_id"].(string))
 			}
+			catalog["models"] = current
+			catalog["private_routes"] = gin.H{"version": 1, "ids": ids}
 		}
 		c.JSON(http.StatusOK, catalog)
 		return
 	}
-
-	// Return the full model metadata so fork-specific capability fields
-	// (e.g. supported_parameters, additional_speed_tiers, service_tiers) are
-	// preserved for standard OpenAI /v1/models consumers.
 	models := h.Models()
-	if model := h.PrivateCC.Model(c); model != nil {
-		models = append(append([]map[string]any(nil), models...), model)
+	if len(private) > 0 {
+		models = append(append([]map[string]any(nil), models...), private...)
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"object": "list",

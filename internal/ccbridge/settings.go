@@ -68,24 +68,39 @@ func (s Settings) valid() bool {
 		utf8.RuneCountInString(s.Description) <= 240 && strings.IndexFunc(s.DisplayName+s.Description, unicode.IsControl) < 0
 }
 
-func readConfig(path string) (privateConfig, error) {
-	var cfg privateConfig
+func readFile(path string) ([]byte, error) {
 	st, err := os.Lstat(path)
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() > 4096 {
-		return cfg, errSettings
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() > maxFileBytes {
+		return nil, errSettings
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return cfg, errSettings
+		return nil, errSettings
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !os.SameFile(st, info) || info.Mode().Perm() != 0600 {
-		return cfg, errSettings
+		return nil, errSettings
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 4097))
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	if err != nil || len(data) > maxFileBytes {
+		return nil, errSettings
+	}
+	return data, nil
+}
+
+func readConfig(path string) (privateConfig, error) {
+	data, err := readFile(path)
+	if err != nil {
+		return privateConfig{}, err
+	}
+	return legacyConfig(data)
+}
+
+func legacyConfig(data []byte) (privateConfig, error) {
+	var cfg privateConfig
 	cfg.Settings = Settings{Alias: Alias, DisplayName: "CC-1214-Sol", Description: Alias, Upstream: upstream, Vision: "gpt-6.2-sol"}
-	if err != nil || len(data) > 4096 || json.Unmarshal(data, &cfg) != nil || cfg.Key == "" || len(cfg.Scope) != 64 {
+	if len(data) > 4096 || json.Unmarshal(data, &cfg) != nil || cfg.Key == "" || len(cfg.Scope) != 64 {
 		return cfg, errSettings
 	}
 	if cfg.Vision == "" {
@@ -117,7 +132,7 @@ func (s *settingsLock) unwrap(encoded, version string) (string, bool) {
 	}
 	defer clear(plain)
 	key, ok := strings.CutPrefix(string(plain), version+"\n")
-	return key, ok && keyPattern.MatchString(key)
+	return key, ok && genericKey.MatchString(key)
 }
 
 // Keep only name digests separately from the credentials. Old conversations
@@ -143,14 +158,15 @@ func readReservations(path string) (map[string]bool, error) {
 	return names, nil
 }
 
-func storeReservations(path string, old, updated Settings) error {
+func storeReservations(path string, entries ...Settings) error {
 	path += ".reserved"
 	names, err := readReservations(path)
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{old.Alias, old.Upstream, updated.Alias, updated.Upstream} {
-		names[nameDigest(name)] = true
+	for _, entry := range entries {
+		names[nameDigest(entry.Alias)] = true
+		names[nameDigest(entry.Upstream)] = true
 	}
 	data, err := json.Marshal(names)
 	if err != nil || len(data) > 65536 {
@@ -189,8 +205,9 @@ func atomicWrite(path string, data []byte, revision string) error {
 		return closeErr
 	}
 	if revision != "" {
-		old, err := readConfig(path)
-		if err != nil || old.Revision != revision {
+		old, err := readFile(path)
+		sum := sha256.Sum256(old)
+		if err != nil || hex.EncodeToString(sum[:]) != revision {
 			return errSettings
 		}
 	}
@@ -268,7 +285,7 @@ func (r *Route) Manage(c *gin.Context) {
 		cfg.Settings = patch.Settings
 		if patch.KeyBox != "" {
 			key, ok := r.lock.unwrap(patch.KeyBox, cfg.Revision)
-			if !ok {
+			if !ok || !keyPattern.MatchString(key) || strings.Contains(publicFields, key) {
 				c.JSON(400, gin.H{"error": "invalid_key_box"})
 				return
 			}

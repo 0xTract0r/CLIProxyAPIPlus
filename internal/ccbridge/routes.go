@@ -1,0 +1,320 @@
+package ccbridge
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
+	"golang.org/x/crypto/nacl/box"
+)
+
+const (
+	legacyID     = "legacy"
+	maxFileBytes = 256 << 10
+	maxRoutes    = 64
+)
+
+var (
+	routeID     = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	routeAlias  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+	routeModel  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$`)
+	genericKey  = regexp.MustCompile(`^[!-~]{8,512}$`)
+	errConflict = errors.New("model_conflict")
+	errKey      = errors.New("invalid_key_box")
+)
+
+// Public fields are separated from the credentials in storage. All routes
+// inherit the single, operator-provisioned caller scope.
+type routeFields struct {
+	Settings
+	Provider string `json:"provider_name"`
+	BaseURL  string `json:"base_url"`
+}
+type routeView struct {
+	ID string `json:"id"`
+	routeFields
+}
+type routeRecord struct {
+	routeView
+	Key string `json:"api_key"`
+}
+type routeFile struct {
+	Version    int           `json:"version"`
+	Scope      string        `json:"caller_scope"`
+	Routes     []routeRecord `json:"routes"`
+	Generation string        `json:"generation"`
+	Revision   string        `json:"-"`
+}
+type routeChange struct {
+	Revision string       `json:"revision"`
+	Action   string       `json:"action"`
+	ID       string       `json:"id"`
+	Fields   *routeFields `json:"settings"`
+	KeyBox   string       `json:"key_box"`
+}
+
+func (s routeFields) valid() bool {
+	return routeAlias.MatchString(s.Alias) && !strings.EqualFold(s.Alias, "auto") &&
+		routeModel.MatchString(s.Upstream) && !strings.EqualFold(s.Upstream, "auto") &&
+		!strings.EqualFold(s.Alias, s.Upstream) && validBaseURL(s.BaseURL) &&
+		(s.Vision == "off" || s.Vision == "gpt-6.2-sol" || s.Vision == "gpt-6.1-sol") &&
+		strings.TrimSpace(s.Provider) != "" && utf8.RuneCountInString(s.Provider) <= 64 &&
+		strings.TrimSpace(s.DisplayName) != "" && utf8.RuneCountInString(s.DisplayName) <= 80 &&
+		utf8.RuneCountInString(s.Description) <= 240 &&
+		strings.IndexFunc(s.Provider+s.DisplayName+s.Description, unicode.IsControl) < 0
+}
+
+func (f routeFile) valid() bool {
+	if len(f.Routes) == 0 || len(f.Routes) > maxRoutes || len(f.Scope) != 64 || f.Routes[0].ID != legacyID {
+		return false
+	}
+	ids := make(map[string]bool)
+	aliases := make(map[string]bool)
+	for _, r := range f.Routes {
+		alias := strings.ToLower(r.Alias)
+		if !r.valid() || (r.ID != legacyID && !routeID.MatchString(r.ID)) || ids[r.ID] || aliases[alias] ||
+			(r.ID != legacyID && alias == Alias) || alias == upstream || !genericKey.MatchString(r.Key) {
+			return false
+		}
+		ids[r.ID] = true
+		aliases[alias] = true
+	}
+	aliases[Alias] = true
+	for _, r := range f.Routes {
+		if aliases[strings.ToLower(r.Upstream)] {
+			return false
+		}
+	}
+	return true
+}
+
+// Reading an old CC file never changes it. Only a successful mutation
+// migrates to v2. A v1 server cannot mistake a custom key for the CC key.
+func loadRoutes(path string) (routeFile, error) {
+	var f routeFile
+	data, err := readFile(path)
+	if err != nil || json.Unmarshal(data, &f) != nil {
+		return routeFile{}, errSettings
+	}
+	if f.Version == 0 && f.Routes == nil {
+		old, err := legacyConfig(data)
+		if err != nil {
+			return routeFile{}, err
+		}
+		f.Scope = old.Scope
+		f.Routes = []routeRecord{{routeView: routeView{ID: legacyID, routeFields: routeFields{Settings: old.Settings, Provider: "Compute Cheap", BaseURL: defaultURL}}, Key: old.Key}}
+	} else if f.Version != 2 || !f.valid() {
+		return routeFile{}, errSettings
+	}
+	sum := sha256.Sum256(data)
+	f.Revision = hex.EncodeToString(sum[:])
+	return f, nil
+}
+
+func (f *routeFile) save(path string, previous []Settings) error {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	f.Generation = hex.EncodeToString(nonce[:])
+	f.Version = 2
+	data, err := json.Marshal(f)
+	if err != nil || len(data) > maxFileBytes {
+		return errSettings
+	}
+	for _, r := range f.Routes {
+		previous = append(previous, r.Settings)
+	}
+	if err = storeReservations(path, previous...); err != nil {
+		return err
+	}
+	if err = atomicWrite(path, data, f.Revision); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(data)
+	f.Revision = hex.EncodeToString(sum[:])
+	return nil
+}
+
+func sharedModel(name string) bool {
+	reg := registry.GetGlobalRegistry()
+	if len(reg.GetModelProviders(name)) > 0 {
+		return true
+	}
+	for _, model := range reg.GetAvailableModels("openai") {
+		if id, ok := model["id"].(string); ok && strings.EqualFold(id, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Route) applyChange(f *routeFile, p routeChange) error {
+	idx := -1
+	var previous []Settings
+	for i, item := range f.Routes {
+		if item.ID == p.ID {
+			idx = i
+		}
+		previous = append(previous, item.Settings)
+	}
+	var item routeRecord
+	switch p.Action {
+	case "delete":
+		if idx <= 0 || p.Fields != nil || p.KeyBox != "" {
+			return errSettings
+		}
+		f.Routes = append(f.Routes[:idx], f.Routes[idx+1:]...)
+		return f.save(r.path, previous)
+	case "create":
+		if p.ID != "" || len(f.Routes) >= maxRoutes {
+			return errSettings
+		}
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return err
+		}
+		item.ID = hex.EncodeToString(id[:])
+	case "update":
+		if idx < 0 {
+			return errSettings
+		}
+		item = f.Routes[idx]
+	default:
+		return errSettings
+	}
+	if p.Fields == nil || !p.Fields.valid() {
+		return errSettings
+	}
+	fields := *p.Fields
+	fields.Provider = strings.TrimSpace(fields.Provider)
+	fields.DisplayName = strings.TrimSpace(fields.DisplayName)
+	fields.Description = strings.TrimSpace(fields.Description)
+	if !strings.EqualFold(fields.Alias, item.Alias) {
+		names, err := readReservations(r.path + ".reserved")
+		if err != nil {
+			return err
+		}
+		if (names[nameDigest(fields.Alias)] && !(item.ID == legacyID && fields.Alias == Alias)) || sharedModel(fields.Alias) {
+			return errConflict
+		}
+	}
+	if fields.Upstream != item.Upstream && sharedModel(fields.Upstream) {
+		return errConflict
+	}
+	if p.KeyBox != "" {
+		// Bind the replacement to both the operation and the exact target URL.
+		label := strings.Join([]string{p.Revision, p.Action, p.ID, fields.BaseURL}, "\n")
+		key, ok := r.lock.unwrap(p.KeyBox, label)
+		if !ok {
+			return errKey
+		}
+		item.Key = key
+	} else if fields.BaseURL != item.BaseURL {
+		return errKey
+	}
+	public := fields.Alias + "\n" + fields.Provider + "\n" + fields.DisplayName + "\n" + fields.Description + "\n" + fields.Upstream + "\n" + fields.BaseURL
+	if strings.Contains(public, f.Scope) || strings.Contains(public, item.Key) || strings.Contains(strings.ToLower(public), "cck_") {
+		return errSettings
+	}
+	for _, existing := range f.Routes {
+		if strings.Contains(public, existing.Key) {
+			return errSettings
+		}
+		if existing.BaseURL != fields.BaseURL && item.Key == existing.Key {
+			return errKey
+		}
+	}
+	item.routeFields = fields
+	if idx < 0 {
+		f.Routes = append(f.Routes, item)
+	} else {
+		f.Routes[idx] = item
+	}
+	if !f.valid() {
+		return errConflict
+	}
+	return f.save(r.path, previous)
+}
+
+// ManageRoutes is mounted only on the authenticated management group.
+func (r *Route) ManageRoutes(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if r == nil || r.manager == nil || r.manager.HomeEnabled() {
+		c.Status(404)
+		return
+	}
+	if c.Request.URL.RawQuery != "" {
+		c.Status(400)
+		return
+	}
+	patch := c.Request.Method == http.MethodPatch
+	var change routeChange
+	if patch {
+		if c.ContentType() != "application/json" {
+			c.Status(415)
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 8193))
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err != nil || len(raw) > 8192 || !json.Valid(raw) || dec.Decode(&change) != nil {
+			c.Status(400)
+			return
+		}
+	}
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	f, err := loadRoutes(r.path)
+	if err != nil {
+		if patch {
+			c.Status(409)
+		} else {
+			c.JSON(200, gin.H{"configured": false})
+		}
+		return
+	}
+	if r.lock.secret == nil {
+		r.lock.public, r.lock.secret, err = box.GenerateKey(rand.Reader)
+		if err != nil {
+			c.Status(500)
+			return
+		}
+	}
+	if patch {
+		if change.Revision != f.Revision {
+			c.Status(409)
+			return
+		}
+		if err = r.applyChange(&f, change); err != nil {
+			switch err {
+			case errSettings:
+				c.Status(400)
+			case errKey:
+				c.JSON(400, gin.H{"error": "invalid_key_box"})
+			case errConflict:
+				c.JSON(422, gin.H{"error": "model_conflict"})
+			default:
+				c.Status(500)
+			}
+			return
+		}
+	}
+	views := make([]routeView, 0, len(f.Routes))
+	for _, item := range f.Routes {
+		views = append(views, item.routeView)
+	}
+	c.JSON(200, gin.H{"configured": true, "routes": views, "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
+}
