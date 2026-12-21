@@ -74,37 +74,44 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 	} else {
 		source, _ = json.Marshal(responseSource(root))
 	}
+	if err := validateChat(body); err != nil {
+		return nil, nil, err
+	}
+	return body, source, nil
+}
+
+func validateChat(body []byte) error {
 	if !gjson.ValidBytes(body) || containsMedia(string(body)) {
-		return nil, nil, errPicture
+		return errPicture
 	}
 	var pending = map[string]bool{}
 	for _, msg := range gjson.GetBytes(body, "messages").Array() {
 		if msg.Get("role").String() == "tool" {
 			id := msg.Get("tool_call_id").String()
 			if !pending[id] {
-				return nil, nil, errFormat
+				return errFormat
 			}
 			delete(pending, id)
 		} else if len(pending) != 0 {
-			return nil, nil, errFormat
+			return errFormat
 		}
 		for _, call := range msg.Get("tool_calls").Array() {
 			id := call.Get("id").String()
 			if id == "" || pending[id] {
-				return nil, nil, errFormat
+				return errFormat
 			}
 			pending[id] = true
 		}
 		for _, part := range msg.Get("content").Array() {
 			if part.IsObject() && part.Get("type").String() != "text" {
-				return nil, nil, errPicture
+				return errPicture
 			}
 		}
 	}
 	if len(pending) > 0 {
-		return nil, nil, errFormat
+		return errFormat
 	}
-	return body, source, nil
+	return nil
 }
 
 // Only canonical Codex UUIDs may be joined to locally synced titles. Never
@@ -126,7 +133,7 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 	return ""
 }
 
-func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, refs []string) (err error) {
+func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, refs []string, history historyRequest) (err error) {
 	model, alias := b.upstreamModel(), b.routeAlias()
 	stream := root["stream"] == true
 	if b.baseURL() != defaultURL {
@@ -136,6 +143,10 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	body, source, err := b.toChat(root, compact, model)
 	if err != nil {
 		return err
+	}
+	var tail []historyGroup
+	if !compact || stream {
+		body, tail = history.prepare(body, compact, b.key, c.GetString("userApiKey"))
 	}
 	var notes string
 	if compact && b.enhanced() && b.mode == recentMode {
@@ -233,7 +244,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 			}
 		}
 		if stream {
-			return b.streamCompaction(c.Writer, root["model"].(string), start, text, tokens)
+			return b.streamCompaction(c.Writer, root["model"].(string), start, text, tokens, history, tail)
 		}
 		c.JSON(http.StatusOK, gin.H{"object": "response.compaction", "id": gjson.GetBytes(raw, "id").String(), "created_at": start.Unix(), "output": []any{
 			gin.H{"type": "message", "role": "user", "content": []any{gin.H{"type": "input_text", "text": "[Conversation summary]\n" + text}}},
