@@ -28,7 +28,7 @@ const (
 
 type Bridge struct {
 	key, scope, model string
-	id, base          string
+	id, base, mode    string
 	settings          Settings
 	client            *http.Client
 	vision            visionFunc
@@ -80,7 +80,7 @@ func (r *Route) active(name string) *Bridge {
 func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	model := rec.Vision
 	manager := r.manager
-	b := &Bridge{key: rec.Key, scope: scope, model: model, id: rec.ID, base: rec.BaseURL, cache: &r.cache, settings: rec.Settings, client: providerClient(rec.BaseURL)}
+	b := &Bridge{key: rec.Key, scope: scope, model: model, id: rec.ID, mode: rec.Mode, base: rec.BaseURL, cache: &r.cache, settings: rec.Settings, client: providerClient(rec.BaseURL)}
 	b.vision = func(ctx context.Context, data, question string) (string, error) {
 		if model == "off" || manager.HomeEnabled() {
 			return "", errVision
@@ -116,6 +116,10 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 		return strings.Join(text, "\n"), nil
 	}
 	return b
+}
+
+func (b *Bridge) desktop1214() bool {
+	return supportsHandoff(b.id, b.baseURL(), b.upstreamModel())
 }
 
 func (b *Bridge) routeAlias() string {
@@ -222,6 +226,9 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	root, err := decodeRoot(raw, model)
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
+	}
+	if err == nil && b.desktop1214() {
+		err = normalizeDesktopReceipts(root)
 	}
 	if err == nil {
 		sessionID := strings.TrimSpace(c.GetHeader("session_id"))
