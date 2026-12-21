@@ -96,6 +96,19 @@ func inheritedSpawn(replay []any, author, recipient, header, echo string) (int, 
 	if n < 0 || n == len(replay)-1 {
 		return 0, "", errFormat
 	}
+	// Desktop may close the inherited spawn with an "aborted" placeholder
+	// before sending the child request. Keep this exact pair in the replay.
+	if result, _ := replay[n].(map[string]any); result["type"] == "function_call_output" {
+		if n == 0 || result["output"] != "aborted" {
+			return 0, "", errFormat
+		}
+		id, _ := result["call_id"].(string)
+		spawn, _ := replay[n-1].(map[string]any)
+		if id == "" || spawn["call_id"] != id {
+			return 0, "", errFormat
+		}
+		n--
+	}
 	call, _ := replay[n].(map[string]any)
 	id, _ := call["call_id"].(string)
 	args, _ := call["arguments"].(string)
