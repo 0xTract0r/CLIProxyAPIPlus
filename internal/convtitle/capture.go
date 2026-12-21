@@ -73,31 +73,19 @@ func Capture(c *gin.Context, endpoint string, body []byte) func(success bool) {
 		// Never name the title model's own traffic.
 		return nil
 	}
-	excerpt := Excerpt(proto, body)
-	return func(success bool) {
-		// Failed turns never change state. A successful but sensitive or
-		// unusable turn withdraws the older, unprocessed excerpt.
-		if !success {
-			return
-		}
-		if excerpt == "" {
-			s.Withdraw(id)
-			return
-		}
-		s.Offer(id, excerpt)
-	}
+	// Snapshot and registration happen together so a turn captured before a
+	// disable/enable switch, or overtaken by a newer turn, can never settle.
+	return s.begin(id, Excerpt(proto, body))
 }
 
-// OfferCodex is used by private routes that already resolved a validated
-// Codex thread ID and handle their own Responses body.
-func OfferCodex(c *gin.Context, id string, body []byte) {
+// CaptureCodex is used by private routes that already resolved a validated
+// Codex thread ID and handle their own Responses body. It must be called before
+// execution with the original client body; the returned function settles the
+// turn and must be called on every exit path.
+func CaptureCodex(c *gin.Context, id string, body []byte) func(success bool) {
 	s := Default()
-	if !ValidThread(id) || !strings.HasPrefix(id, "codex:") || !s.Enabled() || !authenticated(c) {
-		return
+	if !ValidThread(id) || !strings.HasPrefix(id, "codex:") || !s.Enabled() || !authenticated(c) || len(body) == 0 {
+		return nil
 	}
-	if excerpt := Excerpt(ProtocolResponses, body); excerpt != "" {
-		s.Offer(id, excerpt)
-	} else {
-		s.Withdraw(id)
-	}
+	return s.begin(id, Excerpt(ProtocolResponses, body))
 }

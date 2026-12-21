@@ -451,7 +451,9 @@ conv-titles	capture-hook	pattern	offerTitle := captureConversationTitle\(c, endp
 conv-titles	body-snapshot	pattern	SetConversationTitleBody\(c, body\)	sdk/api/handlers/request_body.go
 conv-titles	claude-body	pattern	handlers.SetConversationTitleBody\(c, rawJSON\)	sdk/api/handlers/claude/code_handlers.go
 conv-titles	ws-body	pattern	handlers.SetConversationTitleBody\(c, requestJSON\)	sdk/api/handlers/openai/openai_responses_websocket.go
-conv-titles	ccbridge-offer	pattern	convtitle.OfferCodex\(c, titleID, raw\)	internal/ccbridge/bridge.go
+conv-titles	ccbridge-capture	pattern	settleTitle = convtitle.CaptureCodex\(c, monitoringSession\(c, root\), raw\)	internal/ccbridge/bridge.go
+conv-titles	ccbridge-settle	pattern	defer func\(\) \{ settleTitle\(err == nil && !compact\) \}\(\)	internal/ccbridge/bridge.go
+conv-titles	turn-order-regression	symbol	^func TestTurnOrderAndGeneration\(	internal/convtitle/service_test.go
 conv-titles	exchange-get	pattern	mgmt.GET\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
 conv-titles	exchange-post	pattern	mgmt.POST\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
 conv-titles	oauth-only-executor	pattern	auth.AuthKind\(\) != cliproxyauth.AuthKindOAuth	internal/runtime/executor/codex_executor_execute.go

@@ -439,3 +439,109 @@ func TestThreadIDMatchesMonitor(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnOrderAndGeneration(t *testing.T) {
+	s, _ := newTestService(nil)
+	s.Enable(true)
+	ids := func() map[string]bool {
+		out := map[string]bool{}
+		for _, c := range s.Exchange(ExchangeRequest{}).Candidates {
+			out[c.SessionID] = true
+		}
+		return out
+	}
+	// Older turn settles after a newer sensitive turn already succeeded.
+	older := s.begin(codexID, "整理旧的需求")
+	newer := s.begin(codexID, "")
+	newer(true)
+	older(true)
+	if ids()[codexID] {
+		t.Fatal("older turn revived a withdrawn candidate")
+	}
+	// A later failure never masks an earlier success.
+	ok := s.begin(codexID, "整理新的需求")
+	failed := s.begin(codexID, "")
+	ok(true)
+	failed(false)
+	if !ids()[codexID] {
+		t.Fatal("later failure masked an earlier success")
+	}
+	// Settling twice is a no-op; the turn table drains once nothing is in flight.
+	ok(true)
+	if len(s.turns) != 0 {
+		t.Fatalf("turn table kept %d entries", len(s.turns))
+	}
+	// A turn captured before a disable/enable switch never applies.
+	s.Withdraw(codexID)
+	stale := s.begin(claudeID, "整理任务")
+	s.Enable(false)
+	s.Enable(true)
+	stale(true)
+	if ids()[claudeID] {
+		t.Fatal("turn crossed a disable/enable boundary")
+	}
+	// Disabled: nothing is registered.
+	s.Enable(false)
+	if s.begin(codexID, "整理任务") != nil {
+		t.Fatal("registered while disabled")
+	}
+	// The table is bounded; when full a turn is skipped safely.
+	s.Enable(true)
+	for i := 0; i < maxInflight; i++ {
+		if s.begin(fakeID(i), "整理任务") == nil {
+			t.Fatal("unexpected skip")
+		}
+	}
+	if s.begin(fakeID(maxInflight+1), "整理任务") != nil || len(s.turns) != maxInflight {
+		t.Fatal("turn table unbounded")
+	}
+	s.Enable(false)
+	if len(s.turns) != 0 {
+		t.Fatal("disable kept turns")
+	}
+}
+
+func TestSupersededInflightResultDropped(t *testing.T) {
+	for _, tc := range []struct {
+		name, next string
+		keep       bool
+	}{{"different summary", "新的标题内容", false}, {"repeated tool turn", "旧的标题内容", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			start, release := make(chan struct{}), make(chan struct{})
+			s, _ := newTestService(func(context.Context, string) (string, error) {
+				close(start)
+				<-release
+				return "旧消息标题", nil
+			})
+			s.Enable(true)
+			s.Offer(codexID, "旧的标题内容")
+			s.Exchange(ExchangeRequest{Approve: []string{codexID}})
+			<-start
+			s.Offer(codexID, tc.next)
+			close(release)
+			time.Sleep(30 * time.Millisecond)
+			r := s.Exchange(ExchangeRequest{})
+			if (len(r.Titles) == 1) != tc.keep {
+				t.Fatalf("titles %+v", r.Titles)
+			}
+			// The cooldown still applies; the superseded summary is not re-queued.
+			s.Offer(codexID, "又一条新内容")
+			if len(s.Exchange(ExchangeRequest{}).Candidates) != 0 {
+				t.Fatal("cooldown bypassed")
+			}
+		})
+	}
+}
+
+func TestCandidatesFullSnapshot(t *testing.T) {
+	s, _ := newTestService(nil)
+	s.Enable(true)
+	for i := 0; i < maxPending+20; i++ {
+		s.Offer(fakeID(i), "需要命名")
+	}
+	for round := 0; round < 3; round++ {
+		if got := len(s.Exchange(ExchangeRequest{}).Candidates); got != maxPending {
+			t.Fatalf("round %d exposed %d/%d candidates", round, got, maxPending)
+		}
+	}
+}

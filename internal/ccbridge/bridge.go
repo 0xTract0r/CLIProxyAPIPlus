@@ -226,9 +226,16 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	c.Header("Cache-Control", "no-store")
 	root, err := decodeRoot(raw, model)
-	titleID := ""
-	if err == nil {
-		titleID = monitoringSession(c, root)
+	// Capture the original client body before any sanitization so image
+	// descriptions never reach the title excerpt; settle on every exit path.
+	var settleTitle func(bool)
+	if err == nil && !compact {
+		settleTitle = convtitle.CaptureCodex(c, monitoringSession(c, root), raw)
+	}
+	if settleTitle != nil {
+		// Compaction turns (including streams converted by a trigger) are not
+		// user turns and settle as no-ops.
+		defer func() { settleTitle(err == nil && !compact) }()
 	}
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
@@ -255,11 +262,6 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	if err == nil {
 		err = b.complete(c, root, compact, refs)
-	}
-	if err == nil && !compact {
-		// The original client body is used; sanitized roots may carry image
-		// descriptions and must never reach the title excerpt.
-		convtitle.OfferCodex(c, titleID, raw)
 	}
 	if err != nil && c.Writer.Written() {
 		_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")

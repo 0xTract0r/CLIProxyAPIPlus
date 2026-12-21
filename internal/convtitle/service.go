@@ -22,6 +22,7 @@ const (
 	Model = "gpt-6-luna"
 
 	maxPending    = 256
+	maxInflight   = 1024
 	maxAttempts   = 4096
 	maxResults    = 256
 	maxWorkers    = 2
@@ -55,6 +56,16 @@ type pending struct {
 	seen     time.Time
 	approved time.Time
 	running  bool
+	// stale marks a running job whose excerpt was replaced by a newer turn.
+	stale bool
+}
+
+// turnState orders concurrent requests of one conversation. It only exists
+// while at least one turn is in flight, so the table stays bounded.
+type turnState struct {
+	next     uint64 // last issued inbound sequence
+	settled  uint64 // newest sequence that already succeeded
+	inflight int
 }
 
 type result struct {
@@ -71,6 +82,7 @@ type Service struct {
 	pending  map[string]*pending
 	results  map[string]result
 	attempts map[string]time.Time
+	turns    map[string]*turnState
 	slots    chan struct{}
 	generate Generator
 	now      func() time.Time
@@ -87,6 +99,7 @@ func New(gen Generator) *Service {
 		pending:  make(map[string]*pending),
 		results:  make(map[string]result),
 		attempts: make(map[string]time.Time),
+		turns:    make(map[string]*turnState),
 		slots:    make(chan struct{}, maxWorkers),
 		generate: gen,
 		now:      time.Now,
@@ -126,6 +139,8 @@ func (s *Service) Enable(on bool) {
 	// Abort in-flight generations on every switch so a stale run never lands.
 	s.stop()
 	s.ctx, s.stop = context.WithCancel(context.Background())
+	// Turns captured in an earlier period can never settle into this one.
+	s.turns = make(map[string]*turnState)
 	if !on {
 		s.pending = make(map[string]*pending)
 		s.results = make(map[string]result)
@@ -172,11 +187,23 @@ func (s *Service) Offer(id, excerpt string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.enabled {
-		return
+	if s.enabled {
+		s.offerLocked(id, excerpt)
 	}
+}
+
+// offerLocked stores excerpt for id. Caller holds s.mu.
+func (s *Service) offerLocked(id, excerpt string) {
 	now := s.now()
 	if p, ok := s.pending[id]; ok {
+		if p.running {
+			// A newer, different summary supersedes the running job; its result
+			// is dropped and the conversation waits for the normal cooldown.
+			if p.excerpt != excerpt {
+				p.stale = true
+			}
+			return
+		}
 		p.excerpt, p.seen = excerpt, now
 		return
 	}
@@ -198,8 +225,69 @@ func (s *Service) Withdraw(id string) {
 		return
 	}
 	s.mu.Lock()
-	delete(s.pending, id)
+	s.withdrawLocked(id)
 	s.mu.Unlock()
+}
+
+// withdrawLocked drops held state for id. Caller holds s.mu.
+func (s *Service) withdrawLocked(id string) {
+	if p, ok := s.pending[id]; ok && p.running {
+		p.stale = true
+		return
+	}
+	delete(s.pending, id)
+}
+
+// begin registers an inbound turn for id in the current enabled period and
+// returns its settle function. It returns nil when the feature is off or the
+// bounded turn table is full (the turn is then simply not named).
+func (s *Service) begin(id, excerpt string) func(success bool) {
+	if s == nil || !ValidThread(id) || utf8.RuneCountInString(excerpt) > maxExcerptRunes {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.enabled {
+		return nil
+	}
+	t, ok := s.turns[id]
+	if !ok {
+		if len(s.turns) >= maxInflight {
+			return nil
+		}
+		t = &turnState{}
+		s.turns[id] = t
+	}
+	t.next++
+	t.inflight++
+	seq, gen := t.next, s.gen
+	done := false
+	return func(success bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if done {
+			return
+		}
+		done = true
+		if gen != s.gen || s.turns[id] != t {
+			// Captured before a disable/enable switch: never applies.
+			return
+		}
+		t.inflight--
+		// Only the newest successful turn may change state; a later failure
+		// never masks an earlier success.
+		if success && seq > t.settled {
+			t.settled = seq
+			if excerpt == "" {
+				s.withdrawLocked(id)
+			} else {
+				s.offerLocked(id, excerpt)
+			}
+		}
+		if t.inflight == 0 {
+			delete(s.turns, id)
+		}
+	}
 }
 
 // prune drops expired state. Caller holds s.mu.
@@ -291,7 +379,7 @@ func (s *Service) Exchange(req ExchangeRequest) ExchangeResponse {
 	}
 	s.dispatch(now)
 	for id, p := range s.pending {
-		if len(resp.Candidates) >= maxBatch {
+		if len(resp.Candidates) >= maxPending {
 			break
 		}
 		if p.running || !p.approved.IsZero() {
@@ -355,7 +443,7 @@ func (s *Service) run(parent context.Context, id string, p *pending, gen uint64,
 		return
 	}
 	delete(s.pending, id)
-	if title == "" || gen != s.gen || !s.enabled || len(s.results) >= maxResults {
+	if p.stale || title == "" || gen != s.gen || !s.enabled || len(s.results) >= maxResults {
 		return
 	}
 	s.results[id] = result{title: title, at: s.now(), gen: gen}
