@@ -118,6 +118,10 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	return b
 }
 
+func (b *Bridge) desktop1214() bool {
+	return b.id == legacyID && b.baseURL() == defaultURL && b.upstreamModel() == upstream
+}
+
 func (b *Bridge) routeAlias() string {
 	if b.settings.Alias != "" {
 		return b.settings.Alias
@@ -222,6 +226,9 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	root, err := decodeRoot(raw, model)
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
+	}
+	if err == nil && b.desktop1214() {
+		err = normalizeDesktopReceipts(root)
 	}
 	if err == nil {
 		sessionID := strings.TrimSpace(c.GetHeader("session_id"))

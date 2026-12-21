@@ -25,7 +25,7 @@ import (
 
 var errUpstream = errors.New("CC request failed")
 
-func toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
+func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
 	stream, _ := root["stream"].(bool)
 	if compact {
 		// Only the downstream Responses protocol streams a compaction.
@@ -61,7 +61,15 @@ func toChat(root map[string]any, compact bool, model string) (body, source []byt
 	}
 	// Keep function/namespace definitions for reverse conversion without
 	// echoing instructions, prompts or session metadata in completed events.
-	source, _ = json.Marshal(responseSource(root))
+	if b.desktop1214() {
+		src, sourceErr := desktopToolSource(root)
+		if sourceErr != nil {
+			return nil, nil, sourceErr
+		}
+		source, _ = json.Marshal(src)
+	} else {
+		source, _ = json.Marshal(responseSource(root))
+	}
 	if !gjson.ValidBytes(body) || containsMedia(string(body)) {
 		return nil, nil, errPicture
 	}
@@ -121,7 +129,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 		// Plain Chat Completions providers may reject CC-specific effort hints.
 		root["reasoning"] = map[string]any{"effort": "none"}
 	}
-	body, source, err := toChat(root, compact, model)
+	body, source, err := b.toChat(root, compact, model)
 	if err != nil {
 		return err
 	}
