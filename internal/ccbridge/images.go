@@ -155,6 +155,7 @@ func cleanToolText(text string) string {
 // visual request. Never walk tool schemas, instructions or metadata for work.
 func collectPictures(root map[string]any) ([]picture, error) {
 	var pics []picture
+	var agents bool
 	add := func(block map[string]any) error {
 		switch block["type"] {
 		case "image", "input_image", "image_url":
@@ -226,6 +227,9 @@ func collectPictures(root map[string]any) ([]picture, error) {
 					}
 				}
 			}
+		case "agent_message":
+			agents = true
+			continue
 		case "function_call", "custom_tool_call", "reasoning", "additional_tools", "compaction_summary":
 			continue
 		default:
@@ -251,6 +255,14 @@ func collectPictures(root map[string]any) ([]picture, error) {
 	remaining, err := json.Marshal(root)
 	if err != nil || containsMedia(string(remaining)) {
 		return nil, errPicture
+	}
+	if agents {
+		// Scan the original fields for hidden media before projecting any
+		// message. Reject malformed handoffs before invoking vision.
+		root["input"], err = normalizeAgentReplay(items)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return pics, nil
 }

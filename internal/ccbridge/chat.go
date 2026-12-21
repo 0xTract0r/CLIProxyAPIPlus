@@ -58,7 +58,7 @@ func toChat(root map[string]any, compact bool, model string) (body, source []byt
 	}
 	// Keep function/namespace definitions for reverse conversion without
 	// echoing instructions, prompts or session metadata in completed events.
-	source, _ = json.Marshal(gin.H{"model": root["model"], "tools": root["tools"]})
+	source, _ = json.Marshal(responseSource(root))
 	if !gjson.ValidBytes(body) || containsMedia(string(body)) {
 		return nil, nil, errPicture
 	}
