@@ -134,7 +134,7 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 }
 
 func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, refs []string, history historyRequest) (err error) {
-	model, alias := b.upstreamModel(), b.routeAlias()
+	model := b.upstreamModel()
 	stream := root["stream"] == true
 	if b.baseURL() != defaultURL {
 		// Plain Chat Completions providers may reject CC-specific effort hints.
@@ -164,6 +164,32 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 			return errFormat
 		}
 	}
+	plan := chatPlan{root: root, compact: compact, stream: stream, body: body, source: source, tail: tail, history: history, refs: refs, notes: notes}
+	err = b.sendAttempt(c, plan)
+	if err != errRetryReply || c.Writer.Written() || c.Request.Context().Err() != nil {
+		return err
+	}
+	plan.body, err = correctedRequest(body)
+	if err != nil || len(plan.body) > maxBody {
+		return errInvalidReply
+	}
+	return b.sendAttempt(c, plan)
+}
+
+type chatPlan struct {
+	root            map[string]any
+	compact, stream bool
+	body, source    []byte
+	tail            []historyGroup
+	history         historyRequest
+	refs            []string
+	notes           string
+}
+
+func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
+	root, compact, stream := plan.root, plan.compact, plan.stream
+	body, source := plan.body, plan.source
+	model, alias := b.upstreamModel(), b.routeAlias()
 	ctx := c.Request.Context()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.baseURL()+completions, bytes.NewReader(body))
 	if err != nil {
@@ -205,7 +231,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 		return errUpstream
 	}
 	if stream && !compact {
-		return streamChat(ctx, c.Writer, source, resp.Body, &record)
+		return streamChat(ctx, c.Writer, source, resp.Body, &record, b.desktop1214())
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil || !gjson.ValidBytes(raw) || !gjson.GetBytes(raw, "choices.0.message").IsObject() {
@@ -215,7 +241,19 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	if gjson.GetBytes(raw, "choices.0.finish_reason").String() == "length" {
 		return errLimit
 	}
+	if b.desktop1214() {
+		var guard replyGuard
+		guard.observe(raw, "message")
+		guard.scan.finish()
+		if guard.scan.invalid {
+			if compact || gjson.GetBytes(raw, "error").IsObject() {
+				return errInvalidReply
+			}
+			return guard.failure()
+		}
+	}
 	if compact {
+		refs, notes, history, tail := plan.refs, plan.notes, plan.history, plan.tail
 		content := gjson.GetBytes(raw, "choices.0.message.content")
 		text := strings.TrimSpace(content.String())
 		if content.Type != gjson.String || text == "" || containsMedia(text) {
@@ -258,12 +296,31 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	return nil
 }
 
-func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader io.Reader, record *usage.Record) error {
+func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader io.Reader, record *usage.Record, protect bool) error {
 	requested := gjson.GetBytes(source, "model").String()
 	scan := bufio.NewScanner(reader)
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
 	var state any
 	limited := false
+	var guard replyGuard
+	completed := false
+	send := func(line []byte) error {
+		events := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, requested, source, source, line, &state)
+		for _, event := range events {
+			if !w.Written() {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("X-Accel-Buffering", "no")
+			}
+			if _, err := w.Write(append(event, '\n', '\n')); err != nil {
+				return errUpstream
+			}
+			w.Flush()
+		}
+		if bytes.Equal(line, []byte("[DONE]")) && len(events) > 0 {
+			completed = true
+		}
+		return nil
+	}
 	for scan.Scan() {
 		line, ok := bytes.CutPrefix(scan.Bytes(), []byte("data:"))
 		if !ok {
@@ -288,18 +345,16 @@ func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader
 			}
 			continue
 		}
-		events := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, requested, source, source, line, &state)
-		for _, event := range events {
-			if !w.Written() {
-				w.Header().Set("Content-Type", "text/event-stream")
-				w.Header().Set("X-Accel-Buffering", "no")
-			}
-			if _, err := w.Write(append(event, '\n', '\n')); err != nil {
-				return errUpstream
-			}
-			w.Flush()
+		var err error
+		if protect {
+			err = guard.forward(line, done, send)
+		} else {
+			err = send(line)
 		}
-		if done && len(events) > 0 {
+		if err != nil {
+			return err
+		}
+		if completed {
 			return nil
 		}
 	}
