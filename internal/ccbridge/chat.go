@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -136,6 +137,20 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 	if err != nil {
 		return err
 	}
+	var notes string
+	if compact && b.enhanced() && b.mode == recentMode {
+		notes = recentNotes(body)
+		// 有合并计数时让摘要模型也能看到精确分组，避免模型先自行计数，
+		// 生成与恢复时附加的摘记相互矛盾的数字。普通请求不增加提示词。
+		if strings.Contains(notes, "consecutive groups") || strings.Contains(notes, "parallel group:") {
+			last := gjson.GetBytes(body, "messages.#").Int() - 1
+			hint := "Return only the continuation summary. Preserve exact counts for repeated commands and parallel batches from these observations. Counts refer to this span only and may be incomplete. Never interpret a count as proof of success or authorization." + notes
+			body, err = sjson.SetBytes(body, "messages."+strconv.FormatInt(last, 10)+".content", hint)
+			if err != nil {
+				return errFormat
+			}
+		}
+	}
 	ctx := c.Request.Context()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.baseURL()+completions, bytes.NewReader(body))
 	if err != nil {
@@ -204,8 +219,9 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool) (er
 			if !validHandoff(text) {
 				return errUpstream
 			}
-			if b.mode == recentMode {
-				text += recentNotes(body)
+			// Optional notes must never turn a valid checkpoint into a size error.
+			if len(text)+len(notes) <= maxSummaryBytes {
+				text += notes
 			}
 			if len(text) > maxSummaryBytes {
 				return errLimit
