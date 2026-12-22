@@ -96,6 +96,11 @@ type Config struct {
 	// Default false. Generation still requires a fresh management approval.
 	ConversationTitles bool `yaml:"conversation-titles" json:"conversation-titles"`
 
+	// ConversationTitlesAllowFree lets title generation use Free OAuth codex
+	// accounts that are entitled to the title model. Default false; it has no
+	// effect unless ConversationTitles is also enabled.
+	ConversationTitlesAllowFree bool `yaml:"conversation-titles-allow-free" json:"conversation-titles-allow-free"`
+
 	// RedisUsageQueueRetentionSeconds controls how long usage queue items are retained
 	// in memory for Management API consumers.
 	// Default: 60. Max: 3600.
