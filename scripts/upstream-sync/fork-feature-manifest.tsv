@@ -445,3 +445,17 @@ cc-private	settings-get	pattern	mgmt.GET\("/config/cc-bridge", s.handlers.Privat
 cc-private	settings-patch	pattern	mgmt.PATCH\("/config/cc-bridge", s.handlers.PrivateCC.Manage\)	internal/api/server_management.go
 cc-private	routes-get	pattern	mgmt.GET\("/config/private-routes", s.handlers.PrivateCC.ManageRoutes\)	internal/api/server_management.go
 cc-private	routes-patch	pattern	mgmt.PATCH\("/config/private-routes", s.handlers.PrivateCC.ManageRoutes\)	internal/api/server_management.go
+
+# Gateway conversation titles: authenticated inbound capture, management exchange and subscription-only gpt-6-luna call.
+conv-titles	capture-hook	pattern	offerTitle := captureConversationTitle\(c, endpoint\)	sdk/api/handlers/handlers.go
+conv-titles	body-snapshot	pattern	SetConversationTitleBody\(c, body\)	sdk/api/handlers/request_body.go
+conv-titles	claude-body	pattern	handlers.SetConversationTitleBody\(c, rawJSON\)	sdk/api/handlers/claude/code_handlers.go
+conv-titles	ws-body	pattern	handlers.SetConversationTitleBody\(c, requestJSON\)	sdk/api/handlers/openai/openai_responses_websocket.go
+conv-titles	ccbridge-capture	pattern	settleTitle = convtitle.CaptureCodex\(c, monitoringSession\(c, root\), raw\)	internal/ccbridge/bridge.go
+conv-titles	ccbridge-settle	pattern	defer func\(\) \{ settleTitle\(err == nil && !compact\) \}\(\)	internal/ccbridge/bridge.go
+conv-titles	turn-order-regression	symbol	^func TestTurnOrderAndGeneration\(	internal/convtitle/service_test.go
+conv-titles	exchange-get	pattern	mgmt.GET\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
+conv-titles	exchange-post	pattern	mgmt.POST\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
+conv-titles	oauth-only-executor	pattern	auth.AuthKind\(\) != cliproxyauth.AuthKindOAuth	internal/runtime/executor/codex_executor_execute.go
+conv-titles	e2e-regression	symbol	^func TestGatewayConversationTitles\(	internal/api/conversation_titles_test.go
+conv-titles	transport-regression	symbol	^func TestCodexPrivateTitleTransport\(	internal/runtime/executor/codex_private_vision_test.go

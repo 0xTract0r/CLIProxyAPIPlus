@@ -18,9 +18,9 @@ func init() {
 
 type usageQueuePlugin struct{}
 
-// Only Codex thread UUIDs can be matched by the monitor. Other affinity keys
+// Only explicit Codex and Claude Code thread UUIDs are safe here. Other affinity keys
 // can be arbitrary client metadata and must not be copied into queue payloads.
-var codexThreadID = regexp.MustCompile(`^codex:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var monitorThreadID = regexp.MustCompile(`^(codex|claude):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Record) {
 	if p == nil {
@@ -92,7 +92,15 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 	if sessionID == "" {
 		sessionID = coreusage.SessionIDFromContext(ctx)
 	}
-	if !codexThreadID.MatchString(sessionID) {
+	// Read only the original Claude Code header. Never export agent IDs,
+	// account fallbacks, generated upstream headers or metadata.user_id.
+	endpoint := resolveEndpoint(ctx)
+	if endpoint == "POST /v1/messages" {
+		sessionID = "claude:" + strings.ToLower(coreusage.ClaudeCodeThread(ctx))
+	} else if !strings.HasPrefix(sessionID, "codex:") {
+		sessionID = ""
+	}
+	if !monitorThreadID.MatchString(sessionID) {
 		sessionID = ""
 	}
 	detail := requestDetail{
@@ -118,7 +126,7 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		ExecutorType:        executorType,
 		Model:               modelName,
 		Alias:               aliasName,
-		Endpoint:            resolveEndpoint(ctx),
+		Endpoint:            endpoint,
 		AuthType:            authType,
 		APIKey:              apiKey,
 		RequestID:           requestID,

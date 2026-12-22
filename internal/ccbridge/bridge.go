@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/constant"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/convtitle"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
@@ -232,6 +233,17 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	c.Header("Cache-Control", "no-store")
 	root, err := decodeRoot(raw, model)
+	// Capture the original client body before any sanitization so image
+	// descriptions never reach the title excerpt; settle on every exit path.
+	var settleTitle func(bool)
+	if err == nil && !compact {
+		settleTitle = convtitle.CaptureCodex(c, monitoringSession(c, root), raw)
+	}
+	if settleTitle != nil {
+		// Compaction turns (including streams converted by a trigger) are not
+		// user turns and settle as no-ops.
+		defer func() { settleTitle(err == nil && !compact) }()
+	}
 	history := b.historyRequest(c, root)
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
