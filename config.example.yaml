@@ -160,6 +160,11 @@ usage-statistics-enabled: false
 # subscription-backed gpt-6-luna inference, never to the panel or logs.
 conversation-titles: false
 
+# Allow title generation to use Free OAuth codex accounts that are entitled to
+# gpt-6-luna (default false: only non-Free OAuth accounts). Requires
+# conversation-titles: true; static API keys are never used either way.
+conversation-titles-allow-free: false
+
 # How long (in seconds) usage queue items are retained in memory for the Management API.
 # The local Redis RESP usage output is disabled.
 # Default: 60. Max: 3600.

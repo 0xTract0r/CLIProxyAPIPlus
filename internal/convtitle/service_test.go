@@ -545,3 +545,56 @@ func TestCandidatesFullSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestFreePolicySnapshotAndTightening(t *testing.T) {
+	var mu sync.Mutex
+	var policies []bool
+	start, release := make(chan struct{}, 4), make(chan struct{})
+	s, _ := newTestService(func(ctx context.Context, _ string) (string, error) {
+		mu.Lock()
+		policies = append(policies, freeAllowed(ctx))
+		mu.Unlock()
+		start <- struct{}{}
+		<-release
+		return "宽松周期标题", ctx.Err()
+	})
+	// allow-free alone never enables naming.
+	s.Configure(false, true)
+	s.Offer(codexID, "整理任务")
+	if s.Enabled() || len(s.Exchange(ExchangeRequest{}).Candidates) != 0 {
+		t.Fatal("allow-free enabled naming without the main switch")
+	}
+	s.Configure(true, true)
+	s.Offer(codexID, "整理任务")
+	s.Offer(claudeID, "整理另一个任务")
+	s.Exchange(ExchangeRequest{Approve: []string{codexID}})
+	<-start
+	// Queue an approval that has not started yet under the loose policy.
+	s.mu.Lock()
+	s.pending[claudeID].approved = s.now()
+	s.mu.Unlock()
+	// Tighten: the running job and the queued approval are cancelled.
+	s.Configure(true, false)
+	close(release)
+	time.Sleep(30 * time.Millisecond)
+	if r := s.Exchange(ExchangeRequest{}); len(r.Titles) != 0 {
+		t.Fatalf("loose-period result crossed into strict period: %+v", r.Titles)
+	}
+	s.mu.Lock()
+	queued := s.pending[claudeID]
+	s.mu.Unlock()
+	if queued == nil || !queued.approved.IsZero() || queued.running {
+		t.Fatal("queued loose approval survived tightening")
+	}
+	// New runs snapshot the strict policy.
+	s.Exchange(ExchangeRequest{Approve: []string{claudeID}})
+	<-start
+	mu.Lock()
+	defer mu.Unlock()
+	if len(policies) != 2 || policies[0] != true || policies[1] != false {
+		t.Fatalf("policy snapshots %v", policies)
+	}
+	if freeAllowed(context.Background()) {
+		t.Fatal("missing snapshot must default to deny")
+	}
+}
