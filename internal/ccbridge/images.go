@@ -155,7 +155,18 @@ func cleanToolText(text string) string {
 
 // Only images at supported Responses input positions may trigger a
 // visual request. Never walk tool schemas, instructions or metadata for work.
-func collectPictures(root map[string]any) ([]picture, error) {
+func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
+	networkEvents := false
+	clean := func(text string) string {
+		if b.desktop1214() {
+			updated := cleanNetworkImageURLs(text)
+			// A decoded method may use JSON escapes. Every projection requires
+			// the residual guard, even if no literal method is present.
+			networkEvents = networkEvents || updated != text || strings.Contains(text, "Network.") || strings.Contains(text, `\u`)
+			text = updated
+		}
+		return cleanToolText(text)
+	}
 	var pics []picture
 	var detailed bool
 	// Text and images may be consecutive top-level items instead of blocks of one message.
@@ -235,7 +246,7 @@ func collectPictures(root map[string]any) ([]picture, error) {
 		case "function_call_output", "custom_tool_call_output":
 			content = item["output"]
 			if text, ok := content.(string); ok {
-				content = cleanToolText(text)
+				content = clean(text)
 				item["output"] = content
 			}
 			if encoded, ok := content.(string); ok && containsMedia(encoded) {
@@ -256,7 +267,7 @@ func collectPictures(root map[string]any) ([]picture, error) {
 					switch block["type"] {
 					case "text", "input_text", "output_text", nil:
 						if text, ok := block["text"].(string); ok {
-							block["text"] = cleanToolText(text)
+							block["text"] = clean(text)
 						}
 					}
 				}
@@ -297,7 +308,7 @@ func collectPictures(root map[string]any) ([]picture, error) {
 		}
 	}
 	remaining, err := json.Marshal(root)
-	if err != nil || containsMedia(string(remaining)) {
+	if err != nil || containsMedia(string(remaining)) || (networkEvents && nestedImageURL(string(remaining), 0)) {
 		return nil, errPicture
 	}
 	if agents {
@@ -355,7 +366,7 @@ func (b *Bridge) inspect(ctx context.Context, p picture, session string, refresh
 }
 
 func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session string, refresh bool) error {
-	pics, err := collectPictures(root)
+	pics, err := b.collectPictures(root)
 	if err != nil || len(pics) == 0 {
 		return err
 	}

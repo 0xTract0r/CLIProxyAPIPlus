@@ -135,13 +135,18 @@ func TestPrivateRoutesLifecycle(t *testing.T) {
 		t.Fatal("offline choice lost or offered")
 	}
 	eligible["vision_model"] = "gpt-6.2-sol"
+	eligible["recent_history_tokens"] = 90000
+	patch(change("update", "legacy", eligible, ""), 400)
+	eligible["recent_history_tokens"] = 80000
+	state = patch(change("update", "legacy", eligible, ""), 200)
+	delete(eligible, "recent_history_tokens")
 	eligible["compaction_mode"] = "invalid"
 	patch(change("update", "legacy", eligible, ""), 400)
 	eligible["compaction_mode"] = "structured"
 	state = patch(change("update", "legacy", eligible, ""), 200)
 	delete(eligible, "compaction_mode")
 	state = patch(change("update", "legacy", eligible, ""), 200)
-	if state.Get("routes.0.compaction_mode").String() != "structured" {
+	if state.Get("routes.0.recent_history_tokens").Int() != 80000 || state.Get("routes.0.compaction_mode").String() != "structured" {
 		t.Fatal("old client lost choice")
 	}
 	fields["compaction_mode"] = "structured"

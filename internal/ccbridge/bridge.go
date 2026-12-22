@@ -35,6 +35,8 @@ type Bridge struct {
 	client            *http.Client
 	vision            visionFunc
 	cache             *noteCache
+	history           *historyStore
+	historyLimit      int
 }
 
 // Route keeps no credentials between requests. Operators can atomically
@@ -43,6 +45,7 @@ type Route struct {
 	manager *auth.Manager
 	path    string
 	cache   noteCache
+	history historyStore
 	lock    settingsLock
 }
 
@@ -83,6 +86,10 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	model := rec.Vision
 	manager := r.manager
 	b := &Bridge{key: rec.Key, scope: scope, model: model, id: rec.ID, mode: rec.Mode, base: rec.BaseURL, cache: &r.cache, settings: rec.Settings, client: providerClient(rec.BaseURL)}
+	if rec.RecentTokens != nil {
+		b.history = &r.history
+		b.historyLimit = *rec.RecentTokens
+	}
 	b.vision = func(ctx context.Context, data, question string) (string, error) {
 		if !registry.PrivateVisionAllowed(model) || manager.HomeEnabled() {
 			return "", errVision
@@ -237,6 +244,7 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		// user turns and settle as no-ops.
 		defer func() { settleTitle(err == nil && !compact) }()
 	}
+	history := b.historyRequest(c, root)
 	if err == nil {
 		compact, err = b.prepareCompaction(root, compact)
 	}
@@ -261,15 +269,24 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		err = normalizeInput(root)
 	}
 	if err == nil {
-		err = b.complete(c, root, compact, refs)
+		if b.desktop1214() {
+			omitMalformedHistory(root)
+		}
+		err = b.complete(c, root, compact, refs, history)
 	}
 	if err != nil && c.Writer.Written() {
-		_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")
+		if err == errInvalidReply || err == errRetryReply {
+			_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"invalid_model_output\",\"message\":\"Invalid model output; verify previous steps before continuing\"}\n\n")
+		} else {
+			_, _ = c.Writer.WriteString("event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"CC stream interrupted\"}\n\n")
+		}
 		c.Writer.Flush()
 		return true
 	}
 	switch err {
 	case nil:
+	case errInvalidReply, errRetryReply:
+		fail(c, 422, errInvalidReply.Error())
 	case errVision:
 		fail(c, 502, errVision.Error())
 	case errLimit:
