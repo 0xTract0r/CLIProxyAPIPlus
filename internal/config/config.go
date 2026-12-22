@@ -92,6 +92,10 @@ type Config struct {
 	// UsageStatisticsEnabled toggles in-memory usage aggregation; when false, usage data is discarded.
 	UsageStatisticsEnabled bool `yaml:"usage-statistics-enabled" json:"usage-statistics-enabled"`
 
+	// ConversationTitles enables gateway-side gpt-6-luna conversation naming.
+	// Default false. Generation still requires a fresh management approval.
+	ConversationTitles bool `yaml:"conversation-titles" json:"conversation-titles"`
+
 	// RedisUsageQueueRetentionSeconds controls how long usage queue items are retained
 	// in memory for Management API consumers.
 	// Default: 60. Max: 3600.

@@ -11,6 +11,39 @@ import (
 // PrivateVisionAlt marks the internal, HTTP-only Codex image inspection call.
 const PrivateVisionAlt = "cc-private-inspection"
 
+// PrivateTitleAlt marks the internal, HTTP-only Codex conversation title call.
+// It shares the private vision envelope: no tools, no history, no request logs.
+const PrivateTitleAlt = "cpa-private-title"
+
+// InternalAlt reports whether alt names an internal-only execution channel.
+// HTTP entry points must never forward such a value from a client.
+func InternalAlt(alt string) bool {
+	return alt == PrivateVisionAlt || alt == PrivateTitleAlt
+}
+
+// privateTitleToken is an in-process marker. It cannot be produced by JSON,
+// query strings or headers, so only internal callers can authorize titles.
+type privateTitleToken struct{}
+
+// PrivateTitleMetadataKey carries the internal title authorization marker.
+const PrivateTitleMetadataKey = "cpa_private_title"
+
+// MarkPrivateTitle authorizes one internal title execution.
+func MarkPrivateTitle(meta map[string]any) {
+	if meta != nil {
+		meta[PrivateTitleMetadataKey] = privateTitleToken{}
+	}
+}
+
+// IsPrivateTitle reports whether opts is an authorized internal title call.
+func IsPrivateTitle(opts Options) bool {
+	if opts.Alt != PrivateTitleAlt || opts.Metadata == nil {
+		return false
+	}
+	_, ok := opts.Metadata[PrivateTitleMetadataKey].(privateTitleToken)
+	return ok
+}
+
 // RequestedModelMetadataKey stores the client-requested model name in Options.Metadata.
 const RequestedModelMetadataKey = "requested_model"
 

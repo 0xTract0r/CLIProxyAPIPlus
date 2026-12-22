@@ -18,6 +18,7 @@ func ReadRequestBody(c *gin.Context) ([]byte, error) {
 	body, err := readDecodedRequestBody(c)
 	if err == nil {
 		ccbridge.OnDecodedBody(c, body)
+		SetConversationTitleBody(c, body)
 	}
 	return body, err
 }
