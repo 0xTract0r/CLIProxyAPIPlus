@@ -618,7 +618,7 @@ func main() {
 		}
 	}
 	redisqueue.SetUsageStatisticsEnabled(cfg.UsageStatisticsEnabled)
-	convtitle.Default().Enable(cfg.ConversationTitles)
+	convtitle.Default().Configure(cfg.ConversationTitles, cfg.ConversationTitlesAllowFree)
 	redisqueue.SetRetentionSeconds(cfg.RedisUsageQueueRetentionSeconds)
 	coreauth.SetQuotaCooldownDisabled(cfg.DisableCooling)
 	coreauth.SetTransientErrorCooldownSeconds(cfg.TransientErrorCooldownSeconds)

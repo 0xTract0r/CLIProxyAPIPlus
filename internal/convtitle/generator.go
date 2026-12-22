@@ -17,6 +17,19 @@ const instructions = "请将用户消息概括为简短、准确的中文会话�
 
 var errUnavailable = errors.New("title generation unavailable")
 
+type freePolicyKey struct{}
+
+// withFreePolicy carries the account policy snapshot of the run's period.
+func withFreePolicy(ctx context.Context, allowFree bool) context.Context {
+	return context.WithValue(ctx, freePolicyKey{}, allowFree)
+}
+
+// freeAllowed defaults to false when no snapshot is present.
+func freeAllowed(ctx context.Context) bool {
+	allow, _ := ctx.Value(freePolicyKey{}).(bool)
+	return allow
+}
+
 // Executor is the subset of the auth manager used for title generation.
 type Executor interface {
 	HomeEnabled() bool
@@ -43,7 +56,12 @@ func NewGenerator(m Executor) Generator {
 		format := translator.FromString(constant.OpenaiResponse)
 		opts := executor.Options{
 			SourceFormat: format, ResponseFormat: format, OriginalRequest: payload, Alt: executor.PrivateTitleAlt,
-			Metadata: map[string]any{executor.RequestedModelMetadataKey: Model, executor.DisallowFreeAuthMetadataKey: true},
+			Metadata: map[string]any{executor.RequestedModelMetadataKey: Model},
+		}
+		// Free OAuth accounts are excluded unless conversation-titles-allow-free
+		// is set; even then the normal model entitlement and scheduling apply.
+		if !freeAllowed(ctx) {
+			opts.Metadata[executor.DisallowFreeAuthMetadataKey] = true
 		}
 		executor.MarkPrivateTitle(opts.Metadata)
 		selected, err := m.SelectAuthByKind(ctx, "codex", Model, auth.AuthKindOAuth, opts)

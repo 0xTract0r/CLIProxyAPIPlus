@@ -454,6 +454,10 @@ conv-titles	ws-body	pattern	handlers.SetConversationTitleBody\(c, requestJSON\)	
 conv-titles	ccbridge-capture	pattern	settleTitle = convtitle.CaptureCodex\(c, monitoringSession\(c, root\), raw\)	internal/ccbridge/bridge.go
 conv-titles	ccbridge-settle	pattern	defer func\(\) \{ settleTitle\(err == nil && !compact\) \}\(\)	internal/ccbridge/bridge.go
 conv-titles	turn-order-regression	symbol	^func TestTurnOrderAndGeneration\(	internal/convtitle/service_test.go
+conv-titles	free-opt-in-config	pattern	yaml:"conversation-titles-allow-free"	internal/config/config.go
+conv-titles	free-default-deny	pattern	if !freeAllowed\(ctx\) \{	internal/convtitle/generator.go
+conv-titles	free-opt-in-reload	pattern	Configure\(cfg.ConversationTitles, cfg.ConversationTitlesAllowFree\)	internal/api/server_reload.go
+conv-titles	free-opt-in-regression	symbol	^func TestGatewayConversationTitlesFreeOptIn\(	internal/api/conversation_titles_test.go
 conv-titles	exchange-get	pattern	mgmt.GET\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
 conv-titles	exchange-post	pattern	mgmt.POST\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
 conv-titles	oauth-only-executor	pattern	auth.AuthKind\(\) != cliproxyauth.AuthKindOAuth	internal/runtime/executor/codex_executor_execute.go

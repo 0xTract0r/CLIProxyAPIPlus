@@ -76,20 +76,22 @@ type result struct {
 
 // Service holds bounded in-memory state. It is safe for concurrent use.
 type Service struct {
-	mu       sync.Mutex
-	enabled  bool
-	gen      uint64
-	pending  map[string]*pending
-	results  map[string]result
-	attempts map[string]time.Time
-	turns    map[string]*turnState
-	slots    chan struct{}
-	generate Generator
-	now      func() time.Time
-	ctx      context.Context
-	stop     context.CancelFunc
-	sweep    time.Duration
-	janitor  sync.WaitGroup
+	mu      sync.Mutex
+	enabled bool
+	// allowFree admits model-entitled Free OAuth accounts. Default false.
+	allowFree bool
+	gen       uint64
+	pending   map[string]*pending
+	results   map[string]result
+	attempts  map[string]time.Time
+	turns     map[string]*turnState
+	slots     chan struct{}
+	generate  Generator
+	now       func() time.Time
+	ctx       context.Context
+	stop      context.CancelFunc
+	sweep     time.Duration
+	janitor   sync.WaitGroup
 }
 
 // New creates a disabled service. Generation requires both Enable(true) and a
@@ -131,16 +133,56 @@ func (s *Service) Enable(on bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.enabled == on {
+	s.configureLocked(on, s.allowFree)
+}
+
+// Configure applies both switches atomically. Any policy change starts a new
+// period: queued approvals, in-flight runs and unacknowledged results of the
+// previous period are cancelled, so a run started under a looser account
+// policy can never land under a stricter one.
+func (s *Service) Configure(on, allowFree bool) {
+	if s == nil {
 		return
 	}
-	s.enabled = on
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.configureLocked(on, allowFree)
+}
+
+// AllowFree reports whether Free OAuth accounts are admitted.
+func (s *Service) AllowFree() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.allowFree
+}
+
+func (s *Service) configureLocked(on, allowFree bool) {
+	if s.enabled == on && s.allowFree == allowFree {
+		return
+	}
+	policyChanged := s.enabled && on && s.allowFree != allowFree
+	s.enabled, s.allowFree = on, allowFree
 	s.gen++
 	// Abort in-flight generations on every switch so a stale run never lands.
 	s.stop()
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	// Turns captured in an earlier period can never settle into this one.
 	s.turns = make(map[string]*turnState)
+	if policyChanged {
+		// Keep held excerpts but drop approvals, runs and results tied to the
+		// previous account policy; running jobs become stale.
+		for id, p := range s.pending {
+			if p.running {
+				delete(s.pending, id)
+				continue
+			}
+			p.approved = time.Time{}
+		}
+		s.results = make(map[string]result)
+	}
 	if !on {
 		s.pending = make(map[string]*pending)
 		s.results = make(map[string]result)
@@ -425,7 +467,7 @@ func (s *Service) dispatch(now time.Time) {
 		}
 		p.running = true
 		s.attempts[id] = now
-		go s.run(s.ctx, id, p, s.gen, s.generate)
+		go s.run(withFreePolicy(s.ctx, s.allowFree), id, p, s.gen, s.generate)
 	}
 }
 

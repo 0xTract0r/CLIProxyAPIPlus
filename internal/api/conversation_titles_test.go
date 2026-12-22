@@ -181,3 +181,130 @@ func TestGatewayConversationTitles(t *testing.T) {
 		t.Fatal("system or history reached the title model")
 	}
 }
+
+// Free OAuth accounts are excluded by default and admitted only after the
+// explicit conversation-titles-allow-free switch, through the real server,
+// auth manager selection and config reload path.
+func TestGatewayConversationTitlesFreeOptIn(t *testing.T) {
+	const admin = "admin-fixture"
+	const sid = "00000000-0000-4000-8000-0000000000DD"
+	const id = "codex:" + sid
+	t.Setenv("MANAGEMENT_PASSWORD", admin)
+	s := newTestServer(t)
+	s.cfg.APIKeys = []string{"test-key"}
+	s.applyAccessConfig(nil, s.cfg)
+	up := &titleUpstream{}
+	s.handlers.AuthManager.RegisterExecutor(up)
+	for _, a := range []*auth.Auth{
+		{ID: "static-key", Provider: "codex", Status: auth.StatusActive, ProxyURL: "direct", Attributes: map[string]string{"api_key": "sk-fixture"}},
+		{ID: "free-oauth", Provider: "codex", Status: auth.StatusActive, ProxyURL: "direct", Attributes: map[string]string{"plan_type": "free"}, Metadata: map[string]any{"access_token": "fixture", "email": "free@example.invalid"}},
+	} {
+		if _, err := s.handlers.AuthManager.Register(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+		registry.GetGlobalRegistry().RegisterClient(a.ID, "codex", []*registry.ModelInfo{{ID: "gpt-6-luna"}, {ID: "gpt-6.2-sol"}})
+		authID := a.ID
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(authID) })
+	}
+	svc := convtitle.Default()
+	t.Cleanup(func() { svc.Configure(false, false) })
+	send := func(method, path, key, body string, headers map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:9527"
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", "application/json")
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		s.engine.ServeHTTP(w, r)
+		return w
+	}
+	exchange := func(req convtitle.ExchangeRequest) convtitle.ExchangeResponse {
+		t.Helper()
+		raw, _ := json.Marshal(req)
+		w := send("POST", "/v0/management/conversation-titles", admin, string(raw), nil)
+		var out convtitle.ExchangeResponse
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatalf("exchange status %d", w.Code)
+		}
+		return out
+	}
+	turn := func() {
+		t.Helper()
+		body := `{"model":"gpt-6.2-sol","input":"整理免费账号命名"}`
+		if w := send("POST", "/v1/responses", "test-key", body, map[string]string{"Session_id": sid}); w.Code != 200 {
+			t.Fatalf("responses status %d", w.Code)
+		}
+	}
+	waitTitle := func() []convtitle.Title {
+		t.Helper()
+		var titles []convtitle.Title
+		for i := 0; i < 100 && len(titles) == 0; i++ {
+			time.Sleep(5 * time.Millisecond)
+			titles = exchange(convtitle.ExchangeRequest{}).Titles
+		}
+		return titles
+	}
+	reload := func(on, allowFree bool) {
+		t.Helper()
+		next := *s.cfg
+		next.ConversationTitles, next.ConversationTitlesAllowFree = on, allowFree
+		s.UpdateClients(&next)
+	}
+
+	// Defaults: both switches off in config, and allow-free alone never enables naming.
+	if s.cfg.ConversationTitles || s.cfg.ConversationTitlesAllowFree {
+		t.Fatal("conversation title switches must default to false")
+	}
+	reload(false, true)
+	if svc.Enabled() {
+		t.Fatal("allow-free enabled naming without the main switch")
+	}
+
+	// Main switch only: the Free OAuth account is skipped and the static key is never used.
+	reload(true, false)
+	turn()
+	if r := exchange(convtitle.ExchangeRequest{Approve: []string{id}}); r.Accepted != 1 {
+		t.Fatalf("approval not accepted: %+v", r)
+	}
+	if titles := waitTitle(); len(titles) != 0 {
+		t.Fatalf("free account used by default: %+v", titles)
+	}
+	up.mu.Lock()
+	if len(up.title) != 0 {
+		t.Fatalf("title call reached upstream by default: %v", up.title)
+	}
+	up.mu.Unlock()
+
+	// Explicit opt-in through config reload: the entitled Free OAuth account is used.
+	reload(true, true)
+	if !svc.AllowFree() {
+		t.Fatal("reload did not apply allow-free")
+	}
+	// A new 30-minute cooldown protects the previous attempt; use a fresh conversation.
+	const fresh = "00000000-0000-4000-8000-0000000000DE"
+	body := `{"model":"gpt-6.2-sol","input":"整理免费账号命名"}`
+	if w := send("POST", "/v1/responses", "test-key", body, map[string]string{"Session_id": fresh}); w.Code != 200 {
+		t.Fatalf("responses status %d", w.Code)
+	}
+	if r := exchange(convtitle.ExchangeRequest{Approve: []string{"codex:" + fresh}}); r.Accepted != 1 {
+		t.Fatalf("opt-in approval not accepted: %+v", r)
+	}
+	titles := waitTitle()
+	if len(titles) != 1 || titles[0].SessionID != "codex:"+fresh || titles[0].Title != "整理回归测试" {
+		t.Fatalf("opt-in titles %+v", titles)
+	}
+	up.mu.Lock()
+	if len(up.title) != 1 || up.title[0] != "free-oauth|gpt-6-luna|整理免费账号命名" {
+		t.Fatalf("title call %v", up.title)
+	}
+	up.mu.Unlock()
+
+	// Tightening the policy drops unacknowledged results of the looser period.
+	reload(true, false)
+	if r := exchange(convtitle.ExchangeRequest{}); len(r.Titles) != 0 {
+		t.Fatalf("results survived policy tightening: %+v", r.Titles)
+	}
+}
