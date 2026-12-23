@@ -36,6 +36,16 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	if errPolicy := m.guardClaudeLongContextPolicy(normalized, req, opts); errPolicy != nil {
 		return cliproxyexecutor.Response{}, errPolicy
 	}
+	// A title call must never enter Home, provider rotation or another account.
+	// Its only possible fallback is the separately approved route in convtitle.
+	if opts.Alt == cliproxyexecutor.PrivateTitleAlt || cliproxyexecutor.IsPrivateTitleContext(ctx) {
+		id := pinnedAuthIDFromMetadata(opts.Metadata)
+		if m.HomeEnabled() || len(normalized) != 1 || id == "" || !cliproxyexecutor.IsPrivateTitleContext(ctx) ||
+			!cliproxyexecutor.PrivateTitleMatches(opts, normalized[0], req.Model, id) {
+			return cliproxyexecutor.Response{}, &Error{Code: "title_route_denied", Message: "private title route unavailable", HTTPStatus: http.StatusForbidden}
+		}
+		return m.executeMixedOnce(ctx, normalized, req, opts, 1)
+	}
 	if m.HomeEnabled() {
 		return m.executeHome(ctx, normalized, req, opts, false)
 	}
@@ -306,6 +316,9 @@ selectionLoop:
 				return cliproxyexecutor.Response{}, newWarmupBusyError()
 			}
 		}
+		if cliproxyexecutor.IsPrivateTitleContext(ctx) && (homeMode || !cliproxyexecutor.PrivateTitleMatches(opts, provider, routeModel, auth.ID)) {
+			return cliproxyexecutor.Response{}, &Error{Code: "title_route_denied", Message: "private title route unavailable", HTTPStatus: http.StatusForbidden}
+		}
 		entry := logEntryWithRequestID(ctx)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
 		publishSelectedAuthMetadata(opts.Metadata, auth)
@@ -326,6 +339,10 @@ selectionLoop:
 		}
 		if len(models) == 0 {
 			continue
+		}
+		if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+			// A configured alias may resolve to a pool. Do not use pool retries.
+			models = models[:1]
 		}
 		attempted[auth.ID] = struct{}{}
 		var errPrepare error

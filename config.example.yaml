@@ -154,16 +154,24 @@ error-log-alert:
 # When false, disable in-memory usage statistics aggregation
 usage-statistics-enabled: false
 
-# Gateway conversation naming with the internal gpt-6-luna subscription (default off).
-# Titles are generated only for conversations a management client approves via
-# GET/POST /v0/management/conversation-titles. Excerpts are sent only to the
-# subscription-backed gpt-6-luna inference, never to the panel or logs.
+# Gateway conversation titles (off by default). CPAMP approves eligible
+# conversations only. An automatic call sends one redacted user excerpt.
 conversation-titles: false
-
-# Allow title generation to use Free OAuth codex accounts that are entitled to
-# gpt-6-luna (default false: only non-Free OAuth accounts). Requires
-# conversation-titles: true; static API keys are never used either way.
+# Only applies to Codex OAuth. Free accounts must also have model access.
 conversation-titles-allow-free: false
+# Set these in CPAMP > Monitoring > Automatic titles. The provider is a
+# registered identifier, not a URL. No API keys belong in this section.
+conversation-title-routing:
+  primary:
+    provider: codex
+    model: gpt-6-luna
+  # Optional. Use an existing route (claude, gemini, gemini-cli, openai:<name>).
+  # fallback:
+  #   provider: gemini
+  #   model: <registered-model-id>
+  # Only opt in if the fallback may receive the same redacted excerpt.
+  fallback-enabled: false
+  interval-minutes: 30 # 30 to 1440. Only new activity can trigger a refresh.
 
 # How long (in seconds) usage queue items are retained in memory for the Management API.
 # The local Redis RESP usage output is disabled.

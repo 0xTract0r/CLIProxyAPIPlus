@@ -92,7 +92,7 @@ type Config struct {
 	// UsageStatisticsEnabled toggles in-memory usage aggregation; when false, usage data is discarded.
 	UsageStatisticsEnabled bool `yaml:"usage-statistics-enabled" json:"usage-statistics-enabled"`
 
-	// ConversationTitles enables gateway-side gpt-6-luna conversation naming.
+	// ConversationTitles enables gateway-side conversation naming.
 	// Default false. Generation still requires a fresh management approval.
 	ConversationTitles bool `yaml:"conversation-titles" json:"conversation-titles"`
 
@@ -100,6 +100,9 @@ type Config struct {
 	// accounts that are entitled to the title model. Default false; it has no
 	// effect unless ConversationTitles is also enabled.
 	ConversationTitlesAllowFree bool `yaml:"conversation-titles-allow-free" json:"conversation-titles-allow-free"`
+
+	// ConversationTitleRouting controls the explicitly selected title destinations.
+	ConversationTitleRouting TitleRouting `yaml:"conversation-title-routing" json:"conversation-title-routing"`
 
 	// RedisUsageQueueRetentionSeconds controls how long usage queue items are retained
 	// in memory for Management API consumers.

@@ -446,7 +446,7 @@ cc-private	settings-patch	pattern	mgmt.PATCH\("/config/cc-bridge", s.handlers.Pr
 cc-private	routes-get	pattern	mgmt.GET\("/config/private-routes", s.handlers.PrivateCC.ManageRoutes\)	internal/api/server_management.go
 cc-private	routes-patch	pattern	mgmt.PATCH\("/config/private-routes", s.handlers.PrivateCC.ManageRoutes\)	internal/api/server_management.go
 
-# Gateway conversation titles: authenticated inbound capture, management exchange and subscription-only gpt-6-luna call.
+# Gateway conversation titles: authenticated inbound capture, management exchange and explicitly selected private model route.
 conv-titles	capture-hook	pattern	offerTitle := captureConversationTitle\(c, endpoint\)	sdk/api/handlers/handlers.go
 conv-titles	body-snapshot	pattern	SetConversationTitleBody\(c, body\)	sdk/api/handlers/request_body.go
 conv-titles	claude-body	pattern	handlers.SetConversationTitleBody\(c, rawJSON\)	sdk/api/handlers/claude/code_handlers.go
@@ -455,11 +455,16 @@ conv-titles	ccbridge-capture	pattern	settleTitle = convtitle.CaptureCodex\(c, mo
 conv-titles	ccbridge-settle	pattern	defer func\(\) \{ settleTitle\(err == nil && !compact\) \}\(\)	internal/ccbridge/bridge.go
 conv-titles	turn-order-regression	symbol	^func TestTurnOrderAndGeneration\(	internal/convtitle/service_test.go
 conv-titles	free-opt-in-config	pattern	yaml:"conversation-titles-allow-free"	internal/config/config.go
-conv-titles	free-default-deny	pattern	if !freeAllowed\(ctx\) \{	internal/convtitle/generator.go
-conv-titles	free-opt-in-reload	pattern	Configure\(cfg.ConversationTitles, cfg.ConversationTitlesAllowFree\)	internal/api/server_reload.go
+conv-titles	free-default-deny	pattern	if codex && !freeAllowed\(ctx\) \{	internal/convtitle/generator.go
+conv-titles	free-opt-in-reload	pattern	convtitle.Default\(\).ApplyConfig\(cfg\)	internal/api/server_reload.go
 conv-titles	free-opt-in-regression	symbol	^func TestGatewayConversationTitlesFreeOptIn\(	internal/api/conversation_titles_test.go
 conv-titles	exchange-get	pattern	mgmt.GET\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
 conv-titles	exchange-post	pattern	mgmt.POST\("/conversation-titles", convtitle.Manage\)	internal/api/server_management.go
 conv-titles	oauth-only-executor	pattern	auth.AuthKind\(\) != cliproxyauth.AuthKindOAuth	internal/runtime/executor/codex_executor_execute.go
 conv-titles	e2e-regression	symbol	^func TestGatewayConversationTitles\(	internal/api/conversation_titles_test.go
 conv-titles	transport-regression	symbol	^func TestCodexPrivateTitleTransport\(	internal/runtime/executor/codex_private_vision_test.go
+
+conv-titles	route-settings	pattern	mgmt.PUT\("/conversation-title-settings", s.mgmt.PutConversationTitleSettings\)	internal/api/server_management.go
+conv-titles	route-test	pattern	mgmt.POST\("/conversation-title-settings/test", s.mgmt.TestConversationTitleSettings\)	internal/api/server_management.go
+conv-titles	route-provider-lock	symbol	^func privateTitleAllowed\(	internal/runtime/executor/private_title.go
+conv-titles	route-integration	symbol	^func TestConversationTitleSettingsRoutes\(	internal/api/conversation_title_settings_test.go
