@@ -37,56 +37,114 @@ type Executor interface {
 	Execute(ctx context.Context, providers []string, req executor.Request, opts executor.Options) (executor.Response, error)
 }
 
-// NewGenerator builds a generator bound to the gateway's own ChatGPT
-// subscription credentials. The caller's key, model, headers and route are
-// never involved. Execution is pinned to one OAuth codex credential and the
-// executor additionally rejects anything but the exact model on that kind.
+// detachedValues keeps cancellation and deadlines while dropping inbound
+// request values (headers, Gin context, plugins and caller credentials).
+type detachedValues struct{ context.Context }
+
+func (detachedValues) Value(any) any { return nil }
+
+// NewGenerator performs exactly one explicitly requested provider attempt.
 func NewGenerator(m Executor) Generator {
 	return func(ctx context.Context, excerpt string) (string, error) {
-		if m == nil || m.HomeEnabled() || excerpt == "" {
+		if m == nil || m.HomeEnabled() || strings.TrimSpace(excerpt) == "" || ctx.Err() != nil {
 			return "", errUnavailable
 		}
-		payload, _ := json.Marshal(map[string]any{
-			"model": Model, "store": false, "instructions": instructions,
-			"reasoning": map[string]string{"effort": "low"},
-			"input": []any{map[string]any{"role": "user", "content": []any{
-				map[string]string{"type": "input_text", "text": excerpt},
-			}}},
-		})
-		format := translator.FromString(constant.OpenaiResponse)
+		target, ok := ctx.Value(targetKey{}).(Target)
+		if !ok {
+			target = Target{Provider: "codex", Model: Model}
+		}
+		if !target.Valid() {
+			return "", errUnavailable
+		}
+		provider, kind := target.route()
+		codex := provider == "codex"
+		payload, format := titlePayload(target.Model, excerpt, codex)
 		opts := executor.Options{
 			SourceFormat: format, ResponseFormat: format, OriginalRequest: payload, Alt: executor.PrivateTitleAlt,
-			Metadata: map[string]any{executor.RequestedModelMetadataKey: Model},
+			Metadata: map[string]any{executor.RequestedModelMetadataKey: target.Model},
 		}
-		// Free OAuth accounts are excluded unless conversation-titles-allow-free
-		// is set; even then the normal model entitlement and scheduling apply.
-		if !freeAllowed(ctx) {
+		if codex && !freeAllowed(ctx) {
 			opts.Metadata[executor.DisallowFreeAuthMetadataKey] = true
 		}
+		ctx = executor.WithPrivateTitleContext(detachedValues{ctx})
 		executor.MarkPrivateTitle(opts.Metadata)
-		selected, err := m.SelectAuthByKind(ctx, "codex", Model, auth.AuthKindOAuth, opts)
-		if err != nil || selected == nil || selected.AuthKind() != auth.AuthKindOAuth || !strings.EqualFold(selected.Provider, "codex") {
+		selected, err := m.SelectAuthByKind(ctx, provider, target.Model, kind, opts)
+		if ctx.Err() != nil || m.HomeEnabled() {
+			return "", errUnavailable
+		}
+		if err != nil {
+			return "", classifyError(err)
+		}
+		if selected == nil {
+			return "", errRetryable
+		}
+		if ProviderForAuth(selected) != target.Provider {
 			return "", errUnavailable
 		}
 		opts.Metadata[executor.PinnedAuthMetadataKey] = selected.ID
-		out, err := m.Execute(ctx, []string{"codex"}, executor.Request{Model: Model, Payload: payload}, opts)
+		executor.BindPrivateTitle(opts.Metadata, provider, target.Model, selected.ID)
+		out, err := m.Execute(ctx, []string{provider}, executor.Request{Model: target.Model, Payload: payload}, opts)
+		if ctx.Err() != nil {
+			return "", errUnavailable
+		}
 		if err != nil {
+			return "", classifyError(err)
+		}
+		return parseTitle(out.Payload, codex)
+	}
+}
+
+// Native non-Codex executors use the existing chat/completions translators
+// (including their corresponding non-streaming response translators).
+func titlePayload(model, excerpt string, codex bool) ([]byte, translator.Format) {
+	if !codex {
+		payload, _ := json.Marshal(map[string]any{
+			"model": model, "stream": false, "max_tokens": 140,
+			"messages": []map[string]string{
+				{"role": "system", "content": instructions},
+				{"role": "user", "content": excerpt},
+			},
+		})
+		return payload, translator.FromString("openai")
+	}
+	body := map[string]any{
+		"model": model, "store": false, "instructions": instructions,
+		"input": []any{map[string]any{"role": "user", "content": []any{
+			map[string]string{"type": "input_text", "text": excerpt},
+		}}},
+	}
+	if model == Model {
+		body["reasoning"] = map[string]string{"effort": "low"}
+	}
+	payload, _ := json.Marshal(body)
+	return payload, translator.FromString(constant.OpenaiResponse)
+}
+
+func parseTitle(data []byte, codex bool) (string, error) {
+	root := gjson.ParseBytes(data)
+	if !root.IsObject() || !gjson.ValidBytes(data) || root.Get("error").Type != gjson.Null {
+		return "", errUnavailable
+	}
+	if !codex {
+		choice := root.Get("choices.0")
+		text := choice.Get("message.content")
+		if choice.Get("finish_reason").String() != "stop" || choice.Get("message.role").String() != "assistant" ||
+			text.Type != gjson.String || strings.TrimSpace(text.String()) == "" || choice.Get("message.tool_calls.#").Int() != 0 {
 			return "", errUnavailable
 		}
-		root := gjson.ParseBytes(out.Payload)
-		if root.Get("status").String() != "completed" || root.Get("error").IsObject() {
-			return "", errUnavailable
-		}
+		return text.String(), nil
+	}
+	if root.Get("status").String() == "completed" {
 		for _, item := range root.Get("output").Array() {
 			if item.Get("type").String() != "message" || item.Get("role").String() != "assistant" {
 				continue
 			}
 			for _, part := range item.Get("content").Array() {
-				if part.Get("type").String() == "output_text" {
-					return part.Get("text").String(), nil
+				if text := part.Get("text"); part.Get("type").String() == "output_text" && text.Type == gjson.String && strings.TrimSpace(text.String()) != "" {
+					return text.String(), nil
 				}
 			}
 		}
-		return "", errUnavailable
 	}
+	return "", errUnavailable
 }
