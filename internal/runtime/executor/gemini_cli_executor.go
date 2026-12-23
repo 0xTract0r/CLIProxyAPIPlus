@@ -109,6 +109,14 @@ func (e *GeminiCLIExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.
 
 // Execute performs a non-streaming request to the Gemini CLI API.
 func (e *GeminiCLIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
+	privateTitle := privateTitleAttempt(ctx, opts)
+	if privateTitle {
+		if !privateTitleAllowed(ctx, "gemini-cli", auth, req, opts, nil) || e.Identifier() != "gemini-cli" {
+			return resp, denyPrivateTitle()
+		}
+		defer privateTitleResult(ctx, &resp, &err)
+		opts.Alt = ""
+	}
 	if opts.Alt == "responses/compact" {
 		return resp, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
 	}
@@ -141,7 +149,9 @@ func (e *GeminiCLIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 	basePayload = fixGeminiCLIImageAspectRatio(baseModel, basePayload)
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
-	basePayload = helps.ApplyPayloadConfigWithRequest(e.cfg, baseModel, "gemini", from.String(), "request", basePayload, originalTranslated, requestedModel, requestPath, opts.Headers)
+	if !privateTitle {
+		basePayload = helps.ApplyPayloadConfigWithRequest(e.cfg, baseModel, "gemini", from.String(), "request", basePayload, originalTranslated, requestedModel, requestPath, opts.Headers)
+	}
 	basePayload = cleanGeminiCLIRequestSchemas(basePayload)
 	reporter.SetTranslatedReasoningEffort(basePayload, to.String())
 
@@ -154,6 +164,9 @@ func (e *GeminiCLIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 
 	projectID := resolveGeminiProjectID(auth)
 	models := cliPreviewFallbackOrder(baseModel)
+	if privateTitle {
+		models = []string{baseModel}
+	}
 	if len(models) == 0 || models[0] != baseModel {
 		models = append([]string{baseModel}, models...)
 	}
@@ -163,6 +176,9 @@ func (e *GeminiCLIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 	transportCtx := helps.WithRuntimeTransportHost(ctx, codeAssistEndpoint)
 	httpClient := newHTTPClient(transportCtx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
+	if privateTitle {
+		httpClient = privateTitleClient(httpClient)
+	}
 	respCtx := context.WithValue(ctx, "alt", opts.Alt)
 
 	var authID, authLabel, authType, authValue string
@@ -224,6 +240,10 @@ func (e *GeminiCLIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 			return resp, err
 		}
 
+		if privateTitle && (httpResp.StatusCode < 200 || httpResp.StatusCode >= 300) {
+			_ = httpResp.Body.Close()
+			return resp, privateTitleHTTPError(httpResp)
+		}
 		data, errRead := io.ReadAll(httpResp.Body)
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("gemini cli executor: close response body error: %v", errClose)
@@ -673,6 +693,9 @@ func prepareGeminiCLITokenSource(ctx context.Context, cfg *config.Config, auth *
 
 	ctxToken := ctx
 	if httpClient := helps.NewProxyAwareHTTPClient(ctx, cfg, auth, 0); httpClient != nil {
+		if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+			httpClient = privateTitleClient(httpClient)
+		}
 		ctxToken = context.WithValue(ctxToken, oauth2.HTTPClient, httpClient)
 	}
 

@@ -39,7 +39,9 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	// Conversation titles reuse the isolated private envelope, but only for the
 	// exact title model on a ChatGPT subscription (OAuth) credential.
 	if opts.Alt == cliproxyexecutor.PrivateTitleAlt {
-		if !cliproxyexecutor.IsPrivateTitle(opts) || strings.TrimRight(baseURL, "/") != "https://chatgpt.com/backend-api/codex" || req.Model != "gpt-6-luna" || gjson.GetBytes(req.Payload, "model").String() != req.Model || auth.AuthKind() != cliproxyauth.AuthKindOAuth {
+		if auth == nil || !cliproxyexecutor.PrivateTitleMatches(opts, "codex", req.Model, auth.ID) ||
+			strings.TrimRight(baseURL, "/") != "https://chatgpt.com/backend-api/codex" ||
+			gjson.GetBytes(req.Payload, "model").String() != req.Model || auth.AuthKind() != cliproxyauth.AuthKindOAuth {
 			return resp, statusErr{code: 403, msg: "private title route unavailable"}
 		}
 		privateVision = true

@@ -5,7 +5,7 @@
 // memory, merged per conversation. A management client (CPAMP) polls the
 // exchange endpoint: it learns candidate IDs, approves the ones it has
 // reserved a cooldown slot for, and receives generated titles. Excerpts never
-// leave this package except as the input of the internal gpt-6-luna call.
+// leave this package except as the input of the selected internal model call.
 package convtitle
 
 import (
@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// Model is the only model ever used for title generation.
+	// Model is the backwards-compatible default title model.
 	Model = "gpt-6-luna"
 
 	maxPending    = 256
@@ -56,6 +56,7 @@ type pending struct {
 	seen     time.Time
 	approved time.Time
 	running  bool
+	cancel   context.CancelFunc
 	// stale marks a running job whose excerpt was replaced by a newer turn.
 	stale bool
 }
@@ -80,6 +81,7 @@ type Service struct {
 	enabled bool
 	// allowFree admits model-entitled Free OAuth accounts. Default false.
 	allowFree bool
+	policy    Policy
 	gen       uint64
 	pending   map[string]*pending
 	results   map[string]result
@@ -98,6 +100,7 @@ type Service struct {
 // fresh approval from the management exchange.
 func New(gen Generator) *Service {
 	return &Service{
+		policy:   Policy{Primary: Target{Provider: "codex", Model: Model}, IntervalMinutes: 30},
 		pending:  make(map[string]*pending),
 		results:  make(map[string]result),
 		attempts: make(map[string]time.Time),
@@ -133,7 +136,7 @@ func (s *Service) Enable(on bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.configureLocked(on, s.allowFree)
+	s.configureLocked(on, s.allowFree, s.policy)
 }
 
 // Configure applies both switches atomically. Any policy change starts a new
@@ -146,7 +149,7 @@ func (s *Service) Configure(on, allowFree bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.configureLocked(on, allowFree)
+	s.configureLocked(on, allowFree, s.policy)
 }
 
 // AllowFree reports whether Free OAuth accounts are admitted.
@@ -159,19 +162,23 @@ func (s *Service) AllowFree() bool {
 	return s.allowFree
 }
 
-func (s *Service) configureLocked(on, allowFree bool) {
-	if s.enabled == on && s.allowFree == allowFree {
+func (s *Service) configureLocked(on, allowFree bool, policy Policy) {
+	routeChanged := policy != s.policy
+	if s.enabled == on && s.allowFree == allowFree && !routeChanged {
 		return
 	}
 	policyChanged := s.enabled && on && s.allowFree != allowFree
-	s.enabled, s.allowFree = on, allowFree
+	s.enabled, s.allowFree, s.policy = on, allowFree, policy
 	s.gen++
 	// Abort in-flight generations on every switch so a stale run never lands.
 	s.stop()
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	// Turns captured in an earlier period can never settle into this one.
 	s.turns = make(map[string]*turnState)
-	if policyChanged {
+	if routeChanged {
+		s.pending = make(map[string]*pending)
+		s.results = make(map[string]result)
+	} else if policyChanged {
 		// Keep held excerpts but drop approvals, runs and results tied to the
 		// previous account policy; running jobs become stale.
 		for id, p := range s.pending {
@@ -243,13 +250,14 @@ func (s *Service) offerLocked(id, excerpt string) {
 			// is dropped and the conversation waits for the normal cooldown.
 			if p.excerpt != excerpt {
 				p.stale = true
+				p.cancel()
 			}
 			return
 		}
 		p.excerpt, p.seen = excerpt, now
 		return
 	}
-	if at, ok := s.attempts[id]; ok && now.Sub(at) < minInterval {
+	if at, ok := s.attempts[id]; ok && now.Sub(at) < time.Duration(s.policy.IntervalMinutes)*time.Minute {
 		return
 	}
 	s.prune(now)
@@ -275,6 +283,7 @@ func (s *Service) Withdraw(id string) {
 func (s *Service) withdrawLocked(id string) {
 	if p, ok := s.pending[id]; ok && p.running {
 		p.stale = true
+		p.cancel()
 		return
 	}
 	delete(s.pending, id)
@@ -345,7 +354,7 @@ func (s *Service) prune(now time.Time) {
 		}
 	}
 	for id, at := range s.attempts {
-		if now.Sub(at) >= minInterval {
+		if now.Sub(at) >= time.Duration(s.policy.IntervalMinutes)*time.Minute {
 			delete(s.attempts, id)
 		}
 	}
@@ -377,11 +386,14 @@ type ExchangeRequest struct {
 
 // ExchangeResponse carries only metadata and generated titles.
 type ExchangeResponse struct {
-	Enabled    bool        `json:"enabled"`
-	Model      string      `json:"model"`
-	Candidates []Candidate `json:"candidates"`
-	Titles     []Title     `json:"titles"`
-	Accepted   int         `json:"accepted"`
+	Enabled         bool        `json:"enabled"`
+	PolicyVersion   int         `json:"policy_version"`
+	Provider        string      `json:"provider"`
+	IntervalMinutes int         `json:"interval_minutes"`
+	Model           string      `json:"model"`
+	Candidates      []Candidate `json:"candidates"`
+	Titles          []Title     `json:"titles"`
+	Accepted        int         `json:"accepted"`
 }
 
 // Exchange applies approvals, skips and acknowledgements and returns new
@@ -394,6 +406,9 @@ func (s *Service) Exchange(req ExchangeRequest) ExchangeResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	resp.Enabled = s.enabled
+	resp.PolicyVersion = 2
+	resp.Provider, resp.Model = s.policy.Primary.Provider, s.policy.Primary.Model
+	resp.IntervalMinutes = s.policy.IntervalMinutes
 	now := s.now()
 	s.prune(now)
 	for _, id := range limit(req.Ack) {
@@ -412,7 +427,7 @@ func (s *Service) Exchange(req ExchangeRequest) ExchangeResponse {
 		if !ok || p.running {
 			continue
 		}
-		if at, cooling := s.attempts[id]; cooling && now.Sub(at) < minInterval {
+		if at, cooling := s.attempts[id]; cooling && now.Sub(at) < time.Duration(s.policy.IntervalMinutes)*time.Minute {
 			delete(s.pending, id)
 			continue
 		}
@@ -467,16 +482,20 @@ func (s *Service) dispatch(now time.Time) {
 		}
 		p.running = true
 		s.attempts[id] = now
-		go s.run(withFreePolicy(s.ctx, s.allowFree), id, p, s.gen, s.generate)
+		// Cancelling one obsolete excerpt must not affect unrelated conversations.
+		jobCtx, cancel := context.WithCancel(s.ctx)
+		p.cancel = cancel
+		go s.run(withFreePolicy(jobCtx, s.allowFree), id, p, s.gen, s.generate, s.policy)
 	}
 }
 
-func (s *Service) run(parent context.Context, id string, p *pending, gen uint64, generate Generator) {
+func (s *Service) run(parent context.Context, id string, p *pending, gen uint64, generate Generator, policy Policy) {
 	defer func() { <-s.slots }()
+	defer p.cancel()
 	s.mu.Lock()
 	excerpt := p.excerpt
 	s.mu.Unlock()
-	title := safeGenerate(parent, generate, excerpt)
+	title := safeGenerate(parent, generate, excerpt, policy)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, ok := s.pending[id]
@@ -493,8 +512,8 @@ func (s *Service) run(parent context.Context, id string, p *pending, gen uint64,
 
 // safeGenerate bounds one call in time and never lets a generator panic
 // escape into the gateway.
-func safeGenerate(parent context.Context, generate Generator, excerpt string) (title string) {
-	if generate == nil {
+func safeGenerate(parent context.Context, generate Generator, excerpt string, policy Policy) (title string) {
+	if generate == nil || parent.Err() != nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(parent, generateLimit)
@@ -504,7 +523,11 @@ func safeGenerate(parent context.Context, generate Generator, excerpt string) (t
 			title = ""
 		}
 	}()
-	out, err := generate(ctx, excerpt)
+	out, err := generate(WithTarget(ctx, policy.Primary), excerpt)
+	// A response that fails validation must never cause another disclosure.
+	if err != nil && policy.FallbackEnabled && ctx.Err() == nil && IsRetryable(err) {
+		out, err = generate(WithTarget(ctx, policy.Fallback), excerpt)
+	}
 	if err != nil {
 		return ""
 	}
