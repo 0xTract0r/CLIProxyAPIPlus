@@ -104,6 +104,7 @@ var desktopTransport = func() *http.Transport {
 		tr.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	}
 	tr.DisableKeepAlives = true
+	tr.DialContext = guardUpload(tr.DialContext, uploadIdleLimit)
 	return tr
 }()
 

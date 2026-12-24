@@ -326,6 +326,8 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	case nil:
 	case errInvalidReply, errRetryReply:
 		fail(c, 422, errInvalidReply.Error())
+	case errUploadStalled:
+		fail(c, http.StatusGatewayTimeout, errUploadStalled.Error())
 	case errVision:
 		fail(c, 502, errVision.Error())
 	case errLimit:
