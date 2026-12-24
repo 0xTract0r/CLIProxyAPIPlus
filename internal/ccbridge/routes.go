@@ -32,12 +32,20 @@ var (
 	routeModel  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$`)
 	genericKey  = regexp.MustCompile(`^[!-~]{8,512}$`)
 	errConflict = errors.New("model_conflict")
+	errBackup   = errors.New("backup_conflict")
 	errKey      = errors.New("invalid_key_box")
 )
 
 // Public fields are separated from the credentials in storage. All routes
 // inherit the single, operator-provisioned caller scope.
 type routeFields struct {
+	BackupRouteID *string `json:"backup_route_id,omitempty"`
+	UseBackup     bool    `json:"use_backup,omitempty"`
+	VisionSource  string  `json:"vision_source,omitempty"`
+	VisionMode    string  `json:"vision_mode,omitempty"`
+	VisionBaseURL string  `json:"vision_base_url,omitempty"`
+	// Accepted for older clients that round-trip a view, never trusted or stored.
+	VisionKeySet *bool  `json:"vision_key_set,omitempty"`
 	Mode         string `json:"compaction_mode,omitempty"`
 	RecentTokens *int   `json:"recent_history_tokens,omitempty"`
 	Settings
@@ -49,6 +57,8 @@ type routeView struct {
 	routeFields
 }
 type routeRecord struct {
+	VisionKey    string `json:"vision_api_key,omitempty"`
+	VisionTarget string `json:"vision_channel_target,omitempty"`
 	routeView
 	Key string `json:"api_key"`
 }
@@ -60,11 +70,12 @@ type routeFile struct {
 	Revision   string        `json:"-"`
 }
 type routeChange struct {
-	Revision string       `json:"revision"`
-	Action   string       `json:"action"`
-	ID       string       `json:"id"`
-	Fields   *routeFields `json:"settings"`
-	KeyBox   string       `json:"key_box"`
+	VisionKeyBox string       `json:"vision_key_box"`
+	Revision     string       `json:"revision"`
+	Action       string       `json:"action"`
+	ID           string       `json:"id"`
+	Fields       *routeFields `json:"settings"`
+	KeyBox       string       `json:"key_box"`
 }
 
 func (s routeFields) valid() bool {
@@ -80,7 +91,7 @@ func (s routeFields) valid() bool {
 	return routeAlias.MatchString(s.Alias) && !strings.EqualFold(s.Alias, "auto") &&
 		routeModel.MatchString(s.Upstream) && !strings.EqualFold(s.Upstream, "auto") &&
 		!strings.EqualFold(s.Alias, s.Upstream) && validBaseURL(s.BaseURL) &&
-		(s.Vision == "off" || registry.PrivateVisionName(s.Vision)) &&
+		s.validVision() &&
 		strings.TrimSpace(s.Provider) != "" && utf8.RuneCountInString(s.Provider) <= 64 &&
 		strings.TrimSpace(s.DisplayName) != "" && utf8.RuneCountInString(s.DisplayName) <= 80 &&
 		utf8.RuneCountInString(s.Description) <= 240 &&
@@ -95,7 +106,7 @@ func (f routeFile) valid() bool {
 	aliases := make(map[string]bool)
 	for _, r := range f.Routes {
 		alias := strings.ToLower(r.Alias)
-		if ((r.Mode != "" || r.RecentTokens != nil) && !supportsHandoff(r.ID, r.BaseURL, r.Upstream)) || !r.valid() || (r.ID != legacyID && !routeID.MatchString(r.ID)) || ids[r.ID] || aliases[alias] ||
+		if ((r.Mode != "" || r.RecentTokens != nil) && !supportsHandoff(r.ID, r.BaseURL, r.Upstream)) || !r.valid() || !r.validVisionSecrets() || (r.ID != legacyID && !routeID.MatchString(r.ID)) || ids[r.ID] || aliases[alias] ||
 			(r.ID != legacyID && alias == Alias) || alias == upstream || !genericKey.MatchString(r.Key) {
 			return false
 		}
@@ -108,7 +119,7 @@ func (f routeFile) valid() bool {
 			return false
 		}
 	}
-	return true
+	return f.validBackups()
 }
 
 // Reading an old CC file never changes it. Only a successful mutation
@@ -171,10 +182,13 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 	var item routeRecord
 	switch p.Action {
 	case "delete":
-		if idx <= 0 || p.Fields != nil || p.KeyBox != "" {
+		if idx <= 0 || p.Fields != nil || p.KeyBox != "" || p.VisionKeyBox != "" {
 			return errSettings
 		}
 		f.Routes = append(f.Routes[:idx], f.Routes[idx+1:]...)
+		if !f.validBackups() {
+			return errBackup
+		}
 		return f.save(r.path, previous)
 	case "create":
 		if p.ID != "" || len(f.Routes) >= maxRoutes {
@@ -193,12 +207,21 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 	default:
 		return errSettings
 	}
-	if p.Fields == nil || !p.Fields.valid() {
+	if err := r.prepareVision(f, &item, p); err != nil {
+		return err
+	}
+	if !p.Fields.valid() {
 		return errSettings
 	}
 	fields := *p.Fields
-	if fields.Vision != "off" && fields.Vision != item.Vision && !registry.PrivateVisionAllowed(fields.Vision) {
-		return errSettings
+	if fields.BackupRouteID == nil {
+		if fields.UseBackup {
+			return errSettings
+		}
+		fields.BackupRouteID, fields.UseBackup = item.BackupRouteID, item.UseBackup
+	}
+	if f.activeBackup(item.ID) && (fields.BaseURL != item.BaseURL || fields.Upstream != item.Upstream || p.KeyBox != "") {
+		return errBackup
 	}
 	if !supportsHandoff(item.ID, fields.BaseURL, fields.Upstream) {
 		if fields.Mode != "" || fields.RecentTokens != nil {
@@ -237,11 +260,17 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 	} else if fields.BaseURL != item.BaseURL {
 		return errKey
 	}
-	public := fields.Alias + "\n" + fields.Provider + "\n" + fields.DisplayName + "\n" + fields.Description + "\n" + fields.Upstream + "\n" + fields.BaseURL
+	public := fields.visionPublic() + "\n" + fields.Alias + "\n" + fields.Provider + "\n" + fields.DisplayName + "\n" + fields.Description + "\n" + fields.Upstream + "\n" + fields.BaseURL
+	if item.VisionKey != "" && (item.VisionKey == item.Key || strings.Contains(public, item.VisionKey)) {
+		return errKey
+	}
 	if strings.Contains(public, f.Scope) || strings.Contains(public, item.Key) || strings.Contains(strings.ToLower(public), "cck_") {
 		return errSettings
 	}
 	for _, existing := range f.Routes {
+		if existing.VisionKey != "" && (existing.VisionKey == item.Key || strings.Contains(public, existing.VisionKey)) {
+			return errKey
+		}
 		if strings.Contains(public, existing.Key) {
 			return errSettings
 		}
@@ -254,6 +283,9 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 		f.Routes = append(f.Routes, item)
 	} else {
 		f.Routes[idx] = item
+	}
+	if !f.validBackups() {
+		return errBackup
 	}
 	if !f.valid() {
 		return errConflict
@@ -287,6 +319,10 @@ func (r *Route) ManageRoutes(c *gin.Context) {
 			return
 		}
 	}
+	if patch && change.Action == "test_vision" {
+		r.testVision(c, change)
+		return
+	}
 	r.lock.Lock()
 	defer r.lock.Unlock()
 	f, err := loadRoutes(r.path)
@@ -316,8 +352,8 @@ func (r *Route) ManageRoutes(c *gin.Context) {
 				c.Status(400)
 			case errKey:
 				c.JSON(400, gin.H{"error": "invalid_key_box"})
-			case errConflict:
-				c.JSON(422, gin.H{"error": "model_conflict"})
+			case errConflict, errBackup:
+				c.JSON(422, gin.H{"error": err.Error()})
 			default:
 				c.Status(500)
 			}
@@ -327,10 +363,12 @@ func (r *Route) ManageRoutes(c *gin.Context) {
 	views := make([]routeView, 0, len(f.Routes))
 	for _, item := range f.Routes {
 		view := item.routeView
+		view.visionDefaults()
+		view.VisionKeySet = new(item.VisionKey != "")
 		if supportsHandoff(item.ID, item.BaseURL, item.Upstream) && view.Mode == "" {
 			view.Mode = standardMode
 		}
 		views = append(views, view)
 	}
-	c.JSON(200, gin.H{"configured": true, "routes": views, "vision_models": registry.PrivateVisionModels(), "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
+	c.JSON(200, gin.H{"configured": true, "routes": views, "vision_models": registry.PrivateVisionModels(), "vision_sources": r.visionSources(), "timings": r.recentTimings(f), "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
 }

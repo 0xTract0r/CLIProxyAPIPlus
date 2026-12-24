@@ -446,6 +446,13 @@ cc-private	settings-patch	pattern	mgmt.PATCH\("/config/cc-bridge", s.handlers.Pr
 cc-private	routes-get	pattern	mgmt.GET\("/config/private-routes", s.handlers.PrivateCC.ManageRoutes\)	internal/api/server_management.go
 cc-private	routes-patch	pattern	mgmt.PATCH\("/config/private-routes", s.handlers.PrivateCC.ManageRoutes\)	internal/api/server_management.go
 
+cc-private	vision-test-destination	pattern	r\.testVision\(c, change\)	internal/ccbridge/routes.go
+cc-private	vision-claude-guard	pattern	privateVision && !privateVisionAllowed\(	internal/runtime/executor/claude_executor_execute.go
+cc-private	vision-channel-guard	pattern	privateVision && !privateVisionAllowed\(	internal/runtime/executor/openai_compat_executor.go
+cc-private	manual-backup	pattern	b\.checkBackupBody\(body\)	internal/ccbridge/chat.go
+cc-private	timing-get	pattern	r\.recentTimings\(f\)	internal/ccbridge/routes.go
+cc-private	vision-isolation	symbol	^func TestManagedVisionRoutes\(	internal/ccbridge/vision_test.go
+
 # Gateway conversation titles: authenticated inbound capture, management exchange and explicitly selected private model route.
 conv-titles	capture-hook	pattern	offerTitle := captureConversationTitle\(c, endpoint\)	sdk/api/handlers/handlers.go
 conv-titles	body-snapshot	pattern	SetConversationTitleBody\(c, body\)	sdk/api/handlers/request_body.go

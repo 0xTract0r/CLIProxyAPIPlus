@@ -154,13 +154,13 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 }
 
 func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, refs []string, history historyRequest) (err error) {
-	model := b.upstreamModel()
+	target := b.textTarget()
 	stream := root["stream"] == true
-	if b.baseURL() != defaultURL {
+	if target.base != defaultURL {
 		// Plain Chat Completions providers may reject CC-specific effort hints.
 		root["reasoning"] = map[string]any{"effort": "none"}
 	}
-	body, source, err := b.toChat(root, compact, model)
+	body, source, err := b.toChat(root, compact, target.model)
 	if err != nil {
 		return err
 	}
@@ -214,14 +214,18 @@ type chatPlan struct {
 func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	root, compact, stream := plan.root, plan.compact, plan.stream
 	body, source := plan.body, plan.source
-	model, alias := b.upstreamModel(), b.routeAlias()
+	if err := b.checkBackupBody(body); err != nil {
+		return err
+	}
+	target := b.textTarget()
+	model, alias := target.model, b.routeAlias()
 	ctx := c.Request.Context()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.baseURL()+completions, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.base+completions, bytes.NewReader(body))
 	if err != nil {
 		return errUpstream
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+b.key)
+	req.Header.Set("Authorization", "Bearer "+target.key)
 	// Keep the authenticated caller separate from the upstream key and the
 	// internal cache namespace. Queue and export share one tagged digest.
 	digest := sha256.Sum256([]byte(strings.TrimSpace(c.GetString("userApiKey"))))
@@ -238,9 +242,11 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	reportCtx := logging.WithEndpoint(ctx, route)
 	start := time.Now()
 	reporter := helps.NewUsageReporter(reportCtx, record.Provider, model, nil)
+	req = b.timing.trace(req, start)
 	defer func() {
 		record.Failed = err != nil
 		reporter.ApplyTiming(&record)
+		b.timing.observe(&record)
 		usage.PublishRecord(reportCtx, record)
 	}()
 	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
@@ -256,12 +262,18 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		return errUpstream
 	}
 	if stream && !compact {
-		return streamChat(ctx, c.Writer, source, resp.Body, &record, b.desktop1214())
+		var reader io.Reader = resp.Body
+		// 兼容遗漏 SSE 响应类型的渠道，避免与 UsageReporter 的自动观察重复。
+		if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+			reader = io.TeeReader(reader, reporter.ContentEventObserver())
+		}
+		return streamChat(ctx, &timedStream{ResponseWriter: c.Writer, timing: b.timing}, source, reader, &record, b.desktop1214())
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil || !gjson.ValidBytes(raw) || !gjson.GetBytes(raw, "choices.0.message").IsObject() {
 		return errUpstream
 	}
+	b.timing.observeMessage(gjson.GetBytes(raw, "choices.0.message"))
 	record.Detail = helps.ParseOpenAIUsage(raw)
 	if gjson.GetBytes(raw, "choices.0.finish_reason").String() == "length" {
 		return errLimit
@@ -309,17 +321,19 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 			}
 		}
 		if stream {
-			return b.streamCompaction(c.Writer, root["model"].(string), start, text, tokens, history, tail)
+			return b.streamCompaction(&timedStream{ResponseWriter: c.Writer, timing: b.timing}, root["model"].(string), start, text, tokens, history, tail)
 		}
 		c.JSON(http.StatusOK, gin.H{"object": "response.compaction", "id": gjson.GetBytes(raw, "id").String(), "created_at": start.Unix(), "output": []any{
 			gin.H{"type": "message", "role": "user", "content": []any{gin.H{"type": "input_text", "text": "[Conversation summary]\n" + text}}},
 		}, "usage": tokens})
+		b.timing.writtenJSON(c)
 		return nil
 	}
 	var state any
 	out := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponsesNonStream(ctx, gjson.GetBytes(source, "model").String(), source, source, raw, &state)
 	out, _ = sjson.SetBytes(out, "model", root["model"])
 	c.Data(200, "application/json", out)
+	b.timing.writtenJSON(c)
 	return nil
 }
 

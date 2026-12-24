@@ -71,15 +71,17 @@ func TestDesktopToolImageReplay(t *testing.T) {
 		})
 		b.vision = func(_ context.Context, im, q string) (string, error) {
 			calls.Add(1)
-			if !strings.Contains(q, "bounding boxes") {
-				t.Error("expected full inspection")
+			if !strings.Contains(q, "compact notes") {
+				t.Error("expected a brief inspection of ordinary tool output")
 			}
 			return "note " + strings.Split(strings.Split(q, "(")[1], " original")[0], nil
 		}
 		if warm {
-			root, err := decodeRoot([]byte(toolReplayFixture(t, sizes[:12]...)), Alias)
-			if err != nil || b.sanitize(t.Context(), root, "s", false) != nil || calls.Load() != 12 {
-				t.Fatal("failed to prime 12")
+			for n := 1; n <= 12; n++ {
+				root, err := decodeRoot([]byte(toolReplayFixture(t, sizes[:n]...)), Alias)
+				if err != nil || b.sanitize(t.Context(), root, "s", false) != nil || calls.Load() != int32(n) {
+					t.Fatal("expected one new inspection per tool batch", n)
+				}
 			}
 			calls.Store(0)
 		}
