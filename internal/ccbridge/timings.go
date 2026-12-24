@@ -17,28 +17,29 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// 一次入站只留一行。总耗时含预处理和重试。CC 各事件从首次发起算起，
-// 重试只显示最后一次的阶段，retry_ms 标出该次起点。未观测到的阶段不填零。
+// One row per inbound request, including preprocessing and retries.
+// Only the last attempt is shown relative to the first. Missing milestones stay unset.
 type routeTiming struct {
-	key         [32]byte
-	RouteID     string `json:"route_id"`
-	RequestID   string `json:"request_id"`
-	StartedAtMS int64  `json:"started_at_ms"`
-	TotalMS     int64  `json:"total_ms"`
-	Attempts    int    `json:"attempts"`
-	RetryMS     *int64 `json:"retry_ms,omitempty"`
-	VisionMS    *int64 `json:"vision_ms,omitempty"`
-	ConnectMS   *int64 `json:"connect_ms,omitempty"`
-	TLSMS       *int64 `json:"tls_ms,omitempty"`
-	ReadyMS     *int64 `json:"ready_ms,omitempty"`
-	Reused      *bool  `json:"reused,omitempty"`
-	WriteMS     *int64 `json:"write_ms,omitempty"`
-	HeadersMS   *int64 `json:"headers_ms,omitempty"`
-	ContentMS   *int64 `json:"content_ms,omitempty"`
-	GapMS       *int64 `json:"gap_ms,omitempty"`
-	FlushMS     *int64 `json:"flush_ms,omitempty"`
-	TextMS      *int64 `json:"text_ms,omitempty"`
-	Failed      bool   `json:"failed"`
+	key              [32]byte
+	RouteID          string `json:"route_id"`
+	RequestID        string `json:"request_id"`
+	StartedAtMS      int64  `json:"started_at_ms"`
+	TotalMS          int64  `json:"total_ms"`
+	Attempts         int    `json:"attempts"`
+	RetryMS          *int64 `json:"retry_ms,omitempty"`
+	VisionMS         *int64 `json:"vision_ms,omitempty"`
+	ConnectMS        *int64 `json:"connect_ms,omitempty"`
+	TLSMS            *int64 `json:"tls_ms,omitempty"`
+	ReadyMS          *int64 `json:"ready_ms,omitempty"`
+	Reused           *bool  `json:"reused,omitempty"`
+	WriteMS          *int64 `json:"write_ms,omitempty"`
+	HeadersMS        *int64 `json:"headers_ms,omitempty"`
+	ContentMS        *int64 `json:"content_ms,omitempty"`
+	GapMS            *int64 `json:"gap_ms,omitempty"`
+	FlushMS          *int64 `json:"flush_ms,omitempty"`
+	TextMS           *int64 `json:"text_ms,omitempty"`
+	Failed           bool   `json:"failed"`
+	TransportFailure string `json:"transport_failure,omitempty"`
 }
 
 type timingHistory struct {
@@ -47,7 +48,7 @@ type timingHistory struct {
 	next int
 }
 
-// 历史中只保留用于筛选的摘要。即使同一 ID 被重新配置，也不混入旧目标的记录。
+// Filter by configuration digest to avoid mixing old destinations under the same ID.
 func routeTimingKey(scope string, rec routeRecord) [32]byte {
 	data, _ := json.Marshal(rec)
 	return sha256.Sum256(append(data, scope...))
@@ -81,7 +82,7 @@ type requestTiming struct {
 	start, cc              time.Time
 	visionStart, visionEnd time.Time
 	text                   bool
-	mu                     sync.Mutex // 并发识图与异步 httptrace 回调
+	mu                     sync.Mutex // Concurrent vision and asynchronous httptrace callbacks.
 }
 
 func millis(d time.Duration) *int64 {
@@ -94,7 +95,7 @@ func (b *Bridge) timed(c *gin.Context) *Bridge {
 	if id == "" {
 		id = logging.GetGinRequestID(c)
 	}
-	// 只接收 CPA 自身的短十六进制 ID；不透传任意客户标识或头。
+	// Accept only short hex CPA IDs, never arbitrary client headers.
 	var decoded [4]byte
 	if len(id) != 8 {
 		id = logging.GenerateRequestID()
@@ -102,7 +103,7 @@ func (b *Bridge) timed(c *gin.Context) *Bridge {
 		id = logging.GenerateRequestID()
 	}
 	t := &requestTiming{start: time.Now(), routeTiming: routeTiming{key: b.timingKey, RouteID: b.id, RequestID: id}}
-	// Bridge 也可被直接复用，不将单个请求的状态写到共享对象。
+	// Keep request state local even when the bridge is reused.
 	local := *b
 	local.timing = t
 	local.vision = func(ctx context.Context, data, question string) (string, error) {
@@ -173,6 +174,22 @@ func (t *requestTiming) trace(req *http.Request, start time.Time) *http.Request 
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 }
 
+// Report observed milestones only. A local write cannot prove upstream receipt.
+func (t *requestTiming) transportFailure(cancelled bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case cancelled:
+		t.TransportFailure = "cancelled"
+	case t.ReadyMS == nil:
+		t.TransportFailure = "before_connection"
+	case t.WriteMS == nil:
+		t.TransportFailure = "write_unconfirmed"
+	default:
+		t.TransportFailure = "before_headers"
+	}
+}
+
 func (t *requestTiming) writtenJSON(c *gin.Context) {
 	if !c.IsAborted() && c.Writer.Size() > 0 {
 		t.FlushMS = millis(time.Since(t.cc))
@@ -183,7 +200,7 @@ func (t *requestTiming) writtenJSON(c *gin.Context) {
 }
 
 func (t *requestTiming) observe(record *usage.Record) {
-	// UsageReporter 已在传输层统计连接耗时和 SSE 内容。只拷贝所需数字。
+	// Copy only transport and SSE timing values from UsageReporter.
 	if v := record.Telemetry; v != nil {
 		t.ConnectMS, t.TLSMS, t.GapMS = v.ConnectMS, v.TLSMS, v.MaxContentGapMS
 		offset := record.RequestedAt.Sub(t.cc).Milliseconds()
@@ -206,7 +223,7 @@ func (t *requestTiming) observeMessage(msg gjson.Result) {
 	}
 }
 
-// 等待下游 Flush 返回，跳过 created / in_progress 等空事件。
+// Wait for downstream Flush and ignore empty lifecycle events.
 type timedStream struct {
 	gin.ResponseWriter
 	timing        *requestTiming
