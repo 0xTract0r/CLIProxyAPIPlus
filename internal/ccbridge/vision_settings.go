@@ -197,15 +197,20 @@ func (r *Route) prepareVision(f *routeFile, item *routeRecord, p routeChange) er
 		item.VisionKey = ""
 		if s.Vision == "off" {
 			item.VisionTarget = ""
-		} else if p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision {
+		} else if p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision || strings.HasPrefix(s.VisionSource, channelPrefix) {
 			found := false
 			for _, src := range r.visionSources() {
 				if src.ID == s.VisionSource && slices.Contains(src.Models, s.Vision) {
+					// 已绑定的同名渠道迁址后，试用与保存都要求先解除原绑定。
+					if sameTarget && item.VisionTarget != "" && src.target != item.VisionTarget {
+						return errSettings
+					}
 					item.VisionTarget, found = src.target, true
 					break
 				}
 			}
-			if !found {
+			// 暂时离线时允许保存无关字段，实际调用仍会复核目标。
+			if !found && (p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision) {
 				return errSettings
 			}
 		}
