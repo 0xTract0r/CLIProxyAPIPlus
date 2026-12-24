@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -14,9 +15,11 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -60,7 +63,7 @@ func TestDesktopIndependentUploads(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	defer close(release)
-	tr.DialContext = func(_ context.Context, network, address string) (net.Conn, error) {
+	dial := func(_ context.Context, network, address string) (net.Conn, error) {
 		if address != "proxy.invalid:443" {
 			t.Errorf("proxy bypass")
 			return nil, net.ErrClosed
@@ -83,6 +86,10 @@ func TestDesktopIndependentUploads(t *testing.T) {
 				t.Error("unexpected upstream request")
 				return
 			}
+			if i == 5 {
+				<-release
+				return
+			}
 			if i == 1 {
 				close(started)
 				<-release
@@ -92,10 +99,18 @@ func TestDesktopIndependentUploads(t *testing.T) {
 			if i == 3 {
 				return
 			}
+			if i == 6 {
+				time.Sleep(350 * time.Millisecond)
+				_, _ = io.WriteString(peer, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n")
+				time.Sleep(350 * time.Millisecond)
+				_, _ = io.WriteString(peer, mockReply(true, "OK"))
+				return
+			}
 			_, _ = io.WriteString(peer, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n"+mockReply(true, "OK"))
 		}()
 		return client, nil
 	}
+	tr.DialContext = guardUpload(dial, uploadIdleLimit)
 	send := func(ctx context.Context, text string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -148,6 +163,22 @@ func TestDesktopIndependentUploads(t *testing.T) {
 		if row.Reused == nil || *row.Reused || row.Attempts != 1 {
 			t.Error("connection reuse or hidden retry")
 		}
+	}
+	// Use a short test interval for the integrated TLS stall. A longer delay
+	// before headers and again before SSE data must remain unrestricted.
+	short := tr.Clone()
+	short.DialContext = guardUpload(dial, 200*time.Millisecond)
+	b.client.Transport = short
+	defer short.CloseIdleConnections()
+	if w := send(bounded, strings.Repeat("x", 256<<10)); w.Code != 504 || !strings.Contains(w.Body.String(), "CC request upload stalled") || strings.Contains(w.Body.String(), "fixture") {
+		t.Fatalf("stalled upload: %d", w.Code)
+	}
+	rows = r.recentTimings(f)
+	if len(rows) != 5 || !rows[0].Failed || rows[0].TransportFailure != "upload_stalled" || rows[0].Attempts != 1 || rows[0].HeadersMS != nil {
+		t.Fatal("wrong upload classification")
+	}
+	if w := send(bounded, "slow response"); w.Code != 200 || !strings.Contains(w.Body.String(), "response.completed") || connects.Load() != 6 {
+		t.Fatalf("slow response failed or replayed: %d", w.Code)
 	}
 }
 
@@ -208,4 +239,76 @@ func TestDesktopUploadFailureStages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDesktopUploadIdleLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		left, right := net.Pipe()
+		defer left.Close()
+		defer right.Close()
+		state := new(uploadProgress)
+		conn := &uploadConn{Conn: left, progress: state, idle: uploadIdleLimit}
+		start := time.Now()
+		go func() {
+			// Proxy and TLS setup must not have a 30s upload timer.
+			time.Sleep(40 * time.Second)
+			data := make([]byte, 4)
+			for i := range data {
+				if i > 0 {
+					time.Sleep(21 * time.Second)
+				}
+				if _, err := io.ReadFull(right, data[i:i+1]); err != nil {
+					return
+				}
+			}
+			if string(data) != "ABCD" {
+				t.Error("partial write duplicated or dropped bytes")
+			}
+			time.Sleep(2 * time.Minute)
+			_, _ = right.Write([]byte("OK"))
+		}()
+		if _, err := conn.Write([]byte("A")); err != nil {
+			t.Fatal(err)
+		}
+		state.active.Store(true)
+		if n, err := conn.Write([]byte("BCD")); err != nil || n != 3 || state.stalled.Load() {
+			t.Fatal("progressing upload failed", n, err)
+		}
+		// Even with the guard armed, only a pending write has a deadline.
+		reply := make([]byte, 2)
+		if _, err := io.ReadFull(conn, reply); err != nil || string(reply) != "OK" || time.Since(start) < 3*time.Minute {
+			t.Fatal("response read was limited")
+		}
+		start = time.Now()
+		n, err := conn.Write([]byte("blocked"))
+		if n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) || !state.stalled.Load() || time.Since(start) != 30*time.Second {
+			t.Fatal("expected exactly 30 seconds of no progress", time.Since(start), err)
+		}
+	})
+}
+
+func TestDesktopUploadPartialThenStalled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		left, right := net.Pipe()
+		defer left.Close()
+		defer right.Close()
+		state := new(uploadProgress)
+		state.active.Store(true)
+		conn := &uploadConn{Conn: left, progress: state, idle: uploadIdleLimit}
+		go func() {
+			time.Sleep(5 * time.Second)
+			var first [1]byte
+			_, _ = io.ReadFull(right, first[:])
+		}()
+		start := time.Now()
+		n, err := conn.Write([]byte("AB"))
+		sinceProgress := time.Since(start) - 5*time.Second
+		if n != 1 || !errors.Is(err, os.ErrDeadlineExceeded) || !state.stalled.Load() || sinceProgress < 30*time.Second || sinceProgress > 30250*time.Millisecond {
+			t.Fatalf("after partial write: %v, wrote %d, err %v", sinceProgress, n, err)
+		}
+		at := time.Now()
+		if _, err := conn.Write([]byte("close notify")); err == nil || time.Since(at) != 0 {
+			t.Fatal("close alert waited for a second deadline")
+		}
+	})
 }

@@ -233,7 +233,10 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		return errUpstream
 	}
 	primary := b.desktop1214() && b.backup == nil
+	var upload *uploadProgress
 	if primary {
+		upload = new(uploadProgress)
+		req = req.WithContext(context.WithValue(req.Context(), uploadKey{}, upload))
 		// Never give the transport a replayable POST after an ambiguous write.
 		req.GetBody = nil
 	}
@@ -263,10 +266,19 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		usage.PublishRecord(reportCtx, record)
 	}()
 	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
-	if err != nil {
-		if primary {
-			b.timing.transportFailure(ctx.Err() != nil)
+	if upload != nil {
+		upload.active.Store(false)
+		if err != nil {
+			cancelled := ctx.Err() != nil
+			stalled := !cancelled && upload.stalled.Load()
+			b.timing.transportFailure(cancelled, stalled)
+			if stalled {
+				record.Fail.StatusCode = http.StatusGatewayTimeout
+				return errUploadStalled
+			}
 		}
+	}
+	if err != nil {
 		return errUpstream
 	}
 	defer func() { _ = resp.Body.Close() }()
