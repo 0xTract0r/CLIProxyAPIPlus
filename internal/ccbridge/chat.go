@@ -60,7 +60,7 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 		}
 		body, _ = sjson.SetBytes(body, "messages.-1", gin.H{"role": "user", "content": "Return only the continuation summary."})
 		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
-	} else if effort == "none" {
+	} else if effort == "none" || (b.desktop1214() && forcedToolChoice(body)) {
 		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
 	}
 	if stream {
@@ -85,6 +85,14 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 		return nil, nil, err
 	}
 	return body, source, nil
+}
+
+// CC rejects forced tools together with high reasoning. Inspect the
+// translated choice so a request without tools keeps its normal effort.
+func forcedToolChoice(body []byte) bool {
+	choice := gjson.GetBytes(body, "tool_choice")
+	return (choice.Type == gjson.String && choice.Str == "required") ||
+		(choice.Get("type").String() == "function" && strings.TrimSpace(choice.Get("function.name").String()) != "")
 }
 
 func validateChat(body []byte) error {
