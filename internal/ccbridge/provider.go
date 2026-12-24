@@ -91,6 +91,22 @@ var providerTransport = &http.Transport{
 	IdleConnTimeout:   90 * time.Second,
 }
 
+// Use a fresh socket per primary 1214 request. A blocked POST must not
+// strand unrelated threads sharing a multiplexed connection. Clone the
+// standard transport to preserve its trusted endpoint proxy and TLS policy.
+var desktopTransport = func() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = nil
+	if tr.TLSClientConfig != nil {
+		tr.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	}
+	tr.DisableKeepAlives = true
+	return tr
+}()
+
 func providerClient(base string) *http.Client {
 	// Preserve the existing trusted CC connection policy. User-configurable
 	// destinations always use the restricted transport with no ambient proxy.
