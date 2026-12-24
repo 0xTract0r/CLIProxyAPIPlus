@@ -88,6 +88,13 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 		if cfg := e.resolveCompatConfig(auth); cfg == nil || !privateTitleAllowed(ctx, e.Identifier(), auth, req, opts, cfg) {
 			return resp, denyPrivateTitle()
 		}
+	}
+	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
+	if privateVision && !privateVisionAllowed(e.Identifier(), auth, req, opts, e.resolveCompatConfig(auth)) {
+		return resp, statusErr{code: http.StatusForbidden, msg: "private vision route unavailable"}
+	}
+	private := privateTitle || privateVision
+	if private {
 		defer privateTitleResult(ctx, &resp, &err)
 	}
 	if endpointPath := openAICompatImageEndpointPath(opts); endpointPath != "" {
@@ -128,7 +135,7 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
-	if privateTitle {
+	if private {
 		translated = e.overrideModel(opts.OriginalRequest, baseModel)
 	} else {
 		translated = helps.ApplyPayloadConfigWithRequest(e.cfg, baseModel, to.String(), from.String(), "", translated, originalTranslated, requestedModel, requestPath, opts.Headers)
@@ -155,7 +162,9 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 	if auth != nil {
 		attrs = auth.Attributes
 	}
-	util.ApplyCustomHeadersFromAttrs(httpReq, attrs)
+	if !privateVision {
+		util.ApplyCustomHeadersFromAttrs(httpReq, attrs)
+	}
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID
@@ -176,7 +185,7 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	if privateTitle {
+	if private {
 		httpClient = privateTitleClient(httpClient)
 	}
 	httpResp, err := httpClient.Do(httpReq)
@@ -191,7 +200,7 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 	}()
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		if privateTitle {
+		if private {
 			return resp, privateTitleHTTPError(httpResp)
 		}
 		b, _ := io.ReadAll(httpResp.Body)
