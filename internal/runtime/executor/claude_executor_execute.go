@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
@@ -23,6 +24,13 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		if !privateTitleAllowed(ctx, "claude", auth, req, opts, nil) || e.Identifier() != "claude" {
 			return resp, denyPrivateTitle()
 		}
+	}
+	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
+	if privateVision && !privateVisionAllowed(e.Identifier(), auth, req, opts, nil) {
+		return resp, statusErr{code: http.StatusForbidden, msg: "private vision route unavailable"}
+	}
+	private := privateTitle || privateVision
+	if private {
 		defer privateTitleResult(ctx, &resp, &err)
 	}
 	ctx = contextWithClaudeInboundHeaders(ctx, opts.Headers)
@@ -36,7 +44,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	if baseURL == "" {
 		baseURL = "https://api.anthropic.com"
 	}
-	if privateTitle && (baseURL != "https://api.anthropic.com" || upstreamModel != baseModel || apiKey == "") {
+	if privateVision {
+		baseURL = strings.TrimRight(baseURL, "/")
+	}
+	if private && (baseURL != "https://api.anthropic.com" || upstreamModel != baseModel || apiKey == "") {
 		return resp, denyPrivateTitle()
 	}
 
@@ -74,7 +85,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
-	if !privateTitle {
+	if !private {
 		body = helps.ApplyPayloadConfigWithRequest(e.cfg, baseModel, to.String(), from.String(), "", body, originalTranslated, requestedModel, requestPath, opts.Headers)
 	}
 	body = ensureModelMaxTokens(body, baseModel)
@@ -175,7 +186,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	ctx = helps.WithRuntimeTransportHostFromRequest(ctx, httpReq)
 	httpClient := newProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	if privateTitle {
+	if private {
 		httpClient = privateTitleClient(httpClient)
 	}
 	httpResp, err := doClaudeHTTPWithTransportRetry(ctx, httpClient, httpReq)
@@ -190,7 +201,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	defer attempt.Abandon()
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		if privateTitle {
+		if private {
 			_ = httpResp.Body.Close()
 			return resp, privateTitleHTTPError(httpResp)
 		}
