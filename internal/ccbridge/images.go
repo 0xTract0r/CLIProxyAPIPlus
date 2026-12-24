@@ -216,10 +216,33 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 		return nil, errFormat
 	}
 	items, _ := root["input"].([]any)
-	for _, raw := range items {
+	// Desktop keeps earlier user messages but drops the intervening
+	// assistant replies on compaction. Only trust a checkpoint opened by
+	// prepareCompaction, never a client-provided summary or marker.
+	boundary := -1
+	if optimized {
+		for i := len(items) - 1; i >= 0; i-- {
+			m, _ := items[i].(map[string]any)
+			if m["type"] == "compaction_summary" && m["verified"] == (openedCheckpoint{}) {
+				boundary = i
+				break
+			}
+		}
+	}
+	for i, raw := range items {
 		item, ok := raw.(map[string]any)
 		if !ok {
 			return nil, errFormat
+		}
+		// Bound each retained upload independently. All of the original
+		// image validation and the request-wide replay cap still apply.
+		if i < boundary && item["role"] == "user" && (item["type"] == "message" || item["type"] == nil || item["type"] == "") {
+			directCount = 0
+		}
+		if i == boundary {
+			answered = len(pics)
+			directCount = 0
+			taskDetailed, followup = false, false
 		}
 		// Parallel outputs share a budget. User/developer text between
 		// outputs cannot turn the rest of that batch into old screenshots.
