@@ -83,25 +83,38 @@ func svgEnvelope(s string) bool {
 	return strings.HasSuffix(s, "</svg>") || (strings.HasSuffix(s, "/>") && strings.IndexByte(s, '>') == len(s)-1)
 }
 
-// Some clients serialize an array of text blocks in the output string.
-// Do not reinterpret arbitrary JSON objects or discard extra fields.
-func encodedWebText(s string) bool {
-	if !imageScheme.MatchString(s) || !strings.HasPrefix(strings.TrimSpace(s), "[") {
+// Reinterpreting JSON as content blocks would otherwise silently drop
+// arbitrary fields (e.g. exit_code) when normalizeInput joins block text.
+func validWebResult(parts []any) bool {
+	if len(parts) == 0 {
 		return false
 	}
-	var blocks []map[string]any
-	if json.Unmarshal([]byte(s), &blocks) != nil || len(blocks) == 0 {
-		return false
-	}
-	for _, block := range blocks {
-		if _, ok := block["text"].(string); !ok || len(block) != 2 {
-			return false
-		}
-		switch block["type"] {
-		case "input_text", "text", "output_text":
+	for _, raw := range parts {
+		part, _ := raw.(map[string]any)
+		switch part["type"] {
+		case "input_text", "output_text", "text":
+			if _, ok := part["text"].(string); !ok || len(part) != 2 {
+				return false
+			}
+		case "image", "input_image", "image_url":
+			if _, ok := part["image_url"]; !ok || len(part) != 2+imageDetailCount(part) {
+				return false
+			}
+			if nested, ok := part["image_url"].(map[string]any); ok {
+				if _, hasURL := nested["url"]; !hasURL || len(nested) != 1+imageDetailCount(nested) {
+					return false
+				}
+			}
 		default:
 			return false
 		}
 	}
 	return true
+}
+
+func imageDetailCount(block map[string]any) int {
+	if _, ok := block["detail"].(string); ok {
+		return 1
+	}
+	return 0
 }

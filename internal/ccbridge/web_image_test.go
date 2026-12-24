@@ -140,3 +140,48 @@ func TestDesktopWebToolMixedAndCompact(t *testing.T) {
 		t.Fatal(w.Code, n, vision)
 	}
 }
+
+func TestDesktopWebEncodedResultFields(t *testing.T) {
+	type M = map[string]any
+	encoded := func(v any) string { data, _ := json.Marshal(v); return string(data) }
+	png := pngFixture(t, 4)
+	for _, src := range []string{"data:image/svg+xml,%3Csvg/%3E", "data:image/svg+xml;base64,PHN2Zy8+", png} {
+		text := "url(" + src + ")"
+		block := M{"type": "input_text", "text": text}
+		for _, result := range []any{
+			M{"text": text, "exit_code": 1},
+			M{"type": "input_text", "text": text, "exit_code": 1},
+			[]any{M{"type": "input_text", "text": text, "extra": true}},
+			[]any{block, M{"type": "input_text", "text": "failure", "status": 1}},
+			[]any{block, M{"type": "input_image", "image_url": png, "error": "failed"}},
+		} {
+			hits := 0
+			b := desktopFixture(t, func([]byte) string { hits++; return reply })
+			w := request(t, b, compatInput(webResult("function_call", encoded(result))), "owner", "", false, false)
+			if w.Code != 400 || hits != 0 {
+				t.Errorf("lossy projection HTTP %d, hits %d", w.Code, hits)
+			}
+		}
+		calls, vision := 0, 0
+		b := desktopFixture(t, func(body []byte) string {
+			calls++
+			out := gjson.GetBytes(body, "messages.1.content").String()
+			if !strings.Contains(out, "[embedded image omitted]") || !strings.Contains(out, "observation-ok") || hasImageData(out) {
+				t.Error("invalid mixed result")
+			}
+			return reply
+		})
+		b.vision = func(_ context.Context, data, _ string) (string, error) {
+			vision++
+			if data != png {
+				t.Error("wrong image")
+			}
+			return "observation-ok", nil
+		}
+		result := []any{block, M{"type": "input_image", "image_url": png, "detail": "auto"}}
+		w := request(t, b, compatInput(webResult("function_call", encoded(result))), "owner", "", false, false)
+		if w.Code != 200 || calls != 1 || vision != 1 {
+			t.Fatal(w.Code, calls, vision)
+		}
+	}
+}

@@ -277,10 +277,19 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				content = clean(text)
 				item["output"] = content
 			}
-			if encoded, ok := content.(string); ok && (containsMedia(encoded) || (optimized && encodedWebText(encoded))) {
+			if encoded, ok := content.(string); ok && (containsMedia(encoded) || (optimized && imageScheme.MatchString(encoded))) {
 				var decoded any
 				if json.Unmarshal([]byte(encoded), &decoded) != nil {
 					return nil, errPicture
+				}
+				if optimized {
+					parts, ok := decoded.([]any)
+					if !ok {
+						parts = []any{decoded}
+					}
+					if !validWebResult(parts) {
+						return nil, errPicture
+					}
 				}
 				content = decoded
 				item["output"] = decoded
