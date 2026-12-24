@@ -120,7 +120,7 @@ func TestCCMonitoring(t *testing.T) {
 							t.Error("private value in usage")
 						}
 					}
-					if evt.Get("api_key").String() != expected || evt.Get("source").String() != "compute-cheap" || evt.Get("session_id").String() != tc.expectedID || evt.Get("endpoint").String() != "POST "+path {
+					if evt.Get("api_key").String() != expected || evt.Get("source").String() != "compute-cheap" || evt.Get("monitor_thread_id").String() != tc.expectedID || evt.Get("endpoint").String() != "POST "+path {
 						t.Error("invalid attribution")
 					}
 					if evt.Get("failed").Bool() != tc.failed {

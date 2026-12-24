@@ -3,6 +3,7 @@ package redisqueue
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -12,6 +13,14 @@ import (
 	coresession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
+
+// monitorThreadPattern matches a CC monitor thread ID (codex:/claude: + UUID)
+// exactly as main's #174 monitoring scheme exported it. The v8 usage layer
+// normalizes session_id into a bare canonical UUID (plus parent_session_id
+// hierarchy), which strips the prefix the monitor correlation needs. To keep
+// both schemes, the prefixed thread ID is emitted verbatim on the separate
+// monitor_thread_id field while session_id keeps the v8 canonical form.
+var monitorThreadPattern = regexp.MustCompile(`^(codex|claude):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func init() {
 	coreusage.RegisterPlugin(&usageQueuePlugin{})
@@ -102,6 +111,14 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 	} else if parentSessionID == "" && sessionID == strings.TrimSpace(clientRequestMetadata.SessionID) {
 		parentSessionID = strings.TrimSpace(clientRequestMetadata.ParentSessionID)
 	}
+	// Preserve the prefixed monitor thread ID (codex:/claude: + UUID) on its own
+	// field before the v8 canonical normalization drops the prefix. This lets CC
+	// monitoring correlate usage events with conversation titles independently of
+	// the session hierarchy carried by session_id/parent_session_id.
+	monitorThread := ""
+	if monitorThreadPattern.MatchString(sessionID) {
+		monitorThread = sessionID
+	}
 	sessionID = coresession.NormalizeToCanonicalUUID(sessionID)
 	parentSessionID = coresession.NormalizeToCanonicalUUID(parentSessionID)
 	if sessionID == "" || sessionID == parentSessionID {
@@ -190,6 +207,7 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		TraceID:               traceID,
 		SessionID:             sessionID,
 		ParentSessionID:       parentSessionID,
+		MonitorThreadID:       monitorThread,
 		NodeKind:              strings.TrimSpace(clientRequestMetadata.NodeKind),
 		IsFork:                clientRequestMetadata.IsFork,
 		IsCompaction:          clientRequestMetadata.IsCompaction,
@@ -239,6 +257,7 @@ type queuedUsageDetail struct {
 	TraceID               string                      `json:"trace_id,omitempty"`
 	SessionID             string                      `json:"session_id,omitempty"`
 	ParentSessionID       string                      `json:"parent_session_id,omitempty"`
+	MonitorThreadID       string                      `json:"monitor_thread_id,omitempty"`
 	NodeKind              string                      `json:"node_kind,omitempty"`
 	IsFork                bool                        `json:"is_fork,omitempty"`
 	IsCompaction          bool                        `json:"is_compaction,omitempty"`

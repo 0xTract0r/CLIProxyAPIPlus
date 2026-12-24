@@ -50,7 +50,7 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 	if err != nil {
 		return nil, nil, errFormat
 	}
-	body, err = converter.ConvertOpenAIResponsesRequestToOpenAIChatCompletions(model, safe, stream)
+	body, err = converter.ConvertOpenAIResponsesRequestToOpenAIChatCompletionsCC(model, safe, stream)
 	if err != nil {
 		return nil, nil, errFormat
 	}

@@ -32,13 +32,45 @@ func ConvertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 
 }
 
+// responsesChatOptions selects conversion behaviors that differ between the v8
+// native path (default) and the private CC desktop bridge. The bridge replays
+// Codex histories and validates tool pairing with validateChat, so it needs
+// main's one-assistant-message-per-tool-call shape and its strict handling of
+// unmatched tool outputs. Native serving keeps the v8 defaults untouched.
+type responsesChatOptions struct {
+	// inlineToolMedia relays tool-output media inline instead of as a trailing
+	// user message.
+	inlineToolMedia bool
+	// separateToolCalls keeps each buffered tool-call batch in its own
+	// assistant message instead of merging it into the preceding assistant
+	// turn. The CC bridge depends on this stable message count.
+	separateToolCalls bool
+	// strictOrphanOutputs emits an unmatched function_call_output as a tool
+	// message carrying its (possibly empty) call_id, exactly as main did, so
+	// the CC bridge rejects unpaired desktop receipts through validateChat
+	// rather than silently relaying them as user text.
+	strictOrphanOutputs bool
+}
+
+// ConvertOpenAIResponsesRequestToOpenAIChatCompletionsCC converts a Responses
+// request for the private CC desktop bridge. It reproduces main's non-merging,
+// strict-tool-pairing shape so the bridge's history replay and receipt
+// validation stay stable without altering the shared native converter.
+func ConvertOpenAIResponsesRequestToOpenAIChatCompletionsCC(modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
+	return convertOpenAIResponsesRequestToOpenAIChatCompletions(modelName, inputRawJSON, stream, responsesChatOptions{separateToolCalls: true, strictOrphanOutputs: true})
+}
+
 // convertOpenAIResponsesRequestToOpenAIChatCompletions also reports a file or
 // audio part Chat Completions cannot receive when it leaves a user turn with
 // nothing to send.
-func convertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inputRawJSON []byte, stream bool, inlineToolMedia ...bool) ([]byte, error) {
+func convertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inputRawJSON []byte, stream bool, options ...responsesChatOptions) ([]byte, error) {
+	var opts responsesChatOptions
+	if len(options) > 0 {
+		opts = options[0]
+	}
 	rawJSON := inputRawJSON
 	toolMedia := relayToolFiles
-	if len(inlineToolMedia) > 0 && inlineToolMedia[0] {
+	if opts.inlineToolMedia {
 		toolMedia = inlineToolAttachments
 	}
 	var drops translatorcommon.UserTurnDrops
@@ -187,7 +219,7 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 
 			reasoningContent := takePendingReasoningContent()
 			mergedIntoAssistant := false
-			if mergeableAssistantIndex >= 0 && mergeableAssistantIndex == len(messages)-1 {
+			if !opts.separateToolCalls && mergeableAssistantIndex >= 0 && mergeableAssistantIndex == len(messages)-1 {
 				assistantMessage := util.ParseGJSONBytesNoCopy(messages[mergeableAssistantIndex])
 				if assistantMessage.Get("role").String() == "assistant" && !assistantMessage.Get("tool_calls").Exists() {
 					updatedMessageDoc := ojson.NewDoc(messages[mergeableAssistantIndex])
@@ -414,7 +446,7 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 						duplicateOutputIDs[callID] = struct{}{}
 					}
 				}
-				if _, awaiting := awaitingToolOutputs[callID]; !awaiting {
+				if _, awaiting := awaitingToolOutputs[callID]; !awaiting && !opts.strictOrphanOutputs {
 					// Orphan outputs (empty call_id or no matching assistant
 					// tool_calls, e.g. Codex send_message_to_thread cards) must
 					// not become tool messages. Emit as user text instead.
@@ -422,6 +454,9 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 						toolOutputErr = errStandalone
 					}
 				} else {
+					// Strict mode (CC bridge) emits a tool message even for an
+					// unmatched output, so validateChat rejects the unpaired
+					// receipt exactly as main did.
 					toolMessageDoc := ojson.NewDocString(`{"role":"tool","tool_call_id":"","content":""}`)
 					_ = toolMessageDoc.Set("tool_call_id", callID)
 					delete(awaitingToolOutputs, callID)
@@ -474,7 +509,7 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 						duplicateOutputIDs[callID] = struct{}{}
 					}
 				}
-				if _, awaiting := awaitingToolOutputs[callID]; !awaiting {
+				if _, awaiting := awaitingToolOutputs[callID]; !awaiting && !opts.strictOrphanOutputs {
 					if errStandalone := appendStandaloneResponsesToolOutputAsUser(item.Get("output"), setCustomToolCallOutputContentDoc, appendRegularMessage); errStandalone != nil && toolOutputErr == nil {
 						toolOutputErr = errStandalone
 					}

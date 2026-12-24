@@ -40,7 +40,7 @@ func TestSIWCManagementRouteAccessControl(t *testing.T) {
 			cfg.RemoteManagement.SecretKey = string(hash)
 			h := management.NewHandlerWithoutConfigFilePath(cfg, nil)
 			h.SetLocalPassword("test-password")
-			s := &Server{cfg: cfg, engine: gin.New(), mgmt: h}
+			s := &Server{cfg: cfg, engine: gin.New(), mgmt: h, handlers: testManagementHandlers()}
 			s.managementRoutesEnabled.Store(tc.enabled)
 			s.registerManagementRoutes()
 			req := httptest.NewRequest(http.MethodPost, "/v8/management/oauth/siwc/bind", strings.NewReader(`{}`))

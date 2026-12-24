@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -17,6 +16,19 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/tidwall/gjson"
 )
+
+// requestScopedFailure simulates an upstream failure that belongs to the single
+// request rather than the credential. v8 intentionally cools a credential on a
+// non-lifecycle 5xx / statusless upstream error (guarded by
+// connection_lifecycle_cooldown_test.go and conductor_cooldown_monotonic_test.go),
+// so a bare error here would mark both test codex accounts unavailable and 503 the
+// later turns. A request-scoped failure keeps the "a failed call is never captured
+// for a title" contract without changing credential availability (see
+// executor.RequestScopedError).
+type requestScopedFailure struct{}
+
+func (requestScopedFailure) Error() string         { return "upstream failed" }
+func (requestScopedFailure) IsRequestScoped() bool { return true }
 
 // titleUpstream serves both the client's own request (any model) and the
 // internal title call, recording which credential and model each used.
@@ -37,7 +49,7 @@ func (e *titleUpstream) Execute(_ context.Context, a *auth.Auth, req executor.Re
 	}
 	e.client++
 	if e.fail {
-		return executor.Response{}, errors.New("upstream failed")
+		return executor.Response{}, requestScopedFailure{}
 	}
 	return executor.Response{Payload: []byte(`{"id":"resp","object":"response","status":"completed","output":[]}`)}, nil
 }

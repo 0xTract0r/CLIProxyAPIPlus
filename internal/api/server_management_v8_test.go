@@ -15,10 +15,20 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/ccbridge"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
+
+// testManagementHandlers returns a minimal BaseAPIHandler so management route
+// registration can resolve s.handlers.PrivateCC. The real server builds this via
+// handlers.NewBaseAPIHandlers (see server.go); these isolation tests only exercise
+// route registration and access control, so a bare PrivateCC route is sufficient.
+func testManagementHandlers() *handlers.BaseAPIHandler {
+	return &handlers.BaseAPIHandler{PrivateCC: ccbridge.New(nil)}
+}
 
 func TestManagementV8RoutesShareAccessControl(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -45,7 +55,7 @@ func TestManagementV8RoutesShareAccessControl(t *testing.T) {
 			cfg.Plugins.Dir = filepath.Dir(path)
 			h := management.NewHandler(cfg, path, nil)
 			h.SetLocalPassword("test-password")
-			s := &Server{cfg: cfg, engine: gin.New(), mgmt: h}
+			s := &Server{cfg: cfg, engine: gin.New(), mgmt: h, handlers: testManagementHandlers()}
 			s.managementRoutesEnabled.Store(tc.enabled)
 			s.registerManagementRoutes()
 			for _, route := range []string{"/v0/management/config", "/v8/management/config", "/v0/management/plugins", "/v8/management/plugins"} {
@@ -83,7 +93,7 @@ func TestManagementV8IndependentContract(t *testing.T) {
 	cfg.AuthDir = t.TempDir()
 	h := management.NewHandler(cfg, path, nil)
 	h.SetLocalPassword("test-password")
-	s := &Server{cfg: cfg, engine: gin.New(), mgmt: h}
+	s := &Server{cfg: cfg, engine: gin.New(), mgmt: h, handlers: testManagementHandlers()}
 	s.managementRoutesEnabled.Store(true)
 	s.registerManagementRoutes()
 	baseline, err := os.ReadFile(path)
@@ -205,7 +215,7 @@ func TestManagementV8PluginOperationMigratesConfiguration(t *testing.T) {
 	h.SetLocalPassword("test-password")
 	reloads := make(chan *config.Config, 1)
 	h.SetConfigReloadHook(func(_ context.Context, next *config.Config) { reloads <- next })
-	s := &Server{cfg: cfg, engine: gin.New(), mgmt: h}
+	s := &Server{cfg: cfg, engine: gin.New(), mgmt: h, handlers: testManagementHandlers()}
 	s.managementRoutesEnabled.Store(true)
 	s.registerManagementRoutes()
 	req := httptest.NewRequest(http.MethodDelete, "/v8/management/plugins/test-plugin", nil)
@@ -250,7 +260,7 @@ func TestManagementV8PluginsExposesRuntimePriorityOnlyOnV8(t *testing.T) {
 	h.SetLocalPassword("test-password")
 	h.SetPluginHost(host)
 
-	s := &Server{cfg: cfg, engine: gin.New(), mgmt: h}
+	s := &Server{cfg: cfg, engine: gin.New(), mgmt: h, handlers: testManagementHandlers()}
 	s.managementRoutesEnabled.Store(true)
 	s.registerManagementRoutes()
 
