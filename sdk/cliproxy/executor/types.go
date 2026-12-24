@@ -8,6 +8,75 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+// PrivateVisionAlt marks the internal, HTTP-only Codex image inspection call.
+const PrivateVisionAlt = "cc-private-inspection"
+
+// PrivateTitleAlt marks an internal, HTTP-only conversation title call.
+// It shares the private vision envelope: no tools, no history, no request logs.
+const PrivateTitleAlt = "cpa-private-title"
+
+// InternalAlt reports whether alt names an internal-only execution channel.
+// HTTP entry points must never forward such a value from a client.
+func InternalAlt(alt string) bool {
+	return alt == PrivateVisionAlt || alt == PrivateTitleAlt
+}
+
+// privateTitleToken is an in-process marker. It cannot be produced by JSON,
+// query strings or headers, so only internal callers can authorize titles.
+type privateTitleToken struct {
+	provider, model, authID string
+}
+
+type privateTitleContextKey struct{}
+
+// WithPrivateTitleContext identifies private HTTP traffic even in shared
+// helpers which receive the context but not the executor options.
+func WithPrivateTitleContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, privateTitleContextKey{}, true)
+}
+
+// IsPrivateTitleContext is for request isolation, not authorization.
+func IsPrivateTitleContext(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(privateTitleContextKey{}) == true
+}
+
+// PrivateTitleMetadataKey carries the internal title authorization marker.
+const PrivateTitleMetadataKey = "cpa_private_title"
+
+// MarkPrivateTitle authorizes one internal title execution.
+func MarkPrivateTitle(meta map[string]any) {
+	if meta != nil {
+		meta[PrivateTitleMetadataKey] = privateTitleToken{provider: "codex", model: "gpt-6-luna"}
+	}
+}
+
+// IsPrivateTitle reports whether opts is an authorized internal title call.
+func IsPrivateTitle(opts Options) bool {
+	if opts.Alt != PrivateTitleAlt || opts.Metadata == nil {
+		return false
+	}
+	_, ok := opts.Metadata[PrivateTitleMetadataKey].(privateTitleToken)
+	return ok
+}
+
+// BindPrivateTitle binds the opaque marker to one selected credential and model.
+func BindPrivateTitle(meta map[string]any, provider, model, authID string) {
+	if meta != nil && provider != "" && model != "" && authID != "" {
+		meta[PrivateTitleMetadataKey] = privateTitleToken{provider: provider, model: model, authID: authID}
+	}
+}
+
+// PrivateTitleMatches rejects a rewritten provider, credential or model.
+// The older unbound marker is valid only for the original Codex Luna model.
+func PrivateTitleMatches(opts Options, provider, model, authID string) bool {
+	if !IsPrivateTitle(opts) {
+		return false
+	}
+	token := opts.Metadata[PrivateTitleMetadataKey].(privateTitleToken)
+	return token.provider == provider && token.model == model &&
+		(token.authID == "" || token.authID == authID && opts.Metadata[PinnedAuthMetadataKey] == authID)
+}
+
 // RequestedModelMetadataKey stores the client-requested model name in Options.Metadata.
 const RequestedModelMetadataKey = "requested_model"
 

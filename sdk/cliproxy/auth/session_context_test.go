@@ -2,7 +2,11 @@ package auth
 
 import (
 	"context"
+	"net/http"
 	"testing"
+
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
 func TestSessionIDFromContext_MissingReturnsEmpty(t *testing.T) {
@@ -94,5 +98,17 @@ func TestWithSessionID_CarriesExtractSessionIDPrimaryOnly(t *testing.T) {
 	// the signature to accept a fallback id trips this test.
 	if got := SessionIDFromContext(ctx); got == fallbackID {
 		t.Fatalf("SessionIDFromContext returned the fallback id %q instead of the primary id %q", fallbackID, primaryID)
+	}
+}
+
+func TestCodexSessionReachesUsageContext(t *testing.T) {
+	const id = "01234567-0123-4567-8abc-123456789abc"
+	for _, header := range []string{"Session_id", "Session-Id"} {
+		headers := make(http.Header)
+		headers.Set(header, id)
+		ctx := contextWithSessionID(context.Background(), cliproxyexecutor.Options{Headers: headers})
+		if got := coreusage.SessionIDFromContext(ctx); got != "codex:"+id || got != SessionIDFromContext(ctx) {
+			t.Fatalf("%s: inconsistent session ID in usage context", header)
+		}
 	}
 }

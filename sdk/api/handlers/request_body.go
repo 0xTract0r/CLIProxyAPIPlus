@@ -13,6 +13,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/ccbridge"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -22,6 +23,15 @@ const MaxRequestBodyBytesContextKey = "maxRequestBodyBytes"
 // ReadRequestBody reads the incoming request body and decodes supported
 // Content-Encoding values before handlers inspect JSON fields.
 func ReadRequestBody(c *gin.Context) ([]byte, error) {
+	body, err := readDecodedRequestBody(c)
+	if err == nil {
+		ccbridge.OnDecodedBody(c, body)
+		SetConversationTitleBody(c, body)
+	}
+	return body, err
+}
+
+func readDecodedRequestBody(c *gin.Context) ([]byte, error) {
 	maxBytes := int64(0)
 	if c != nil {
 		maxBytes = c.GetInt64(MaxRequestBodyBytesContextKey)

@@ -1526,6 +1526,30 @@ error-log-alert:
 # claude:
 #   sonnet_long_context_policy: fail_with_hint  # fail_with_hint | route_to_opus_1m | compact_required
 
+# Gateway conversation titles (off by default). CPAMP approves eligible
+# conversations only. An automatic call sends one redacted user excerpt.
+conversation-titles: false
+# Only applies to Codex OAuth. Free accounts must also have model access.
+conversation-titles-allow-free: false
+# Set these in CPAMP > Monitoring > Automatic titles. The provider is a
+# registered identifier, not a URL. No API keys belong in this section.
+conversation-title-routing:
+  primary:
+    provider: codex
+    model: gpt-6-luna
+  # Optional. Use an existing route (claude, gemini, gemini-cli, openai:<name>).
+  # fallback:
+  #   provider: gemini
+  #   model: <registered-model-id>
+  # Only opt in if the fallback may receive the same redacted excerpt.
+  fallback-enabled: false
+  interval-minutes: 30 # 30 to 1440. Only new activity can trigger a refresh.
+
+# How long (in seconds) usage queue items are retained in memory for the Management API.
+# The local Redis RESP usage output is disabled.
+# Default: 60. Max: 3600.
+redis-usage-queue-retention-seconds: 60
+
 # Global account env/cwd normalization switch (fork). DISABLED / DORMANT — do NOT enable.
 # The cwd-normalization chain (rewriting the real working directory, user name and
 # home path in the request body + response-side path restore + codex turn-metadata

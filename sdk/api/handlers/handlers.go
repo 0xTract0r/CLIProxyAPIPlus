@@ -17,6 +17,8 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/ccbridge"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/convtitle"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -525,6 +527,7 @@ func setGenerateMetadata(meta map[string]any, rawJSON []byte) {
 type BaseAPIHandler struct {
 	runtimeMu sync.RWMutex
 
+	PrivateCC *ccbridge.Route
 	// AuthManager manages auth lifecycle and execution in the new architecture.
 	AuthManager *coreauth.Manager
 
@@ -549,9 +552,13 @@ type BaseAPIHandler struct {
 // Returns:
 //   - *BaseAPIHandler: A new API handlers instance
 func NewBaseAPIHandlers(cfg *config.SDKConfig, authManager *coreauth.Manager) *BaseAPIHandler {
+	if authManager != nil {
+		convtitle.Default().SetGenerator(convtitle.NewGenerator(authManager))
+	}
 	return &BaseAPIHandler{
 		Cfg:         cfg,
 		AuthManager: authManager,
+		PrivateCC:   ccbridge.New(authManager),
 	}
 }
 
@@ -667,7 +674,8 @@ func (h *BaseAPIHandler) GetAlt(c *gin.Context) string {
 	if !hasAlt {
 		alt, _ = c.GetQuery("$alt")
 	}
-	if alt == "sse" {
+	if alt == "sse" || coreexecutor.InternalAlt(alt) {
+		// Internal gateway channels are never selectable from a client request.
 		return ""
 	}
 	return alt
@@ -733,6 +741,11 @@ func (h *BaseAPIHandler) GetContextWithCancel(handler interfaces.APIHandler, c *
 	}
 	if endpoint != "" {
 		newCtx = logging.WithEndpoint(newCtx, endpoint)
+		if endpoint == "POST /v1/messages" {
+			if values := c.Request.Header.Values("X-Claude-Code-Session-Id"); len(values) == 1 {
+				newCtx = coreusage.WithClaudeCodeThread(newCtx, values[0])
+			}
+		}
 	}
 	if c != nil && c.Request != nil {
 		sessionID, parentSessionID := extractSessionIDsFromRequest(c.Request)
@@ -762,9 +775,14 @@ func (h *BaseAPIHandler) GetContextWithCancel(handler interfaces.APIHandler, c *
 	newCtx = coreusage.CaptureIdentity(newCtx)
 	newCtx = coreauth.WithCodexClientRequest(newCtx, coreauth.IsCodexClientRequest(newCtx))
 	newCtx = context.WithValue(newCtx, "handler", handler)
+	offerTitle := captureConversationTitle(c, endpoint)
 	return newCtx, func(params ...interface{}) {
 		if c != nil {
 			logging.SetResponseStatus(cancelCtx, c.Writer.Status())
+		}
+		if offerTitle != nil {
+			offerTitle(c != nil && c.Writer.Status() < http.StatusBadRequest && cancelSucceeded(params))
+			offerTitle = nil
 		}
 		if cfg := h.CurrentConfig(); cfg != nil && cfg.RequestLog && len(params) == 1 {
 			if captured, exists := c.Get(logging.APIResponseCapturedContextKey); exists {
@@ -893,3 +911,45 @@ func appendAPIResponse(c *gin.Context, data []byte) {
 // APIHandlerCancelFunc is a function type for canceling an API handler's context.
 // It can optionally accept parameters, which are used for logging the response.
 type APIHandlerCancelFunc func(params ...interface{})
+
+// captureConversationTitle snapshots a scrubbed excerpt of the latest human
+// message when gateway naming is enabled. It never alters the request.
+func captureConversationTitle(c *gin.Context, endpoint string) func(bool) {
+	if c == nil {
+		return nil
+	}
+	raw, ok := c.Get(conversationTitleBodyKey)
+	if !ok {
+		return nil
+	}
+	body, _ := raw.([]byte)
+	c.Set(conversationTitleBodyKey, nil)
+	return convtitle.Capture(c, endpoint, body)
+}
+
+// conversationTitleBodyKey holds the decoded inbound body for one turn only.
+const conversationTitleBodyKey = "cpa.conversation-title-body"
+
+// SetConversationTitleBody records the decoded body of the current turn so the
+// next execution context can offer it. Callers pass the exact client payload.
+func SetConversationTitleBody(c *gin.Context, body []byte) {
+	if c != nil && convtitle.Default().Enabled() {
+		c.Set(conversationTitleBodyKey, body)
+	}
+}
+
+// cancelSucceeded reports whether the cancel call carried no error.
+func cancelSucceeded(params []interface{}) bool {
+	for _, p := range params {
+		switch v := p.(type) {
+		case nil:
+		case error:
+			if v != nil {
+				return false
+			}
+		case string:
+			return false
+		}
+	}
+	return true
+}

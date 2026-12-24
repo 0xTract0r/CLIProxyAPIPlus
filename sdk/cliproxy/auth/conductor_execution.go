@@ -361,6 +361,19 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	if errPolicy := m.guardClaudeLongContextPolicy(normalized, req, opts); errPolicy != nil {
 		return cliproxyexecutor.Response{}, errPolicy
 	}
+	// main(#179 convtitle): a title call must never enter Home, provider rotation or
+	// another account. Its only possible fallback is the separately approved route.
+	if opts.Alt == cliproxyexecutor.PrivateTitleAlt || cliproxyexecutor.IsPrivateTitleContext(ctx) {
+		id := pinnedAuthIDFromMetadata(opts.Metadata)
+		if m.HomeEnabled() || len(normalized) != 1 || id == "" || !cliproxyexecutor.IsPrivateTitleContext(ctx) ||
+			!cliproxyexecutor.PrivateTitleMatches(opts, normalized[0], req.Model, id) {
+			return cliproxyexecutor.Response{}, &Error{Code: "title_route_denied", Message: "private title route unavailable", HTTPStatus: http.StatusForbidden}
+		}
+		// v8 executeMixedOnce is 7-arg; single pinned credential, first round.
+		titleDefaultRetry, _, _ := m.retrySettings()
+		return m.executeMixedOnce(ctx, normalized, req, opts, 1, 0, titleDefaultRetry)
+	}
+	// fork: Claude thread auth binding (long-context affinity).
 	opts, pinnedThread, errThread := withClaudeThreadAuth(ctx, normalized, req, opts)
 	if errThread != nil {
 		return cliproxyexecutor.Response{}, errThread
@@ -1337,6 +1350,11 @@ selectionLoop:
 				return cliproxyexecutor.Response{}, newWarmupBusyError()
 			}
 		}
+		// main(#179 convtitle): defense-in-depth — a title context must only run on
+		// the pinned, matching private-title route; never rotate to another account.
+		if cliproxyexecutor.IsPrivateTitleContext(ctx) && (homeMode || !cliproxyexecutor.PrivateTitleMatches(opts, provider, routeModel, auth.ID)) {
+			return cliproxyexecutor.Response{}, &Error{Code: "title_route_denied", Message: "private title route unavailable", HTTPStatus: http.StatusForbidden}
+		}
 		entry := logEntryWithRequestID(ctx)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
 		// NOTE: do NOT publish selected-auth metadata here. The merge kept both the
@@ -1372,6 +1390,11 @@ selectionLoop:
 		}
 		if len(models) == 0 {
 			continue
+		}
+		if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+			// main(#179 convtitle): a configured alias may resolve to a pool. A title
+			// request must not use pool retries — keep only the first resolved model.
+			models = models[:1]
 		}
 		attempted[auth.ID] = struct{}{}
 		if authID := strings.TrimSpace(auth.ID); authID != "" {
@@ -1760,6 +1783,11 @@ selectionLoop:
 		}
 		if len(models) == 0 {
 			continue
+		}
+		if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+			// main(#179 convtitle): a configured alias may resolve to a pool. A title
+			// request must not use pool retries — keep only the first resolved model.
+			models = models[:1]
 		}
 		attempted[auth.ID] = struct{}{}
 		if authID := strings.TrimSpace(auth.ID); authID != "" {

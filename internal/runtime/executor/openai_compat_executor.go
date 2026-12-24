@@ -27,6 +27,7 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
+	"github.com/tidwall/sjson"
 )
 
 const (
@@ -102,6 +103,13 @@ func (e *OpenAICompatExecutor) HttpRequest(ctx context.Context, auth *cliproxyau
 
 func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
+	privateTitle := privateTitleAttempt(ctx, opts)
+	if privateTitle {
+		if cfg := e.resolveCompatConfig(auth, req); cfg == nil || !privateTitleAllowed(ctx, e.Identifier(), auth, req, opts, cfg) {
+			return resp, denyPrivateTitle()
+		}
+		defer privateTitleResult(ctx, &resp, &err)
+	}
 	if endpointPath := openAICompatImageEndpointPath(opts); endpointPath != "" {
 		return e.executeImages(ctx, auth, req, opts, endpointPath)
 	}
@@ -112,6 +120,10 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 
 func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, baseURL, apiKey string, compat *config.OpenAICompatibility) (resp cliproxyexecutor.Response, err error) {
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
+	// main(#179 privateTitle): v8 split the single upstream Execute into
+	// executeWithCredentials, so recompute the (already validated in Execute) private
+	// title flag here, deterministically from ctx/opts, to gate the title-only path.
+	privateTitle := privateTitleAttempt(ctx, opts)
 	if opts.SourceFormat == sdktranslator.FormatOpenAIResponse {
 		if opts.Alt == "responses/compact" {
 			if errExpand := helps.ExpandRecognizedResponsesCompactionCapsules(&req, &opts); errExpand != nil {
@@ -166,23 +178,36 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
-	if helps.ShouldNormalizeOpenAIToolResultsForModel(compat, baseModel, requestedModel) {
-		helps.NormalizeOpenAIToolResultsTextOnlyDoc(doc)
-	}
-	if opts.Alt != "responses/compact" {
-		useMCT := helps.ShouldUseMaxCompletionTokensForModel(compat, baseModel, requestedModel)
-		helps.NormalizeOpenAIMaxTokensDoc(doc, useMCT)
-		if err = e.applyPromptCacheKeyWithCompatDoc(ctx, auth, compat, from, baseModel, req, opts, doc); err != nil {
-			return resp, err
+	if privateTitle {
+		// main(#179): private title bypasses the doc pipeline — only the model is
+		// overridden on the original request; no tool/token normalization, prompt
+		// cache key or payload config.
+		translated = e.overrideModel(opts.OriginalRequest, baseModel)
+		if opts.Alt == "responses/compact" {
+			if updated, errDelete := sjson.DeleteBytes(translated, "stream"); errDelete == nil {
+				translated = updated
+			}
+			translated = sanitizeOpenAIResponsesReasoningEncryptedContent(ctx, "openai compat executor", translated)
 		}
-	}
-	if opts.Alt == "responses/compact" {
-		_ = doc.Delete("stream")
-		sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "openai compat executor", doc, true, resolveResponsesSignatureTargetModel(baseModel, req, opts), baseURL)
+	} else {
+		if helps.ShouldNormalizeOpenAIToolResultsForModel(compat, baseModel, requestedModel) {
+			helps.NormalizeOpenAIToolResultsTextOnlyDoc(doc)
+		}
+		if opts.Alt != "responses/compact" {
+			useMCT := helps.ShouldUseMaxCompletionTokensForModel(compat, baseModel, requestedModel)
+			helps.NormalizeOpenAIMaxTokensDoc(doc, useMCT)
+			if err = e.applyPromptCacheKeyWithCompatDoc(ctx, auth, compat, from, baseModel, req, opts, doc); err != nil {
+				return resp, err
+			}
+		}
+		if opts.Alt == "responses/compact" {
+			_ = doc.Delete("stream")
+			sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "openai compat executor", doc, true, resolveResponsesSignatureTargetModel(baseModel, req, opts), baseURL)
+		}
+		helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, to.String(), from.String(), "", doc, originalTranslated, requestedModel, requestPath, opts.Headers)
+		translated = doc.Bytes()
 	}
 	url := strings.TrimSuffix(baseURL, "/") + endpoint
-	helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, to.String(), from.String(), "", doc, originalTranslated, requestedModel, requestPath, opts.Headers)
-	translated = doc.Bytes()
 	reporter.SetTranslatedReasoningEffort(translated, to.String())
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(translated))
 	if err != nil {
@@ -218,6 +243,9 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
+	if privateTitle {
+		httpClient = privateTitleClient(httpClient)
+	}
 	httpResp, err := httpClient.Do(httpReq)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
@@ -230,6 +258,9 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 	}()
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		if privateTitle {
+			return resp, privateTitleHTTPError(httpResp)
+		}
 		b, errRead := io.ReadAll(httpResp.Body)
 		helps.AppendAPIResponseChunk(ctx, e.cfg, b)
 		if errRead != nil {

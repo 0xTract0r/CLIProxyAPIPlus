@@ -9,12 +9,14 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
+	"github.com/tidwall/gjson"
 )
 
 type codexCompactionSummaryContextKey struct{}
@@ -130,6 +132,20 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		baseURL = "https://chatgpt.com/backend-api/codex"
 	}
 
+	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
+	if privateVision && (strings.TrimRight(baseURL, "/") != "https://chatgpt.com/backend-api/codex" || req.Model != gjson.GetBytes(req.Payload, "model").String() || !registry.PrivateVisionAllowed(req.Model)) {
+		return resp, statusErr{code: 403, msg: "private vision route unavailable"}
+	}
+	// Conversation titles reuse the isolated private envelope, but only for the
+	// exact title model on a ChatGPT subscription (OAuth) credential.
+	if opts.Alt == cliproxyexecutor.PrivateTitleAlt {
+		if auth == nil || !cliproxyexecutor.PrivateTitleMatches(opts, "codex", req.Model, auth.ID) ||
+			strings.TrimRight(baseURL, "/") != "https://chatgpt.com/backend-api/codex" ||
+			gjson.GetBytes(req.Payload, "model").String() != req.Model || auth.AuthKind() != cliproxyauth.AuthKindOAuth {
+			return resp, statusErr{code: 403, msg: "private title route unavailable"}
+		}
+		privateVision = true
+	}
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
 	defer reporter.TrackFailure(ctx, &err)
 
@@ -159,42 +175,61 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		return resp, err
 	}
 
-	ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(e.cfg, e.Identifier(), baseModel, to.String(), "", originalTranslated, req, opts, auth))
-	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
-	helps.SetBoolIfDifferentDoc(doc, "stream", true)
-	_ = doc.Delete("previous_response_id")
-	_ = doc.Delete("generate")
-	_ = doc.Delete("prompt_cache_retention")
-	_ = doc.Delete("safety_identifier")
-	_ = doc.Delete("stream_options")
+	// useSIWC / isCompactionSummary are read again downstream (headers, session
+	// instructions), so compute them before the private-vision branch.
 	useSIWC := codexUseSIWCForRequest(ctx, auth, opts.Headers)
-	instructionsResult := ojson.GetBytesNoCopy(req.Payload, "instructions")
-	hasExplicitInstructions := instructionsResult.Exists() && strings.TrimSpace(instructionsResult.String()) != ""
 	isCompactionSummary := codexCompactionSummaryFromContext(ctx)
-	if !isCompactionSummary {
-		ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
-	}
-	if !useSIWC {
-		normalizeCodexInstructionsDoc(doc, helps.IsNativeCodexRequest(req.Payload, opts))
-		if !isCompactionSummary && (e.cfg == nil || e.cfg.DisableImageGeneration == config.DisableImageGenerationOff) {
-			checkModel := req.Model
-			if strings.TrimSpace(checkModel) == "" {
-				checkModel = baseModel
-			}
-			ensureImageGenerationToolDoc(doc, checkModel, auth, opts.Headers)
-			if !codexAuthUsesAPIKey(auth) {
-				normalizeCodexImageGenerationToolsDoc(doc)
-			}
-		}
+	var replayScope codexReasoningReplayScope
+	var optimizeMultiAgentV2 bool
+	if privateVision {
+		// main(#164/#166): private vision/title uses an isolated minimal envelope —
+		// no caller payload config, tools or history/image hooks. The anti-corr body
+		// hooks (service_tier / identity-confuse / device high-water / wire headers)
+		// still run below because the request hits the real OAuth account and must
+		// keep a consistent fingerprint. No PayloadFinalizer is registered, so
+		// cacheHelperDoc's FinalizePayloadDoc is a no-op (matches main: no caller config).
+		helps.SetBoolIfDifferentDoc(doc, "stream", true)
+		helps.SetBoolIfDifferentDoc(doc, "store", false)
+		normalizeCodexInstructionsDoc(doc)
+		_ = doc.Delete("tools")
+		_ = doc.Delete("tool_choice")
 	} else {
-		applyCodexSIWCRequestBodyRulesDoc(doc, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
-	}
-	normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
-	helps.NormalizeCodexToolSchemasDoc(doc)
-	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
-	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc)
-	if errReplay != nil {
-		return resp, errReplay
+		ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(e.cfg, e.Identifier(), baseModel, to.String(), "", originalTranslated, req, opts, auth))
+		helps.SetStringIfDifferentDoc(doc, "model", baseModel)
+		helps.SetBoolIfDifferentDoc(doc, "stream", true)
+		_ = doc.Delete("previous_response_id")
+		_ = doc.Delete("generate")
+		_ = doc.Delete("prompt_cache_retention")
+		_ = doc.Delete("safety_identifier")
+		_ = doc.Delete("stream_options")
+		instructionsResult := ojson.GetBytesNoCopy(req.Payload, "instructions")
+		hasExplicitInstructions := instructionsResult.Exists() && strings.TrimSpace(instructionsResult.String()) != ""
+		if !isCompactionSummary {
+			ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
+		}
+		if !useSIWC {
+			normalizeCodexInstructionsDoc(doc, helps.IsNativeCodexRequest(req.Payload, opts))
+			if !isCompactionSummary && (e.cfg == nil || e.cfg.DisableImageGeneration == config.DisableImageGenerationOff) {
+				checkModel := req.Model
+				if strings.TrimSpace(checkModel) == "" {
+					checkModel = baseModel
+				}
+				ensureImageGenerationToolDoc(doc, checkModel, auth, opts.Headers)
+				if !codexAuthUsesAPIKey(auth) {
+					normalizeCodexImageGenerationToolsDoc(doc)
+				}
+			}
+		} else {
+			applyCodexSIWCRequestBodyRulesDoc(doc, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
+		}
+		normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
+		helps.NormalizeCodexToolSchemasDoc(doc)
+		optimizeMultiAgentV2 = helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
+		var errReplay error
+		replayScope, _, errReplay = applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc)
+		if errReplay != nil {
+			return resp, errReplay
+		}
 	}
 	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "codex executor", doc, isCompat, targetModel, baseURL)
 
@@ -240,28 +275,42 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, httpReq.Header, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}
-	var authID, authLabel, authType, authValue string
-	if auth != nil {
-		authID = auth.ID
-		authLabel = auth.Label
-		authType, authValue = auth.AccountInfo()
+	// main(#164/#166): private vision/title is an isolated internal request and must
+	// not be written to the account request log.
+	if !privateVision {
+		var authID, authLabel, authType, authValue string
+		if auth != nil {
+			authID = auth.ID
+			authLabel = auth.Label
+			authType, authValue = auth.AccountInfo()
+		}
+		helps.RecordAPIRequest(ctx, e.cfg, helps.UpstreamRequestLog{
+			URL:       url,
+			Method:    http.MethodPost,
+			Headers:   httpReq.Header.Clone(),
+			Body:      sessionInstructions.LogBody(upstreamBody),
+			Provider:  e.Identifier(),
+			AuthID:    authID,
+			AuthLabel: authLabel,
+			AuthType:  authType,
+			AuthValue: authValue,
+		})
 	}
-	helps.RecordAPIRequest(ctx, e.cfg, helps.UpstreamRequestLog{
-		URL:       url,
-		Method:    http.MethodPost,
-		Headers:   httpReq.Header.Clone(),
-		Body:      sessionInstructions.LogBody(upstreamBody),
-		Provider:  e.Identifier(),
-		AuthID:    authID,
-		AuthLabel: authLabel,
-		AuthType:  authType,
-		AuthValue: authValue,
-	})
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
 	reporter.SetCodexFastContext(originalPayloadSource, upstreamBody, codexFastEnabled(auth, baseModel))
 	reporter.UseDecodedContentTelemetry()
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil)
+	var httpResp *http.Response
+	if privateVision {
+		// main(#164/#166): isolated internal request — no redirect following, no
+		// serving-gate retry loop. The uTLS client/fingerprint is preserved.
+		isolated := *httpClient
+		isolated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &isolated
+		httpResp, err = httpClient.Do(httpReq)
+	} else {
+		httpResp, err = doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil)
+	}
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, err
@@ -271,8 +320,13 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 			log.Errorf("codex executor: close response body error: %v", errClose)
 		}
 	}()
-	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
+	if !privateVision {
+		helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
+	}
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		if privateVision {
+			return resp, statusErr{code: httpResp.StatusCode, msg: "private vision request failed"}
+		}
 		b, errRead := io.ReadAll(httpResp.Body)
 		helps.AppendAPIResponseChunk(ctx, e.cfg, b)
 		if errRead != nil {
@@ -291,7 +345,10 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	data, errRead := io.ReadAll(io.TeeReader(httpResp.Body, reporter.ContentEventObserver()))
 	// fork(anticorr): 响应体回换 identity-confuse（prompt_cache_key / turn_id 等还原真值）。
 	data = applyCodexIdentityConfuseResponsePayload(data, identityState)
-	helps.AppendAPIResponseChunk(ctx, e.cfg, data)
+	// main(#164/#166): isolated internal request is not written to the account log.
+	if !privateVision {
+		helps.AppendAPIResponseChunk(ctx, e.cfg, data)
+	}
 
 	events := helps.NewCodexSSEScanner(ctx, bytes.NewReader(data), len(data)+1)
 	outputItemsByIndex := make(map[int64][]byte)
@@ -313,6 +370,9 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		}
 
 		if streamErr, terminalBody, ok := codexTerminalFailureErrWithCooling(eventData, e.modelLevelCooling()); ok {
+			if privateVision {
+				return resp, statusErr{code: streamErr.StatusCode(), msg: "private vision response failed"}
+			}
 			if errClearReplay := clearCodexReasoningReplayOnInvalidSignature(ctx, replayScope, streamErr.StatusCode(), terminalBody); errClearReplay != nil {
 				if detail, hasDetail := helps.ParseCodexUsageWithOutputItems(eventData, outputItemsByIndex, outputItemsFallback); hasDetail {
 					reporter.PublishFailureWithDetail(ctx, detail, errClearReplay)
@@ -353,7 +413,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		}
 
 		completedData := patchCodexCompletedOutput(eventData, outputItemsByIndex, outputItemsFallback)
-		if eventType == "response.completed" {
+		if eventType == "response.completed" && !privateVision {
 			cacheCodexReasoningReplayFromCompleted(replayScope, completedData)
 		}
 

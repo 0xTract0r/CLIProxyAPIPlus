@@ -17,6 +17,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/ccbridge"
 	codexmodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/models"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
@@ -67,9 +68,29 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 // and specifications in OpenAI-compatible format.
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// Upstream Codex clients request a trimmed catalog via the client_version query.
+	private := h.PrivateCC.Models(c)
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		clientVersion := c.Query("client_version")
-		body, errMarshal := codexmodels.MarshalCompact(h.codexClientModelsResponse(clientVersion))
+		// fork: compact codex client catalog keyed by client_version. main(#164/#166):
+		// decorate the bound private CC routes into the same catalog before marshaling.
+		catalog := h.codexClientModelsResponse(clientVersion)
+		if private != nil {
+			current, _ := catalog["models"].([]map[string]any)
+			ids := make([]string, 0, len(private))
+			for _, model := range private {
+				entries, _ := CodexClientModelsResponse([]map[string]any{model})["models"].([]map[string]any)
+				if len(entries) != 1 {
+					c.Status(http.StatusServiceUnavailable)
+					return
+				}
+				ccbridge.Decorate(entries[0], model)
+				current = append(current, entries[0])
+				ids = append(ids, model["private_route_id"].(string))
+			}
+			catalog["models"] = current
+			catalog["private_routes"] = gin.H{"version": 1, "ids": ids}
+		}
+		body, errMarshal := codexmodels.MarshalCompact(catalog)
 		if errMarshal != nil {
 			c.JSON(http.StatusInternalServerError, handlers.ErrorResponse{
 				Error: handlers.ErrorDetail{
@@ -90,9 +111,14 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// the model-detail selection path (/v1/models/{id}), and lifecycle
 	// completion events stay wired — WriteModelListResponse serializes the
 	// payload as-is and never strips the fork's full capability metadata.
+	// main(#164/#166): append the bound private CC routes to the catalog.
+	models := h.Models()
+	if len(private) > 0 {
+		models = append(append([]map[string]any(nil), models...), private...)
+	}
 	h.WriteModelListResponse(c, h.HandlerType(), gin.H{
 		"object": "list",
-		"data":   h.Models(),
+		"data":   models,
 	})
 }
 
@@ -115,6 +141,10 @@ func (h *OpenAIAPIHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
+	if ccbridge.Reserved(gjson.GetBytes(rawJSON, "model").String()) {
+		c.AbortWithStatusJSON(404, gin.H{"error": gin.H{"message": "Model unavailable"}})
+		return
+	}
 	// Check if the client requested a streaming response.
 	streamResult := ojson.GetBytesNoCopy(rawJSON, "stream")
 	stream := streamResult.Type == ojson.True

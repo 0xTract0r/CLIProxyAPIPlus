@@ -1009,6 +1009,9 @@ func (h *OpenAIResponsesAPIHandler) Responses(c *gin.Context) {
 		return
 	}
 
+	if h.PrivateCC.Handle(c, rawJSON, false) {
+		return
+	}
 	rawJSON = h.prepareCodexRequestPayload(c, rawJSON)
 
 	// Check if the client requested a streaming response.
@@ -1033,6 +1036,9 @@ func (h *OpenAIResponsesAPIHandler) Compact(c *gin.Context) {
 		return
 	}
 
+	if h.PrivateCC.Handle(c, rawJSON, true) {
+		return
+	}
 	doc := ojson.NewDoc(rawJSON)
 	orphanChanged := h.prepareCodexOrphanDelegationDoc(c, doc)
 	toolOutputChanged := translatorcommon.SanitizeOrphanResponsesToolOutputsDoc(doc)

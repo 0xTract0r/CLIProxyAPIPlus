@@ -17,6 +17,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -88,6 +89,9 @@ func requestLogCaptureEnabled(cfg *config.Config) bool {
 
 // RecordAPIRequest stores the upstream request metadata in Gin context for request logging.
 func RecordAPIRequest(ctx context.Context, cfg *config.Config, info UpstreamRequestLog) {
+	if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+		return
+	}
 	if cfg == nil || cfg.CommercialMode {
 		return
 	}
@@ -317,6 +321,9 @@ func newAPIRequestLogBuilder(index int, info UpstreamRequestLog, timestamp time.
 
 // RecordAPIResponseMetadata captures upstream response status/header information for the latest attempt.
 func RecordAPIResponseMetadata(ctx context.Context, cfg *config.Config, status int, headers http.Header) {
+	if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+		return
+	}
 	logging.SetResponseHeaders(ctx, headers)
 	if !requestLogCaptureEnabled(cfg) {
 		recordDeferredResponseMetadata(ctx, cfg, status, headers)
@@ -356,6 +363,10 @@ func RecordAPIResponseMetadata(ctx context.Context, cfg *config.Config, status i
 // RecordAPIResponseError retains local failures for the downstream RESPONSE log section.
 // API response capture contains upstream data only.
 func RecordAPIResponseError(ctx context.Context, cfg *config.Config, err error) {
+	// main(#179 privateTitle): gateway-internal title requests are not logged.
+	if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+		return
+	}
 	if err == nil {
 		return
 	}
@@ -577,6 +588,9 @@ func (l *APIResponseStreamLogger) RecordError(err error) {
 
 // AppendAPIResponseChunk appends an upstream response chunk to Gin context for request logging.
 func AppendAPIResponseChunk(ctx context.Context, cfg *config.Config, chunk []byte) {
+	if cliproxyexecutor.IsPrivateTitleContext(ctx) {
+		return
+	}
 	if !requestLogCaptureEnabled(cfg) {
 		appendDeferredResponseChunk(ctx, cfg, chunk)
 		return

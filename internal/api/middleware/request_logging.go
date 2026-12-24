@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/ccbridge"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -28,6 +29,48 @@ const (
 	maxCapturedZstdWindowBytes                        = 8 << 20  // 8 MiB: covers every zstd level up to 19
 	authenticatedRequestBodyCapturerContextKey string = "CPA_AUTHENTICATED_REQUEST_BODY_CAPTURER"
 )
+
+// ServerRequestLoggingMiddleware lets the authenticated Responses and Chat
+// handlers classify the already decoded body before any log source is created.
+// Other routes keep the original capture and spool behavior.
+func ServerRequestLoggingMiddleware(logger logging.RequestLogger) gin.HandlerFunc {
+	ordinary := RequestLoggingMiddleware(logger)
+	return func(c *gin.Context) {
+		if c.Request.Method != "POST" || logger == nil {
+			ordinary(c)
+			return
+		}
+		switch c.Request.URL.Path {
+		case "/v1/responses", "/v1/responses/compact", "/backend-api/codex/responses", "/backend-api/codex/responses/compact", "/v1/chat/completions":
+		default:
+			ordinary(c)
+			return
+		}
+		var wrapper *ResponseWriterWrapper
+		c.Set(ccbridge.DecodedBodyHook, func(body []byte) {
+			if wrapper != nil {
+				return
+			}
+			info, err := captureRequestInfo(c, false)
+			if err != nil {
+				return
+			}
+			enabled := logger.IsEnabled()
+			if !enabled && int64(len(body)) > maxDeferredErrorRequestBodyBytes {
+				body = body[:maxDeferredErrorRequestBodyBytes]
+			}
+			info.Body = body
+			wrapper = NewResponseWriterWrapper(c.Writer, logger, info)
+			wrapper.logOnErrorOnly = !enabled
+			c.Writer = wrapper
+			attachRequestLogSources(c, logger, enabled)
+		})
+		c.Next()
+		if wrapper != nil {
+			_ = wrapper.Finalize(c)
+		}
+	}
+}
 
 // RequestLoggingMiddleware creates a Gin middleware that logs HTTP requests and responses.
 // It captures detailed information about the request and response, including headers and body,
