@@ -232,6 +232,11 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	if err != nil {
 		return errUpstream
 	}
+	primary := b.desktop1214() && b.backup == nil
+	if primary {
+		// Never give the transport a replayable POST after an ambiguous write.
+		req.GetBody = nil
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+target.key)
 	// Keep the authenticated caller separate from the upstream key and the
@@ -259,6 +264,9 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	}()
 	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
 	if err != nil {
+		if primary {
+			b.timing.transportFailure(ctx.Err() != nil)
+		}
 		return errUpstream
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -271,7 +279,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	}
 	if stream && !compact {
 		var reader io.Reader = resp.Body
-		// 兼容遗漏 SSE 响应类型的渠道，避免与 UsageReporter 的自动观察重复。
+		// Observe SSE manually only when the reporter cannot detect its content type.
 		if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 			reader = io.TeeReader(reader, reporter.ContentEventObserver())
 		}
