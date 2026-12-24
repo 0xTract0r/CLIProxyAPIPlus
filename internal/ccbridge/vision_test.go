@@ -242,6 +242,17 @@ func TestManagedVisionRoutes(t *testing.T) {
 	if current.Get(`vision_sources.#(id=="channel:fixture").models.0`).String() != model || current.Get(`vision_sources.#(id=="claude").models.#`).Int() != 1 {
 		t.Fatal("incomplete provider catalog")
 	}
+	t.Run("changed channel destination", func(t *testing.T) {
+		for _, action := range []string{"test_vision", "update"} {
+			item := routeRecord{VisionTarget: "https://previous.example.org/v1"}
+			item.VisionSource, item.Vision = "channel:fixture", model
+			fields := item.routeFields
+			f := routeFile{Scope: session.CallerScope("owner")}
+			if err := r.prepareVision(&f, &item, routeChange{Action: action, Fields: &fields}); err != errSettings {
+				t.Fatalf("%s accepted a different endpoint", action)
+			}
+		}
+	})
 	for _, source := range []string{"claude", "channel:fixture"} {
 		t.Run(source, func(t *testing.T) {
 			calls := 0
