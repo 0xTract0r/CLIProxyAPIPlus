@@ -60,7 +60,7 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 		}
 		body, _ = sjson.SetBytes(body, "messages.-1", gin.H{"role": "user", "content": "Return only the continuation summary."})
 		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
-	} else if effort == "none" || (b.desktop1214() && forcedToolChoice(body)) {
+	} else if effort == "none" || (b.desktop1214() && model == upstream && forcedToolChoice(body)) {
 		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
 	}
 	if stream {

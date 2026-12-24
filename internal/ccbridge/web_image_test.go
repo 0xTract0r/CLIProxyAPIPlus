@@ -141,7 +141,7 @@ func TestDesktopWebToolMixedAndCompact(t *testing.T) {
 	}
 }
 
-func TestDesktopWebEncodedResultFields(t *testing.T) {
+func TestDesktopWebResultFields(t *testing.T) {
 	type M = map[string]any
 	encoded := func(v any) string { data, _ := json.Marshal(v); return string(data) }
 	png := pngFixture(t, 4)
@@ -155,11 +155,13 @@ func TestDesktopWebEncodedResultFields(t *testing.T) {
 			[]any{block, M{"type": "input_text", "text": "failure", "status": 1}},
 			[]any{block, M{"type": "input_image", "image_url": png, "error": "failed"}},
 		} {
-			hits := 0
-			b := desktopFixture(t, func([]byte) string { hits++; return reply })
-			w := request(t, b, compatInput(webResult("function_call", encoded(result))), "owner", "", false, false)
-			if w.Code != 400 || hits != 0 {
-				t.Errorf("lossy projection HTTP %d, hits %d", w.Code, hits)
+			for _, payload := range []any{result, encoded(result)} {
+				hits := 0
+				b := desktopFixture(t, func([]byte) string { hits++; return reply })
+				w := request(t, b, compatInput(webResult("function_call", payload)), "owner", "", false, false)
+				if w.Code != 400 || hits != 0 {
+					t.Errorf("lossy projection HTTP %d, hits %d", w.Code, hits)
+				}
 			}
 		}
 		calls, vision := 0, 0

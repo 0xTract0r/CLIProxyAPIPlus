@@ -23,27 +23,31 @@ func TestDesktopForcedChoiceEffort(t *testing.T) {
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			for _, stream := range []bool{true, false} {
-				b := desktopFixture(t, func([]byte) string { return reply })
 				root := M{"model": Alias, "stream": stream, "input": "hello", "tools": []any{M{"type": "function", "name": "fixture_echo"}, M{"type": "custom", "name": "patch"}}, "reasoning": M{"effort": "high"}}
 				if v.choice != nil {
 					root["tool_choice"] = v.choice
 				}
 				raw, _ := json.Marshal(root)
-				for _, other := range []bool{false, true} {
+				for _, target := range []string{"primary", "other", "alternate"} {
+					b := desktopFixture(t, func([]byte) string { return reply })
 					var req M
 					if err := json.Unmarshal(raw, &req); err != nil {
 						t.Fatal(err)
 					}
-					if other {
+					model := upstream
+					if target == "alternate" {
+						model = "alternate-model"
+					}
+					if target == "other" {
 						b.id = "other"
 					}
-					body, _, err := b.toChat(req, false, upstream)
+					body, _, err := b.toChat(req, false, model)
 					if err != nil {
 						t.Fatal(err)
 					}
 					choice := gjson.GetBytes(body, "tool_choice")
 					effort := gjson.GetBytes(body, "reasoning_effort")
-					if other {
+					if target != "primary" {
 						if effort.String() != "high" {
 							t.Error("changed another route")
 						}
