@@ -46,12 +46,18 @@ func (c *uploadConn) Write(data []byte) (int, error) {
 	if !c.progress.active.Load() || len(data) == 0 {
 		return c.Conn.Write(data)
 	}
-	// Only time a pending socket write. A partial write at the deadline is
-	// still progress. Continue with the unsent suffix, never replay the POST.
+	// A blocking Write can hide early partial progress until its deadline.
+	// Sample bytes accepted at most 250ms apart while blocked. Short writes
+	// return immediately. Only the unsent suffix can be written again.
 	defer func() { _ = c.Conn.SetWriteDeadline(time.Time{}) }()
 	sent := 0
+	until := time.Now().Add(c.idle)
 	for sent < len(data) {
-		if err := c.Conn.SetWriteDeadline(time.Now().Add(c.idle)); err != nil {
+		next := time.Now().Add(250 * time.Millisecond)
+		if next.After(until) {
+			next = until
+		}
+		if err := c.Conn.SetWriteDeadline(next); err != nil {
 			return sent, err
 		}
 		n, err := c.Conn.Write(data[sent:])
@@ -59,7 +65,9 @@ func (c *uploadConn) Write(data []byte) (int, error) {
 		if !errors.Is(err, os.ErrDeadlineExceeded) {
 			return sent, err
 		}
-		if n == 0 {
+		if n > 0 {
+			until = time.Now().Add(c.idle)
+		} else if !time.Now().Before(until) {
 			c.progress.stalled.Store(true)
 			return sent, err
 		}

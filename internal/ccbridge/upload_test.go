@@ -286,3 +286,25 @@ func TestDesktopUploadIdleLimit(t *testing.T) {
 		}
 	})
 }
+
+func TestDesktopUploadPartialThenStalled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		left, right := net.Pipe()
+		defer left.Close()
+		defer right.Close()
+		state := new(uploadProgress)
+		state.active.Store(true)
+		conn := &uploadConn{Conn: left, progress: state, idle: uploadIdleLimit}
+		go func() {
+			time.Sleep(5 * time.Second)
+			var first [1]byte
+			_, _ = io.ReadFull(right, first[:])
+		}()
+		start := time.Now()
+		n, err := conn.Write([]byte("AB"))
+		sinceProgress := time.Since(start) - 5*time.Second
+		if n != 1 || !errors.Is(err, os.ErrDeadlineExceeded) || !state.stalled.Load() || sinceProgress < 30*time.Second || sinceProgress > 30250*time.Millisecond {
+			t.Fatalf("after partial write: %v, wrote %d, err %v", sinceProgress, n, err)
+		}
+	})
+}
