@@ -306,5 +306,9 @@ func TestDesktopUploadPartialThenStalled(t *testing.T) {
 		if n != 1 || !errors.Is(err, os.ErrDeadlineExceeded) || !state.stalled.Load() || sinceProgress < 30*time.Second || sinceProgress > 30250*time.Millisecond {
 			t.Fatalf("after partial write: %v, wrote %d, err %v", sinceProgress, n, err)
 		}
+		at := time.Now()
+		if _, err := conn.Write([]byte("close notify")); err == nil || time.Since(at) != 0 {
+			t.Fatal("close alert waited for a second deadline")
+		}
 	})
 }

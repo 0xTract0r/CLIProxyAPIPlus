@@ -69,6 +69,9 @@ func (c *uploadConn) Write(data []byte) (int, error) {
 			until = time.Now().Add(c.idle)
 		} else if !time.Now().Before(until) {
 			c.progress.stalled.Store(true)
+			// The TLS close alert would itself block on the same socket.
+			// The connection is dedicated to this one failed request.
+			_ = c.Conn.Close()
 			return sent, err
 		}
 	}
