@@ -162,11 +162,14 @@ func cleanToolText(text string) string {
 // visual request. Never walk tool schemas, instructions or metadata for work.
 func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	optimized := b.desktop1214()
-	clean := func(text string) string {
+	clean := func(text string) (string, bool) {
+		web := false
 		if optimized {
-			text = cleanNetworkImageURLs(text)
+			projected := cleanNetworkImageURLs(text)
+			text = cleanWebImageURLs(projected)
+			web = text != projected
 		}
-		return cleanToolText(text)
+		return cleanToolText(text), web
 	}
 	var pics []picture
 	var detailed, taskDetailed bool
@@ -278,14 +281,16 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 		case "function_call_output", "custom_tool_call_output":
 			content = item["output"]
 			if text, ok := content.(string); ok {
-				content = clean(text)
+				content, _ = clean(text)
 				item["output"] = content
 			}
-			if encoded, ok := content.(string); ok && containsMedia(encoded) {
+			validateBlocks := false
+			if encoded, ok := content.(string); ok && (containsMedia(encoded) || (optimized && imageScheme.MatchString(encoded))) {
 				var decoded any
 				if json.Unmarshal([]byte(encoded), &decoded) != nil {
 					return nil, errPicture
 				}
+				validateBlocks = optimized
 				content = decoded
 				item["output"] = decoded
 			}
@@ -299,9 +304,15 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 					switch block["type"] {
 					case "text", "input_text", "output_text", nil:
 						if text, ok := block["text"].(string); ok {
-							block["text"] = clean(text)
+							updated, web := clean(text)
+							block["text"] = updated
+							validateBlocks = validateBlocks || web
 						}
 					}
+				}
+				// Native and serialized results must preserve the same fields.
+				if validateBlocks && !validWebResult(parts) {
+					return nil, errPicture
 				}
 			}
 		case "agent_message":
