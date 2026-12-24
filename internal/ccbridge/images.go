@@ -164,7 +164,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	optimized := b.desktop1214()
 	clean := func(text string) string {
 		if optimized {
-			text = cleanNetworkImageURLs(text)
+			text = cleanWebImageURLs(cleanNetworkImageURLs(text))
 		}
 		return cleanToolText(text)
 	}
@@ -277,7 +277,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				content = clean(text)
 				item["output"] = content
 			}
-			if encoded, ok := content.(string); ok && containsMedia(encoded) {
+			if encoded, ok := content.(string); ok && (containsMedia(encoded) || (optimized && encodedWebText(encoded))) {
 				var decoded any
 				if json.Unmarshal([]byte(encoded), &decoded) != nil {
 					return nil, errPicture
