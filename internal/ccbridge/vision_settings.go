@@ -1,0 +1,230 @@
+package ccbridge
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/convtitle"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+)
+
+const (
+	codexVision     = "codex"
+	claudeVision    = "claude"
+	customOpenAI    = "custom-openai"
+	customAnthropic = "custom-anthropic"
+	channelPrefix   = "channel:"
+)
+
+type visionSource struct {
+	ID     string   `json:"id"`
+	Label  string   `json:"label"`
+	Models []string `json:"models"`
+	target string
+}
+
+func (s *routeFields) visionDefaults() {
+	if s.VisionSource == "" {
+		s.VisionSource = codexVision
+	}
+	if s.VisionMode == "" {
+		s.VisionMode = "auto"
+	}
+}
+
+func (s routeFields) visionPublic() string {
+	return strings.Join([]string{s.VisionSource, s.Vision, s.VisionBaseURL}, "\n")
+}
+
+func (s routeFields) customVision() bool {
+	return s.VisionSource == customOpenAI || s.VisionSource == customAnthropic
+}
+
+// Storage validation must not depend on temporary provider availability.
+func (s routeFields) validVision() bool {
+	s.visionDefaults()
+	if s.VisionMode != "auto" && s.VisionMode != "quick" && s.VisionMode != "detail" {
+		return false
+	}
+	if s.Vision == "off" {
+		return s.VisionSource == codexVision && s.VisionBaseURL == ""
+	}
+	if !routeModel.MatchString(s.Vision) || strings.EqualFold(s.Vision, "auto") {
+		return false
+	}
+	if s.customVision() {
+		return validBaseURL(s.VisionBaseURL)
+	}
+	if s.VisionBaseURL != "" {
+		return false
+	}
+	switch s.VisionSource {
+	case codexVision:
+		return registry.PrivateVisionName(s.Vision)
+	case claudeVision:
+		return strings.HasPrefix(s.Vision, "claude-")
+	default:
+		name, ok := strings.CutPrefix(s.VisionSource, channelPrefix)
+		return ok && routeAlias.MatchString(name) && name == strings.ToLower(name)
+	}
+}
+
+func (r routeRecord) validVisionSecrets() bool {
+	if r.customVision() {
+		return genericKey.MatchString(r.VisionKey) && r.VisionKey != r.Key && r.VisionTarget == ""
+	}
+	if strings.HasPrefix(r.VisionSource, channelPrefix) {
+		return r.VisionKey == "" && validBaseURL(r.VisionTarget)
+	}
+	return r.VisionKey == "" && r.VisionTarget == ""
+}
+
+func visionImageModel(m *registry.ModelInfo, native bool) bool {
+	if m == nil || m.Type == registry.OpenAIImageModelType || !routeModel.MatchString(m.ID) {
+		return false
+	}
+	if native && !strings.HasPrefix(m.ID, "claude-") {
+		return false
+	}
+	if len(m.SupportedInputModalities) != 0 {
+		return slices.ContainsFunc(m.SupportedInputModalities, func(v string) bool { return strings.EqualFold(v, "image") })
+	}
+	// The native Claude catalog predates the modalities field. Do not infer
+	// capabilities for aliases or similarly named compatibility providers.
+	return native && slices.ContainsFunc(registry.GetClaudeModels(), func(model *registry.ModelInfo) bool {
+		return model != nil && model.ID == m.ID && (strings.HasPrefix(m.ID, "claude-haiku-") || strings.HasPrefix(m.ID, "claude-sonnet-") || strings.HasPrefix(m.ID, "claude-opus-"))
+	})
+}
+
+func managedVisionSource(a *auth.Auth) (string, string) {
+	if a == nil || a.Disabled {
+		return "", ""
+	}
+	base := strings.TrimRight(strings.TrimSpace(a.Attributes["base_url"]), "/")
+	if a.Provider == claudeVision && a.Attributes["compat_name"] == "" && (base == "" || base == "https://api.anthropic.com") {
+		return claudeVision, ""
+	}
+	name, ok := strings.CutPrefix(convtitle.ProviderForAuth(a), "openai:")
+	if !ok || !routeAlias.MatchString(name) || !validBaseURL(base) {
+		return "", ""
+	}
+	return channelPrefix + name, base
+}
+
+// Resolve each channel from its own client registrations. Never infer the
+// provider from a shared model name, or select between ambiguous targets.
+func (r *Route) visionSources() []visionSource {
+	sources := []visionSource{
+		{ID: codexVision, Label: "Codex", Models: registry.PrivateVisionModels()},
+		{ID: claudeVision, Label: "Claude", Models: []string{}},
+	}
+	channels := map[string]*visionSource{claudeVision: &sources[1]}
+	for _, a := range r.manager.List() {
+		id, target := managedVisionSource(a)
+		if id == "" {
+			continue
+		}
+		src := channels[id]
+		if src == nil {
+			src = &visionSource{ID: id, Label: strings.TrimPrefix(id, channelPrefix), target: target}
+			channels[id] = src
+		}
+		if target != src.target {
+			src.target = ""
+			continue
+		}
+		for _, model := range registry.GetGlobalRegistry().GetModelsForClient(a.ID) {
+			if visionImageModel(model, id == claudeVision) && !slices.Contains(src.Models, model.ID) {
+				src.Models = append(src.Models, model.ID)
+			}
+		}
+	}
+	slices.Sort(sources[1].Models)
+	for _, src := range channels {
+		if src.target != "" && len(src.Models) > 0 {
+			slices.Sort(src.Models)
+			sources = append(sources, *src)
+		}
+	}
+	slices.SortFunc(sources[2:], func(a, b visionSource) int { return strings.Compare(a.ID, b.ID) })
+	return append(sources, visionSource{ID: customOpenAI, Label: "OpenAI Chat Completions", Models: []string{}}, visionSource{ID: customAnthropic, Label: "Anthropic Messages", Models: []string{}})
+}
+
+// Shared between save and test. Validation is local and runs under the route
+// lock. Only the private copy of the candidate receives unwrapped secrets.
+func (r *Route) prepareVision(f *routeFile, item *routeRecord, p routeChange) error {
+	s := p.Fields
+	if s == nil {
+		return errSettings
+	}
+	item.visionDefaults()
+	s.VisionKeySet = nil
+	if s.VisionSource == "" && p.Action == "update" {
+		// Older panels only know Codex and off. Their fallback selection
+		// must not silently replace a configured third-party service.
+		if s.VisionBaseURL != "" || p.VisionKeyBox != "" {
+			return errSettings
+		}
+		if item.VisionSource != codexVision || s.Vision == "" {
+			s.VisionSource, s.Vision, s.VisionBaseURL = item.VisionSource, item.Vision, item.VisionBaseURL
+		}
+	}
+	if s.VisionMode == "" {
+		s.VisionMode = item.VisionMode
+	}
+	s.visionDefaults()
+	if !s.validVision() || strings.Contains(s.visionPublic(), f.Scope) || strings.Contains(strings.ToLower(s.visionPublic()), "cck_") {
+		return errSettings
+	}
+	sameTarget := item.VisionSource == s.VisionSource && item.VisionBaseURL == s.VisionBaseURL
+	if s.customVision() {
+		if p.VisionKeyBox != "" {
+			label := strings.Join([]string{p.Revision, p.Action, p.ID, "vision", s.VisionSource, s.VisionBaseURL}, "\n")
+			key, ok := r.lock.unwrap(p.VisionKeyBox, label)
+			if !ok {
+				return errKey
+			}
+			item.VisionKey = key
+		} else if !sameTarget || item.VisionKey == "" {
+			return errKey
+		}
+		item.VisionTarget = ""
+	} else {
+		if p.VisionKeyBox != "" {
+			return errKey
+		}
+		item.VisionKey = ""
+		if s.Vision == "off" {
+			item.VisionTarget = ""
+		} else if p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision || strings.HasPrefix(s.VisionSource, channelPrefix) {
+			found := false
+			for _, src := range r.visionSources() {
+				if src.ID == s.VisionSource && slices.Contains(src.Models, s.Vision) {
+					// 已绑定的同名渠道迁址后，试用与保存都要求先解除原绑定。
+					if sameTarget && item.VisionTarget != "" && src.target != item.VisionTarget {
+						return errSettings
+					}
+					item.VisionTarget, found = src.target, true
+					break
+				}
+			}
+			// 暂时离线时允许保存无关字段，实际调用仍会复核目标。
+			if !found && (p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision) {
+				return errSettings
+			}
+		}
+	}
+	if item.VisionKey != "" && (strings.Contains(s.visionPublic(), item.VisionKey) || item.VisionKey == f.Scope) {
+		return errKey
+	}
+	for _, old := range f.Routes {
+		if strings.Contains(s.visionPublic(), old.Key) || (old.VisionKey != "" && strings.Contains(s.visionPublic(), old.VisionKey)) {
+			return errSettings
+		}
+		if item.VisionKey != "" && (item.VisionKey == old.Key || item.VisionKey == old.VisionKey && (s.VisionSource != old.VisionSource || s.VisionBaseURL != old.VisionBaseURL)) {
+			return errKey
+		}
+	}
+	return nil
+}
