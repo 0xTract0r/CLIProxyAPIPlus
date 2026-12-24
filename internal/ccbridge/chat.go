@@ -28,6 +28,9 @@ var errUpstream = errors.New("CC request failed")
 
 func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
 	stream, _ := root["stream"].(bool)
+	if b.desktop1214() {
+		normalizeDesktopTools(root)
+	}
 	if compact {
 		// Only the downstream Responses protocol streams a compaction.
 		stream = false
@@ -69,6 +72,10 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 		src, sourceErr := desktopToolSource(root)
 		if sourceErr != nil {
 			return nil, nil, sourceErr
+		}
+		body, err = distinctChatTools(body)
+		if err != nil {
+			return nil, nil, err
 		}
 		source, _ = json.Marshal(src)
 	} else {
@@ -112,6 +119,19 @@ func validateChat(body []byte) error {
 		return errFormat
 	}
 	return nil
+}
+
+func visionSession(c *gin.Context, root map[string]any) string {
+	for _, raw := range []any{c.GetHeader("Thread-Id"), c.GetHeader("Session-Id"), c.GetHeader("Session_id"), c.GetHeader("X-Session-Id"), root["session_id"], root["conversation_id"]} {
+		v, _ := raw.(string)
+		if id := strings.TrimSpace(v); id != "" {
+			if len(id) > 256 || strings.ContainsRune(id, 0) {
+				return ""
+			}
+			return id
+		}
+	}
+	return ""
 }
 
 // Only canonical Codex UUIDs may be joined to locally synced titles. Never
@@ -163,6 +183,11 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 		if err != nil {
 			return errFormat
 		}
+	}
+	// Restoring recent history and adding vision notes both happen after
+	// input validation. Check the final projection as well.
+	if b.desktop1214() && hasImageData(string(body)) {
+		return errPicture
 	}
 	plan := chatPlan{root: root, compact: compact, stream: stream, body: body, source: source, tail: tail, history: history, refs: refs, notes: notes}
 	err = b.sendAttempt(c, plan)
@@ -244,12 +269,14 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	if b.desktop1214() {
 		var guard replyGuard
 		guard.observe(raw, "message")
-		guard.scan.finish()
-		if guard.scan.invalid {
-			if compact || gjson.GetBytes(raw, "error").IsObject() {
-				return errInvalidReply
+		if gjson.GetBytes(raw, "error").IsObject() {
+			return errUpstream
+		}
+		if err := guard.terminal(); err != nil {
+			if compact {
+				return errUpstream
 			}
-			return guard.failure()
+			return err
 		}
 	}
 	if compact {
@@ -356,6 +383,9 @@ func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader
 		}
 		if completed {
 			return nil
+		}
+		if protect && done {
+			return errUpstream
 		}
 	}
 	return errUpstream
