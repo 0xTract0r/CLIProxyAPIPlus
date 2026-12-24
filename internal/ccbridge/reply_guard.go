@@ -194,7 +194,12 @@ func (g *replyGuard) collectCalls(calls []gjson.Result, stream bool) {
 	for i, part := range calls {
 		idx := int64(i)
 		if stream {
-			idx = part.Get("index").Int()
+			index := part.Get("index")
+			if index.Exists() && (index.Type != gjson.Number || index.Float() != float64(index.Int())) {
+				g.rejected = true
+				return
+			}
+			idx = index.Int()
 		}
 		g.callBytes += len(part.Raw)
 		if !part.IsObject() || idx < 0 || g.callBytes > 16<<20 {
@@ -223,20 +228,34 @@ func (g *replyGuard) collectCalls(calls []gjson.Result, stream bool) {
 }
 
 func (g *replyGuard) observe(data []byte, field string) {
-	choices := gjson.GetBytes(data, "choices").Array()
-	if len(choices) > 1 {
-		g.scan.invalid = true
-		g.tool = true
+	// The converter groups fragments by choice and tool index and ignores
+	// non-Chat frames. Only validate fragments it will actually consume.
+	root := gjson.ParseBytes(data)
+	obj := root.Get("object").String()
+	list := root.Get("choices")
+	if !list.IsArray() || (field == "delta" && obj != "" && obj != "chat.completion.chunk") {
+		g.rejected = true
 		return
 	}
+	choices := list.Array()
 	if len(choices) == 0 {
-		return
+		return // Late usage is allowed after a terminal choice.
 	}
 	choice := choices[0]
+	index := choice.Get("index")
+	if len(choices) != 1 || !choice.IsObject() || (index.Exists() && index.Raw != "0") || g.stop || g.toolFinish {
+		g.rejected = true
+		return
+	}
 	msg := choice.Get(field)
-	if msg.Get("tool_calls.#").Int() > 0 {
+	calls := msg.Get("tool_calls")
+	if calls.Type != gjson.Null && !calls.IsArray() {
+		g.rejected = true
+		return
+	}
+	if parts := calls.Array(); len(parts) > 0 {
 		g.tool = true
-		g.collectCalls(msg.Get("tool_calls").Array(), field == "delta")
+		g.collectCalls(parts, field == "delta")
 	}
 	if msg.Get("function_call").IsObject() || msg.Get("refusal").String() != "" {
 		g.rejected = true
@@ -292,12 +311,6 @@ func (g *replyGuard) forward(line []byte, done bool, send func([]byte) error) er
 			return err
 		}
 	} else {
-		if g.tool && (g.stop || g.toolFinish) {
-			// Allow late accounting, but no additional choices after finish.
-			if gjson.GetBytes(line, "choices.#").Int() > 0 {
-				return errInvalidReply
-			}
-		}
 		g.observe(line, "delta")
 		if g.scan.invalid || g.rejected {
 			return nil

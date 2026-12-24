@@ -275,6 +275,12 @@ func TestDesktopCallIntegrity(t *testing.T) {
 		ok         bool
 	}{
 		{"fragments", frame(start) + frame(end) + done, true},
+		{"choice switched", frame(start) + strings.Replace(frame(end), `"index":0`, `"index":1`, 1) + done, false},
+		{"chunk skipped", frame(start) + strings.Replace(frame(end), `"id":"s"`, `"object":"unknown","id":"s"`, 1) + done, false},
+		{"not an array", frame(start) + "data: " + `{"choices":{"delta":{"tool_calls":[` + end + `]}}}` + "\n\n" + done, false},
+		{"tool after stop", "data: " + strings.Replace(finish, `"tool_calls"`, `"stop"`, 1) + "\n\n" + frame(strings.Replace(start, `"arguments":"{"`, `"arguments":"{}"`, 1)) + "data: [DONE]\n\n", false},
+		{"missing tool array", strings.Replace(frame(start), `"tool_calls":[`+start+`]`, `"tool_calls":{}`, 1) + frame(start) + frame(end) + done, false},
+		{"late accounting", frame(start) + frame(end) + strings.Replace(done, "data: [DONE]", "data: "+`{"choices":[],"usage":{"total_tokens":17}}`+"\n\ndata: [DONE]", 1), true},
 		{"partial", frame(start) + done, false},
 		{"missing id", frame(strings.Replace(start, `"id":"a",`, "", 1)) + frame(end) + done, false},
 		{"missing name", frame(strings.Replace(start, `"name":"read",`, "", 1)) + frame(end) + done, false},
