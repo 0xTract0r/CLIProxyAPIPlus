@@ -154,8 +154,12 @@ func (t *requestTiming) trace(req *http.Request, start time.Time) *http.Request 
 		t.ReadyMS, t.Reused, t.WriteMS, t.ContentMS, t.text = nil, nil, nil, nil, false
 	}
 	t.mu.Unlock()
+	upload, _ := req.Context().Value(uploadKey{}).(*uploadProgress)
 	trace := &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
+			if upload != nil {
+				upload.active.Store(true)
+			}
 			t.mu.Lock()
 			defer t.mu.Unlock()
 			if t.Attempts == attempt {
@@ -175,12 +179,14 @@ func (t *requestTiming) trace(req *http.Request, start time.Time) *http.Request 
 }
 
 // Report observed milestones only. A local write cannot prove upstream receipt.
-func (t *requestTiming) transportFailure(cancelled bool) {
+func (t *requestTiming) transportFailure(cancelled, stalled bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch {
 	case cancelled:
 		t.TransportFailure = "cancelled"
+	case stalled:
+		t.TransportFailure = "upload_stalled"
 	case t.ReadyMS == nil:
 		t.TransportFailure = "before_connection"
 	case t.WriteMS == nil:
