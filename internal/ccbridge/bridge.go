@@ -260,7 +260,10 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		if sessionID == "" {
 			sessionID = strings.TrimSpace(c.GetHeader("X-Session-Id"))
 		}
-		if sessionID == "" {
+		if b.desktop1214() {
+			// A prompt cache key can be shared by unrelated agent threads.
+			sessionID = visionSession(c, root)
+		} else if sessionID == "" {
 			sessionID, _ = root["prompt_cache_key"].(string)
 		}
 		err = b.sanitize(c.Request.Context(), root, sessionID, c.GetHeader("X-CPA-Vision-Refresh") == "1")
