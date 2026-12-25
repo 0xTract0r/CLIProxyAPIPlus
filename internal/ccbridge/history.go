@@ -15,7 +15,7 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// Only a signed, client-retained checkpoint can retrieve its volatile tail.
+// Only a signed, client-retained checkpoint can retrieve its recent history.
 // Keep the existing wire format so older servers can still read the summary.
 const (
 	historyTTL    = 2 * time.Hour
@@ -87,6 +87,8 @@ type historyRequest struct {
 	scope    string
 	budget   int
 	previous string
+	carry    string
+	primary  *Bridge
 }
 
 func (b *Bridge) historyRequest(c *gin.Context, root map[string]any) historyRequest {
@@ -99,6 +101,9 @@ func (b *Bridge) historyRequest(c *gin.Context, root map[string]any) historyRequ
 		return historyRequest{}
 	}
 	h := historyRequest{store: b.history, scope: b.scope + "\x00" + b.id + "\x00" + b.baseURL() + "\x00" + b.upstreamModel() + "\x00" + sid, budget: b.historyLimit}
+	if b.backup == nil {
+		h.primary = b
+	}
 	input, _ := root["input"].([]any)
 	for _, raw := range input {
 		item, _ := raw.(map[string]any)
@@ -110,6 +115,7 @@ func (b *Bridge) historyRequest(c *gin.Context, root map[string]any) historyRequ
 				return historyRequest{}
 			}
 			h.previous, _ = item["encrypted_content"].(string)
+			h.carry, _ = item["id"].(string)
 		}
 	}
 	return h
@@ -192,6 +198,9 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 	}
 	// Remember only a digest of user text already kept by Desktop.
 	var anchor [32]byte
+	// Do not retain a verbatim echo of a user's whole text in a tool or reply.
+	// Check canonical JSON string values without storing the messages.
+	userText := make(map[[32]byte]bool)
 	type origin struct {
 		digest  [32]byte
 		ordinal int
@@ -201,6 +210,12 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 	for i, m := range ms {
 		if m.Get("role").String() == "user" {
 			anchor = historyAnchor(m)
+			userText[anchor] = true
+			for _, part := range m.Get("content").Array() {
+				if text := part.Get("text").String(); text != "" {
+					userText[sha256.Sum256([]byte(text))] = true
+				}
+			}
 			occurrences[anchor]++
 		}
 		if m.Get("role").String() == "assistant" {
@@ -221,6 +236,9 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 		}
 		calls := m.Get("tool_calls").Array()
 		if len(calls) != end-i || len(calls) > 128 {
+			continue
+		}
+		if userText[historyAnchor(m)] {
 			continue
 		}
 		if len(calls) == 0 && strings.TrimSpace(m.Get("content").String()) == "" {
@@ -258,7 +276,7 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 		var batch strings.Builder
 		batch.WriteString(raw)
 		for j := i + 1; j <= end; j++ {
-			if !safeHistoryText(ms[j].Get("content").String(), routeKey, callerKey) {
+			if userText[historyAnchor(ms[j])] || !safeHistoryText(ms[j].Get("content").String(), routeKey, callerKey) {
 				safe = false
 				break
 			}
@@ -316,7 +334,7 @@ func (h historyRequest) prepare(body []byte, compact bool, routeKey, callerKey s
 		if boundary < 0 {
 			return body, nil
 		}
-		prior = h.store.get(h.key(h.previous))
+		prior = h.loadHistory()
 	}
 	if compact {
 		// The last user message is the bridge's summary instruction. The previous
