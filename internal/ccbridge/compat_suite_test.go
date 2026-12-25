@@ -170,7 +170,7 @@ func TestDesktopTerminalMatrix(t *testing.T) {
 		defer w.Close()
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		done := make(chan error, 1)
-		go func() { done <- streamChat(context.Background(), c.Writer, nil, r, &usage.Record{}, true) }()
+		go func() { done <- streamChat(context.Background(), c.Writer, nil, r, &usage.Record{}, &replyGuard{}) }()
 		_, _ = io.WriteString(w, strings.Replace(mockReply(true, "partial"), `"stop"`, `null`, 1))
 		select {
 		case err := <-done:

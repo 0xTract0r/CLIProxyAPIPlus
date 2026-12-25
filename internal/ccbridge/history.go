@@ -323,6 +323,10 @@ func (h historyRequest) prepare(body []byte, compact bool, routeKey, callerKey s
 			return body, nil
 		}
 		prior = h.loadHistory()
+		if h.primary != nil {
+			// Cache hits and newly cached cold restores both share the slice.
+			prior = slices.DeleteFunc(slices.Clone(prior), malformedHistoryGroup)
+		}
 	}
 	if compact {
 		// The last user message is the bridge's summary instruction. The previous
