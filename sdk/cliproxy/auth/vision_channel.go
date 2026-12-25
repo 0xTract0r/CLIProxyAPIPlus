@@ -22,14 +22,42 @@ func (m *Manager) PrivateVisionEgressMissing(a *Auth) bool {
 // PrivateVisionChannel exposes only eligibility and whether an administrator
 // must supply a model ID. An empty registry alone is not an open allowlist.
 func (m *Manager) PrivateVisionChannel(a *Auth) (manual, enabled bool) {
-	if m == nil || a == nil || a.Disabled || !isOpenAICompatAPIKeyAuth(a) {
+	if m == nil {
 		return false, false
+	}
+	cfg, _ := m.runtimeConfig.Load().(*config.Config)
+	channel := privateVisionConfig(cfg, a)
+	return channel != nil && len(channel.Models) == 0, channel != nil
+}
+
+// PrivateVisionDirectAllowed is checked during selection and again at the
+// executor. A configured route, even a broken proxy, always takes precedence.
+func PrivateVisionDirectAllowed(cfg *config.Config, a *Auth, opts executor.Options) bool {
+	if opts.Alt != executor.PrivateVisionAlt || opts.Metadata[executor.PrivateVisionDirectKey] != true || opts.Stream ||
+		cfg == nil || strings.TrimSpace(cfg.ProxyURL) != "" || !authMissingProxyURL(a) {
+		return false
+	}
+	channel := privateVisionConfig(cfg, a)
+	if channel == nil || opts.Metadata["cc_vision_source"] != "channel:"+strings.ToLower(strings.TrimSpace(channel.Name)) ||
+		opts.Metadata["cc_vision_target"] != strings.TrimRight(strings.TrimSpace(channel.BaseURL), "/") {
+		return false
+	}
+	for _, entry := range channel.APIKeyEntries {
+		if strings.TrimSpace(entry.ProxyURL) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func privateVisionConfig(cfg *config.Config, a *Auth) *config.OpenAICompatibility {
+	if a == nil || a.Disabled || !isOpenAICompatAPIKeyAuth(a) {
+		return nil
 	}
 	name := strings.TrimSpace(a.Attributes["compat_name"])
 	key := strings.TrimSpace(a.Attributes["api_key"])
-	cfg, _ := m.runtimeConfig.Load().(*config.Config)
 	if cfg == nil || name == "" || key == "" {
-		return false, false
+		return nil
 	}
 	var channel *config.OpenAICompatibility
 	for i := range cfg.OpenAICompatibility {
@@ -38,20 +66,20 @@ func (m *Manager) PrivateVisionChannel(a *Auth) (manual, enabled bool) {
 			continue
 		}
 		if channel != nil {
-			return false, false
+			return nil
 		}
 		channel = row
 	}
 	if channel == nil || strings.TrimRight(strings.TrimSpace(channel.BaseURL), "/") != strings.TrimRight(strings.TrimSpace(a.Attributes["base_url"]), "/") ||
 		strings.TrimSpace(channel.Prefix) != strings.TrimSpace(a.Prefix) {
-		return false, false
+		return nil
 	}
 	for _, entry := range channel.APIKeyEntries {
 		if strings.TrimSpace(entry.APIKey) == key {
-			return len(channel.Models) == 0, true
+			return channel
 		}
 	}
-	return false, false
+	return nil
 }
 
 // This exception is limited to private image inspection on an explicitly

@@ -93,6 +93,12 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 	if privateVision && !privateVisionAllowed(e.Identifier(), auth, req, opts, e.resolveCompatConfig(auth)) {
 		return resp, statusErr{code: http.StatusForbidden, msg: "private vision route unavailable"}
 	}
+	// Apply explicit direct egress only after validating the pinned API key,
+	// target and model. Never mutate the shared auth or global proxy setting.
+	if privateVision && ctx.Value("cliproxy.roundtripper") == nil && cliproxyauth.PrivateVisionDirectAllowed(e.cfg, auth, opts) {
+		auth = auth.Clone()
+		auth.ProxyURL = "direct"
+	}
 	private := privateTitle || privateVision
 	if private {
 		defer privateTitleResult(ctx, &resp, &err)
