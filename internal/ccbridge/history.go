@@ -15,7 +15,7 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// Only a signed, client-retained checkpoint can retrieve its volatile tail.
+// Only a signed, client-retained checkpoint can retrieve its recent history.
 // Keep the existing wire format so older servers can still read the summary.
 const (
 	historyTTL    = 2 * time.Hour
@@ -87,6 +87,8 @@ type historyRequest struct {
 	scope    string
 	budget   int
 	previous string
+	carry    string
+	primary  *Bridge
 }
 
 func (b *Bridge) historyRequest(c *gin.Context, root map[string]any) historyRequest {
@@ -99,6 +101,9 @@ func (b *Bridge) historyRequest(c *gin.Context, root map[string]any) historyRequ
 		return historyRequest{}
 	}
 	h := historyRequest{store: b.history, scope: b.scope + "\x00" + b.id + "\x00" + b.baseURL() + "\x00" + b.upstreamModel() + "\x00" + sid, budget: b.historyLimit}
+	if b.backup == nil {
+		h.primary = b
+	}
 	input, _ := root["input"].([]any)
 	for _, raw := range input {
 		item, _ := raw.(map[string]any)
@@ -110,6 +115,7 @@ func (b *Bridge) historyRequest(c *gin.Context, root map[string]any) historyRequ
 				return historyRequest{}
 			}
 			h.previous, _ = item["encrypted_content"].(string)
+			h.carry, _ = item["id"].(string)
 		}
 	}
 	return h
@@ -316,7 +322,7 @@ func (h historyRequest) prepare(body []byte, compact bool, routeKey, callerKey s
 		if boundary < 0 {
 			return body, nil
 		}
-		prior = h.store.get(h.key(h.previous))
+		prior = h.loadHistory()
 	}
 	if compact {
 		// The last user message is the bridge's summary instruction. The previous
@@ -324,7 +330,11 @@ func (h historyRequest) prepare(body []byte, compact bool, routeKey, callerKey s
 		if boundary+1 >= len(ms) {
 			return body, nil
 		}
-		return body, selectHistory(ms[boundary+1:len(ms)-1], prior, h.budget, routeKey, callerKey)
+		selected := selectHistory(ms[boundary+1:len(ms)-1], prior, h.budget, routeKey, callerKey)
+		if h.primary != nil {
+			selected = omitPromptEchoes(ms[:len(ms)-1], selected)
+		}
+		return body, selected
 	}
 	if len(prior) == 0 {
 		return body, nil
