@@ -8,7 +8,11 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
 )
 
-// PrivateVisionAlt marks the internal, HTTP-only Codex image inspection call.
+// PrivateVisionDirectKey marks explicit route-level permission for a managed
+// OpenAI-compatible image request with no configured outbound route.
+const PrivateVisionDirectKey = "cc_vision_direct"
+
+// PrivateVisionAlt marks the internal, HTTP-only image inspection call.
 const PrivateVisionAlt = "cc-private-inspection"
 
 // PrivateTitleAlt marks an internal, HTTP-only conversation title call.

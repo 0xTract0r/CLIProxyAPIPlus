@@ -173,6 +173,9 @@ func (r *Route) managedVisionRequest(ctx context.Context, rec routeRecord, scope
 		Metadata: map[string]any{executor.CallerScopeMetadataKey: scope, executor.RequestedModelMetadataKey: rec.Vision,
 			"cc_vision_source": rec.VisionSource, "cc_vision_target": rec.VisionTarget},
 	}
+	if rec.directVision() {
+		opts.Metadata[executor.PrivateVisionDirectKey] = true
+	}
 	selected, err := r.manager.SelectAuth(ctx, provider, rec.Vision, opts)
 	if errors.Is(err, auth.ErrPrivateVisionEgress) {
 		return "", visionFailure("vision_proxy")
