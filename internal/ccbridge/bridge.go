@@ -291,6 +291,11 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	if err == nil && b.desktop1214() {
 		err = normalizeDesktopReceipts(root)
 	}
+	primary := b.desktop1214() && b.backup == nil
+	var calls map[string]string
+	if err == nil && primary && !compact {
+		calls = childToolCandidates(root)
+	}
 	if err == nil {
 		sessionID := strings.TrimSpace(c.GetHeader("session_id"))
 		if sessionID == "" {
@@ -309,9 +314,17 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	if err == nil {
 		if b.desktop1214() {
-			omitMalformedHistory(root)
+			omitMalformedHistory(root, primary)
 		}
-		err = b.complete(c, root, compact, refs, history)
+		var cursor *replyCursor
+		if primary && !compact && root["stream"] == true {
+			cursor = &replyCursor{}
+		}
+		err = b.complete(c, root, compact, refs, history, calls, cursor)
+		if cursor != nil && replyFailure(err) != "" {
+			cursor.incomplete(c, err)
+			return true
+		}
 	}
 	if err != nil && c.Writer.Written() {
 		if err == errInvalidReply || err == errRetryReply {
@@ -324,6 +337,8 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	switch err {
 	case nil:
+	case errOutputLimit, errEmptyReply:
+		fail(c, 422, err.Error())
 	case errInvalidReply, errRetryReply:
 		fail(c, 422, errInvalidReply.Error())
 	case errUploadStalled:

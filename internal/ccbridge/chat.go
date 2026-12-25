@@ -161,7 +161,7 @@ func monitoringSession(c *gin.Context, root map[string]any) string {
 	return ""
 }
 
-func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, refs []string, history historyRequest) (err error) {
+func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, refs []string, history historyRequest, calls map[string]string, cursor *replyCursor) (err error) {
 	target := b.textTarget()
 	stream := root["stream"] == true
 	if target.base != defaultURL {
@@ -203,9 +203,12 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	if history.primary != nil && (compact || history.previous != "") {
 		body = foldRepeatedResults(body, compact)
 	}
-	plan := chatPlan{root: root, compact: compact, stream: stream, body: body, source: source, tail: tail, history: history, refs: refs, notes: notes}
+	if len(calls) != 0 {
+		body, b.timing.Excerpted, b.timing.OmittedBytes = projectChildTools(body, calls)
+	}
+	plan := chatPlan{cursor: cursor, root: root, compact: compact, stream: stream, body: body, source: source, tail: tail, history: history, refs: refs, notes: notes}
 	err = b.sendAttempt(c, plan)
-	if err != errRetryReply || c.Writer.Written() || c.Request.Context().Err() != nil {
+	if (err != errRetryReply && err != errEmptyReply) || c.Writer.Written() || c.Request.Context().Err() != nil {
 		return err
 	}
 	plan.body, err = correctedRequest(body)
@@ -216,6 +219,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 }
 
 type chatPlan struct {
+	cursor          *replyCursor
 	root            map[string]any
 	compact, stream bool
 	body, source    []byte
@@ -267,6 +271,13 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	req = b.timing.trace(req, start)
 	defer func() {
 		record.Failed = err != nil
+		if primary && !compact {
+			b.timing.OutputFailure = replyFailure(err)
+			if b.timing.OutputFailure != "" {
+				record.Fail.StatusCode = http.StatusUnprocessableEntity
+				record.Fail.Body = b.timing.OutputFailure
+			}
+		}
 		reporter.ApplyTiming(&record)
 		b.timing.observe(&record)
 		usage.PublishRecord(reportCtx, record)
@@ -301,7 +312,11 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 			reader = io.TeeReader(reader, reporter.ContentEventObserver())
 		}
-		return streamChat(ctx, &timedStream{ResponseWriter: c.Writer, timing: b.timing}, source, reader, &record, b.desktop1214())
+		var guard *replyGuard
+		if b.desktop1214() {
+			guard = &replyGuard{cursor: plan.cursor, scan: replyScan{strict: primary}}
+		}
+		return streamChat(ctx, &timedStream{ResponseWriter: c.Writer, timing: b.timing}, source, reader, &record, guard)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil || !gjson.ValidBytes(raw) || !gjson.GetBytes(raw, "choices.0.message").IsObject() {
@@ -310,10 +325,13 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	b.timing.observeMessage(gjson.GetBytes(raw, "choices.0.message"))
 	record.Detail = helps.ParseOpenAIUsage(raw)
 	if gjson.GetBytes(raw, "choices.0.finish_reason").String() == "length" {
+		if primary && !compact {
+			return errOutputLimit
+		}
 		return errLimit
 	}
 	if b.desktop1214() {
-		var guard replyGuard
+		guard := replyGuard{scan: replyScan{strict: primary}}
 		guard.observe(raw, "message")
 		if gjson.GetBytes(raw, "error").IsObject() {
 			return errUpstream
@@ -371,17 +389,19 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	return nil
 }
 
-func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader io.Reader, record *usage.Record, protect bool) error {
+func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader io.Reader, record *usage.Record, guard *replyGuard) error {
 	requested := gjson.GetBytes(source, "model").String()
 	scan := bufio.NewScanner(reader)
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
 	var state any
 	limited := false
-	var guard replyGuard
 	completed := false
 	send := func(line []byte) error {
 		events := converter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, requested, source, source, line, &state)
 		for _, event := range events {
+			if guard != nil && guard.cursor != nil {
+				guard.cursor.observe(event)
+			}
 			if !w.Written() {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.Header().Set("X-Accel-Buffering", "no")
@@ -416,12 +436,15 @@ func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader
 		}
 		if limited {
 			if done {
+				if guard != nil && guard.scan.strict {
+					return errOutputLimit
+				}
 				return errLimit
 			}
 			continue
 		}
 		var err error
-		if protect {
+		if guard != nil {
 			err = guard.forward(line, done, send)
 		} else {
 			err = send(line)
@@ -432,9 +455,12 @@ func streamChat(ctx context.Context, w gin.ResponseWriter, source []byte, reader
 		if completed {
 			return nil
 		}
-		if protect && done {
+		if guard != nil && done {
 			return errUpstream
 		}
+	}
+	if limited && guard != nil && guard.scan.strict {
+		return errOutputLimit
 	}
 	return errUpstream
 }

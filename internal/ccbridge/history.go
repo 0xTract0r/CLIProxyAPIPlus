@@ -323,6 +323,9 @@ func (h historyRequest) prepare(body []byte, compact bool, routeKey, callerKey s
 			return body, nil
 		}
 		prior = h.loadHistory()
+		if h.primary != nil {
+			prior = slices.DeleteFunc(prior, malformedHistoryGroup)
+		}
 	}
 	if compact {
 		// The last user message is the bridge's summary instruction. The previous

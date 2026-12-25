@@ -68,6 +68,10 @@ func foldRepeatedResults(body []byte, compact bool) []byte {
 	if len(edits) == 0 {
 		return body
 	}
+	return rewriteToolResults(body, ms, edits)
+}
+
+func rewriteToolResults(body []byte, ms []gjson.Result, edits map[int]string) []byte {
 	var result strings.Builder
 	result.WriteByte('[')
 	for i, m := range ms {
