@@ -45,7 +45,9 @@ type routeFields struct {
 	VisionMode    string  `json:"vision_mode,omitempty"`
 	VisionBaseURL string  `json:"vision_base_url,omitempty"`
 	// Accepted for older clients that round-trip a view, never trusted or stored.
-	VisionKeySet *bool  `json:"vision_key_set,omitempty"`
+	VisionKeySet *bool `json:"vision_key_set,omitempty"`
+	// Only applies to this route's managed OpenAI-compatible image requests.
+	VisionDirect *bool  `json:"vision_direct,omitempty"`
 	Mode         string `json:"compaction_mode,omitempty"`
 	RecentTokens *int   `json:"recent_history_tokens,omitempty"`
 	Settings

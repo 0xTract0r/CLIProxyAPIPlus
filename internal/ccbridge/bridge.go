@@ -109,6 +109,9 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	b.timings, b.timingKey = &r.timings, timingKey
 	b.visionMode = rec.VisionMode
 	b.visionTarget = strings.Join([]string{rec.VisionSource, rec.VisionBaseURL, rec.VisionTarget}, "\n")
+	if rec.directVision() {
+		b.visionTarget += "\ndirect"
+	}
 	if rec.RecentTokens != nil {
 		b.history = &r.history
 		b.historyLimit = *rec.RecentTokens
