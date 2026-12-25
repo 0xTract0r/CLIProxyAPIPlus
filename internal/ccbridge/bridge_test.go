@@ -180,7 +180,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}
 data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":3,"total_tokens":12}}
 data: [DONE]
 `)
-	err := streamChat(context.Background(), c.Writer, nil, r, &record, false)
+	err := streamChat(context.Background(), c.Writer, nil, r, &record, nil)
 	if err != errLimit || record.Detail.TotalTokens != 12 || strings.Contains(w.Body.String(), "response.completed") {
 		t.Fatal("usage or termination incorrect")
 	}
