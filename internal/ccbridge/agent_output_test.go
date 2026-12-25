@@ -298,3 +298,29 @@ func TestDesktopChildFollowupBudget(t *testing.T) {
 		t.Fatal("followup failed")
 	}
 }
+
+func TestDesktopAgentSharedCheckpoint(t *testing.T) {
+	h := historyRequest{store: new(historyStore), primary: &Bridge{}, budget: 1000, previous: "approved-summary"}
+	key := h.key(h.previous)
+	h.store.put(key, []historyGroup{
+		{raw: `{"role":"assistant","content":"</think>old-invalid"}`, tokens: 8},
+		{raw: `{"role":"assistant","content":"valid-evidence"}`, tokens: 8},
+	})
+	body := []byte(`{"messages":[{"role":"user","content":"[Conversation summary]\nfixture"},{"role":"user","content":"Continue."}]}`)
+	check := func(t *testing.T) {
+		t.Helper()
+		projected, _ := h.prepare(body, false, "", "")
+		if strings.Contains(string(projected), "old-invalid") || !strings.Contains(string(projected), "valid-evidence") {
+			t.Fatal("damaged replay")
+		}
+	}
+	for range 3 {
+		check(t)
+	}
+	for range 8 {
+		t.Run("parallel", func(t *testing.T) { t.Parallel(); check(t) })
+	}
+	if groups := h.store.get(key); len(groups) != 2 || !strings.Contains(groups[0].raw, "old-invalid") || !strings.Contains(groups[1].raw, "valid-evidence") {
+		t.Fatal("cache mutated")
+	}
+}
