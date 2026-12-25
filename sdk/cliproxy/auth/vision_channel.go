@@ -1,0 +1,73 @@
+package auth
+
+import (
+	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
+)
+
+// PrivateVisionEgressMissing describes the existing account egress guard.
+// A managed provider must not silently fall back to a direct connection.
+func (m *Manager) PrivateVisionEgressMissing(a *Auth) bool {
+	cfg, _ := m.runtimeConfig.Load().(*config.Config)
+	return authMissingProxyURL(a) && (cfg == nil || strings.TrimSpace(cfg.ProxyURL) == "") && m.roundTripperFor(a) == nil
+}
+
+// PrivateVisionChannel exposes only eligibility and whether an administrator
+// must supply a model ID. An empty registry alone is not an open allowlist.
+func (m *Manager) PrivateVisionChannel(a *Auth) (manual, enabled bool) {
+	if m == nil || a == nil || a.Disabled || !isOpenAICompatAPIKeyAuth(a) {
+		return false, false
+	}
+	name := strings.TrimSpace(a.Attributes["compat_name"])
+	key := strings.TrimSpace(a.Attributes["api_key"])
+	cfg, _ := m.runtimeConfig.Load().(*config.Config)
+	if cfg == nil || name == "" || key == "" {
+		return false, false
+	}
+	var channel *config.OpenAICompatibility
+	for i := range cfg.OpenAICompatibility {
+		row := &cfg.OpenAICompatibility[i]
+		if row.Disabled || !strings.EqualFold(strings.TrimSpace(row.Name), name) {
+			continue
+		}
+		if channel != nil {
+			return false, false
+		}
+		channel = row
+	}
+	if channel == nil || strings.TrimRight(strings.TrimSpace(channel.BaseURL), "/") != strings.TrimRight(strings.TrimSpace(a.Attributes["base_url"]), "/") ||
+		strings.TrimSpace(channel.Prefix) != strings.TrimSpace(a.Prefix) {
+		return false, false
+	}
+	for _, entry := range channel.APIKeyEntries {
+		if strings.TrimSpace(entry.APIKey) == key {
+			return len(channel.Models) == 0, true
+		}
+	}
+	return false, false
+}
+
+// This exception is limited to private image inspection on an explicitly
+// chosen, unlisted compatibility channel. Normal serving still needs registry
+// membership. Keep the real model for plan checks, cooldown and accounting.
+func (m *Manager) manualVisionMatch(a *Auth, model string, opts executor.Options) bool {
+	if opts.Alt != executor.PrivateVisionAlt || !isOpenAICompatAPIKeyAuth(a) ||
+		opts.Stream || model == "" || opts.Metadata[executor.RequestedModelMetadataKey] != model {
+		return false
+	}
+	manual, enabled := m.PrivateVisionChannel(a)
+	if !manual || !enabled {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(a.Attributes["compat_name"]))
+	if executorKeyFromAuth(a) != util.OpenAICompatibleProviderKey(name) ||
+		opts.Metadata["cc_vision_source"] != "channel:"+name ||
+		opts.Metadata["cc_vision_target"] != strings.TrimRight(strings.TrimSpace(a.Attributes["base_url"]), "/") {
+		return false
+	}
+	cfg, _ := m.runtimeConfig.Load().(*config.Config)
+	return cfg != nil && (!cfg.ForceModelPrefix || a.Prefix == "" || strings.HasPrefix(model, a.Prefix+"/"))
+}

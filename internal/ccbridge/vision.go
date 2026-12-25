@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -50,6 +52,50 @@ func visionPayload(anthropic bool, model, data, question string) ([]byte, error)
 	})
 }
 
+// Only these local categories may cross the management boundary. Never send
+// upstream bodies, credentials, host names or raw error strings to the editor.
+type visionFailure string
+
+func (v visionFailure) Error() string { return string(v) }
+
+func visionRequestFailure(err error) error {
+	var status interface{ StatusCode() int }
+	var timeout net.Error
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, errDestination):
+		return visionFailure("vision_destination")
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout():
+		return visionFailure("vision_timeout")
+	case errors.As(err, &dns):
+		return visionFailure("vision_dns")
+	case errors.As(err, &status) && status.StatusCode() > 0:
+		return visionHTTPFailure(status.StatusCode())
+	default:
+		return visionFailure("vision_connection")
+	}
+}
+
+func visionHTTPFailure(status int) error {
+	switch status {
+	case 401, 403:
+		return visionFailure("vision_auth")
+	case 404:
+		return visionFailure("vision_not_found")
+	case 429:
+		return visionFailure("vision_rate_limit")
+	case 408, 504:
+		return visionFailure("vision_timeout")
+	}
+	if status >= 500 {
+		return visionFailure("vision_upstream")
+	}
+	if status >= 400 {
+		return visionFailure("vision_rejected")
+	}
+	return errVision
+}
+
 func (r *Route) inspectVision(ctx context.Context, rec routeRecord, scope, data, question string) (string, error) {
 	anthropic := rec.VisionSource == customAnthropic || rec.VisionSource == claudeVision
 	payload, err := visionPayload(anthropic, rec.Vision, data, question)
@@ -63,10 +109,13 @@ func (r *Route) inspectVision(ctx context.Context, rec routeRecord, scope, data,
 	// transport. It must never inherit CC's environment proxy exception.
 	raw, err := customVisionRequest(ctx, providerClient(""), rec, payload)
 	if err != nil {
-		return "", errVision
+		return "", err
 	}
 	text, err := readVisionText(anthropic, raw)
-	if err != nil || (rec.VisionKey != "" && strings.Contains(text, rec.VisionKey)) {
+	if err != nil {
+		return "", visionFailure("vision_response")
+	}
+	if rec.VisionKey != "" && strings.Contains(text, rec.VisionKey) {
 		return "", errVision
 	}
 	return text, nil
@@ -97,11 +146,11 @@ func customVisionRequest(ctx context.Context, client *http.Client, rec routeReco
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errVision
+		return nil, visionRequestFailure(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errVision
+		return nil, visionHTTPFailure(resp.StatusCode)
 	}
 	const limit = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -125,13 +174,27 @@ func (r *Route) managedVisionRequest(ctx context.Context, rec routeRecord, scope
 	}
 	selected, err := r.manager.SelectAuth(ctx, provider, rec.Vision, opts)
 	if err != nil || selected == nil || r.manager.HomeEnabled() {
-		return "", errVision
+		return "", visionFailure("vision_channel_unavailable")
 	}
 	id, target := managedVisionSource(selected)
 	if id != rec.VisionSource || target != rec.VisionTarget {
 		return "", errVision
 	}
-	if !slices.ContainsFunc(registry.GetGlobalRegistry().GetModelsForClient(selected.ID), func(m *registry.ModelInfo) bool {
+	// Recheck just the selected credential. Building the entire management
+	// catalog here would copy every registered account for every image.
+	manual := false
+	if id != claudeVision {
+		var enabled bool
+		manual, enabled = r.manager.PrivateVisionChannel(selected)
+		if !enabled {
+			return "", visionFailure("vision_channel_unavailable")
+		}
+		if r.manager.PrivateVisionEgressMissing(selected) {
+			return "", visionFailure("vision_proxy")
+		}
+		opts.Metadata["cc_vision_manual"] = manual
+	}
+	if !manual && !slices.ContainsFunc(registry.GetGlobalRegistry().GetModelsForClient(selected.ID), func(m *registry.ModelInfo) bool {
 		return m != nil && m.ID == rec.Vision && visionImageModel(m, id == claudeVision)
 	}) {
 		return "", errVision
@@ -139,9 +202,12 @@ func (r *Route) managedVisionRequest(ctx context.Context, rec routeRecord, scope
 	opts.Metadata[executor.PinnedAuthMetadataKey] = selected.ID
 	out, err := r.manager.Execute(ctx, []string{provider}, executor.Request{Model: rec.Vision, Payload: payload}, opts)
 	if err != nil {
-		return "", errVision
+		return "", visionRequestFailure(err)
 	}
 	text, err := readVisionText(id == claudeVision, out.Payload)
+	if err != nil {
+		return "", visionFailure("vision_response")
+	}
 	token, _ := selected.Metadata["access_token"].(string)
 	for _, key := range []string{selected.Attributes["api_key"], token} {
 		if key != "" && strings.Contains(text, key) {
@@ -242,6 +308,10 @@ func (r *Route) testVision(c *gin.Context, p routeChange) {
 	start := time.Now()
 	text, err := r.bridge(candidate, f.Scope).vision(c.Request.Context(), visionSample(), "Name the two solid colors in this image from left to right. Reply with just their names.")
 	text = strings.TrimSpace(text)
+	if reason, ok := err.(visionFailure); ok {
+		c.JSON(502, gin.H{"error": string(reason)})
+		return
+	}
 	if err != nil || !validVisionText(text) || len(text) > 512 || strings.Contains(text, f.Scope) {
 		c.JSON(502, gin.H{"error": "vision_unavailable"})
 		return

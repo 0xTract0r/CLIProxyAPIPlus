@@ -1062,7 +1062,7 @@ func (m *Manager) pickNextLegacyOnce(ctx context.Context, provider, model string
 		if _, used := tried[candidate.ID]; used {
 			continue
 		}
-		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
+		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) && !m.manualVisionMatch(candidate, model, opts) {
 			continue
 		}
 		if !m.authAllowsClaudeContextRequest(candidate, model, opts) {
@@ -1337,7 +1337,7 @@ func (m *Manager) pickNextMixedLegacyOnce(ctx context.Context, providers []strin
 		if _, ok := m.executors[providerKey]; !ok {
 			continue
 		}
-		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
+		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) && !m.manualVisionMatch(candidate, model, opts) {
 			continue
 		}
 		if !m.authAllowsClaudeContextRequest(candidate, model, opts) {
@@ -1392,7 +1392,7 @@ func (m *Manager) pickNextMixed(ctx context.Context, providers []string, model s
 		return m.pickNextViaHome(ctx, model, opts, tried)
 	}
 
-	if m.hasPluginScheduler() || !m.useSchedulerFastPath() {
+	if (opts.Alt == cliproxyexecutor.PrivateVisionAlt && opts.Metadata["cc_vision_manual"] == true) || m.hasPluginScheduler() || !m.useSchedulerFastPath() {
 		return m.pickNextMixedLegacy(ctx, providers, model, opts, tried)
 	}
 
