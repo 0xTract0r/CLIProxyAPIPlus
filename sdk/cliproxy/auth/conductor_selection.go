@@ -1114,6 +1114,27 @@ func (m *Manager) SelectAuth(ctx context.Context, provider, model string, opts c
 		return nil, &Error{Code: "home_unavailable", Message: "legacy auth selection is unavailable while Home is enabled", HTTPStatus: http.StatusServiceUnavailable}
 	}
 	selected, _, errPick := m.pickNextLegacy(ctx, provider, model, opts, nil)
+	// A channel may have several keys with different egress settings.
+	// Exclude unusable keys before pinning, without making network attempts
+	// or changing their cooldown state. The transport provider may take the
+	// manager lock, so do not call it while enumerating auths under RLock.
+	if opts.Alt == cliproxyexecutor.PrivateVisionAlt && opts.Metadata["cc_vision_target"] != nil {
+		var skipped map[string]struct{}
+		for errPick == nil && isOpenAICompatAPIKeyAuth(selected) && m.PrivateVisionEgressMissing(selected) {
+			if skipped == nil {
+				skipped = make(map[string]struct{})
+			}
+			if _, repeated := skipped[selected.ID]; repeated {
+				return nil, ErrPrivateVisionEgress
+			}
+			skipped[selected.ID] = struct{}{}
+			selected, _, errPick = m.pickNextLegacy(ctx, provider, model, opts, skipped)
+		}
+		var selectionErr *Error
+		if len(skipped) > 0 && errors.As(errPick, &selectionErr) && selectionErr.Code == "auth_not_found" {
+			return nil, ErrPrivateVisionEgress
+		}
+	}
 	if errPick != nil {
 		return nil, errPick
 	}

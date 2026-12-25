@@ -447,7 +447,7 @@ func TestPrivateVisionProxyAndUndeclaredModel(t *testing.T) {
 	}))
 	defer proxy.Close()
 	cfg := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{{
-		Name: "example", BaseURL: visionFixtureURL, APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: visionFixtureKey, ProxyURL: proxy.URL}},
+		Name: "example", BaseURL: visionFixtureURL, APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: visionFixtureKey, ProxyURL: proxy.URL}, {APIKey: "missing-proxy-fixture"}},
 		Models: []config.OpenAICompatibilityModel{{Name: model}, {Name: "text-only", InputModalities: []string{"text"}}},
 	}}}
 	r.manager.SetConfig(cfg)
@@ -459,6 +459,17 @@ func TestPrivateVisionProxyAndUndeclaredModel(t *testing.T) {
 	reg.RegisterClient(a.ID, channel, []*registry.ModelInfo{{ID: model}, {ID: "text-only", SupportedInputModalities: []string{"text"}}})
 	t.Cleanup(func() { reg.UnregisterClient(a.ID) })
 	if _, err := r.manager.Register(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	// A higher-priority credential with no proxy must not shadow the usable one.
+	bad := a.Clone()
+	bad.ID = "vision-without-proxy"
+	bad.ProxyURL = ""
+	bad.Attributes["api_key"] = "missing-proxy-fixture"
+	bad.Attributes["priority"] = "100"
+	reg.RegisterClient(bad.ID, channel, []*registry.ModelInfo{{ID: model}})
+	t.Cleanup(func() { reg.UnregisterClient(bad.ID) })
+	if _, err := r.manager.Register(t.Context(), bad); err != nil {
 		t.Fatal(err)
 	}
 	current := visionManagement(t, r, nil, 200)

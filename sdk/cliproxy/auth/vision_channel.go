@@ -1,12 +1,16 @@
 package auth
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
 )
+
+// ErrPrivateVisionEgress means no selected channel credential had an outbound route.
+var ErrPrivateVisionEgress = errors.New("private vision channel has no configured egress")
 
 // PrivateVisionEgressMissing describes the existing account egress guard.
 // A managed provider must not silently fall back to a direct connection.

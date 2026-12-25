@@ -22,6 +22,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
 	"github.com/tidwall/gjson"
@@ -173,6 +174,9 @@ func (r *Route) managedVisionRequest(ctx context.Context, rec routeRecord, scope
 			"cc_vision_source": rec.VisionSource, "cc_vision_target": rec.VisionTarget},
 	}
 	selected, err := r.manager.SelectAuth(ctx, provider, rec.Vision, opts)
+	if errors.Is(err, auth.ErrPrivateVisionEgress) {
+		return "", visionFailure("vision_proxy")
+	}
 	if err != nil || selected == nil || r.manager.HomeEnabled() {
 		return "", visionFailure("vision_channel_unavailable")
 	}
@@ -188,9 +192,6 @@ func (r *Route) managedVisionRequest(ctx context.Context, rec routeRecord, scope
 		manual, enabled = r.manager.PrivateVisionChannel(selected)
 		if !enabled {
 			return "", visionFailure("vision_channel_unavailable")
-		}
-		if r.manager.PrivateVisionEgressMissing(selected) {
-			return "", visionFailure("vision_proxy")
 		}
 		opts.Metadata["cc_vision_manual"] = manual
 	}
