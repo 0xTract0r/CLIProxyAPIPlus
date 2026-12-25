@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/session"
 	"github.com/tidwall/gjson"
 	"golang.org/x/crypto/nacl/box"
@@ -341,5 +343,151 @@ func TestVisionPrecisionAndHistory(t *testing.T) {
 	run("点击精确坐标")
 	if calls != 5 {
 		t.Fatal("quality mode reused another cache entry")
+	}
+}
+
+func TestManagedVisionChannelWithoutCatalog(t *testing.T) {
+	r := visionFixture(t)
+	const model = "deepseek-v4.1-flash-abliterated-fast"
+	const source = "channel:unlid-ai"
+	channel := util.OpenAICompatibleProviderKey("unlid-ai")
+	cfg := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{{
+		Name: "unlid-ai", BaseURL: visionFixtureURL, APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: visionFixtureKey}},
+	}}}
+	r.manager.SetConfig(cfg)
+	r.manager.RegisterExecutor(runtimeexecutor.NewOpenAICompatExecutor(channel, cfg))
+	a := &auth.Auth{ID: "unlisted-vision-fixture", Provider: channel, Attributes: map[string]string{
+		"compat_name": "unlid-ai", "provider_key": channel, "api_key": visionFixtureKey, "base_url": visionFixtureURL,
+	}}
+	a.Metadata = map[string]any{"account_settings": map[string]any{"transport_profile": map[string]any{"profile_id": "test-transport"}}}
+	if _, err := r.manager.Register(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	current := visionManagement(t, r, nil, 200)
+	src := current.Get(`vision_sources.#(id=="channel:unlid-ai")`)
+	if !src.Get("manual_model").Bool() || src.Get("models").Raw != "[]" || !src.Get("egress_missing").Bool() || strings.Contains(src.Raw, visionFixtureURL) {
+		t.Fatalf("missing safe manual channel %s", src.Raw)
+	}
+	fields := current.Get("routes.0").Value().(map[string]any)
+	delete(fields, "id")
+	fields["vision_source"], fields["vision_model"] = source, model
+	change := gin.H{"revision": current.Get("revision").String(), "id": legacyID, "action": "test_vision", "settings": fields}
+	if got := visionManagement(t, r, change, 502).Get("error").String(); got != "vision_proxy" {
+		t.Fatal(got)
+	}
+	if _, err := r.manager.SelectAuth(t.Context(), channel, model, executor.Options{}); err == nil {
+		t.Fatal("private model became globally selectable")
+	}
+	calls := 0
+	r.manager.SetRoundTripperProvider(visionTransport{t, sendFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		body, _ := io.ReadAll(req.Body)
+		if req.URL.String() != visionFixtureURL+completions || req.Header.Get("Authorization") != "Bearer "+visionFixtureKey || gjson.GetBytes(body, "model").String() != model || gjson.GetBytes(body, "messages.0.content.1.image_url.url").String() != visionSample() || bytes.Contains(body, []byte(mainFixtureKey)) {
+			t.Fatal("unbound image request")
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"choices":[{"finish_reason":"stop","message":{"reasoning_content":"ignore","content":"Red, blue"}}]}`))}, nil
+	})})
+	result := visionManagement(t, r, change, 200)
+	if calls != 1 || result.Get("text").String() != "Red, blue" || visionManagement(t, r, nil, 200).Get("revision").String() != current.Get("revision").String() {
+		t.Fatal("sample mutated configuration or was not recognized")
+	}
+	change["action"] = "update"
+	saved := visionManagement(t, r, change, 200)
+	stored, err := loadRoutes(r.path)
+	if err != nil || stored.Routes[0].VisionTarget != visionFixtureURL || stored.Routes[0].VisionKey != "" || saved.Get("routes.0.vision_source").String() != source {
+		t.Fatal("key copied or channel not bound")
+	}
+	restore := stored.Routes[0]
+	if _, err := r.bridge(restore, stored.Scope).vision(t.Context(), visionSample(), "describe"); err != nil || calls != 2 {
+		t.Fatalf("saved channel: %v calls=%d", err, calls)
+	}
+	// Adding an allowlist revokes manual entry, even with stale registry data.
+	cfg2 := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{cfg.OpenAICompatibility[0]}}
+	cfg2.OpenAICompatibility[0].Models = []config.OpenAICompatibilityModel{{Name: "another-model"}}
+	r.manager.SetConfig(cfg2)
+	if _, err := r.bridge(restore, stored.Scope).vision(t.Context(), visionSample(), "describe"); err == nil || calls != 2 {
+		t.Fatal("stale registration sent an image")
+	}
+}
+
+func TestVisionFailureCategories(t *testing.T) {
+	if got := visionRequestFailure(fmt.Errorf("redacted: %w", errDestination)); got != visionFailure("vision_destination") {
+		t.Fatal(got)
+	}
+	for code, want := range map[int]string{401: "vision_auth", 403: "vision_auth", 404: "vision_not_found", 429: "vision_rate_limit", 504: "vision_timeout", 502: "vision_upstream", 400: "vision_rejected"} {
+		if got := visionHTTPFailure(code); got != visionFailure(want) {
+			t.Fatal(got)
+		}
+	}
+	for _, item := range []struct {
+		modalities []string
+		allowed    bool
+	}{{nil, true}, {[]string{"text"}, false}, {[]string{"text", "image"}, true}} {
+		if got := visionImageModel(&registry.ModelInfo{ID: "vision-fixture", SupportedInputModalities: item.modalities}, false); got != item.allowed {
+			t.Fatal("unexpected modality filter")
+		}
+	}
+	if visionImageModel(&registry.ModelInfo{ID: "draw", Type: registry.OpenAIImageModelType}, false) {
+		t.Fatal("image generation endpoint allowed")
+	}
+}
+
+func TestPrivateVisionProxyAndUndeclaredModel(t *testing.T) {
+	r := visionFixture(t)
+	const model = "unverified-model"
+	const source = "channel:example"
+	channel := util.OpenAICompatibleProviderKey("example")
+	seen := make(chan string, 8)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodConnect || req.Header.Get("Authorization") != "" {
+			t.Error("unexpected proxy request")
+		}
+		seen <- req.Host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	cfg := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{{
+		Name: "example", BaseURL: visionFixtureURL, APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: visionFixtureKey, ProxyURL: proxy.URL}, {APIKey: "missing-proxy-fixture"}},
+		Models: []config.OpenAICompatibilityModel{{Name: model}, {Name: "text-only", InputModalities: []string{"text"}}},
+	}}}
+	r.manager.SetConfig(cfg)
+	r.manager.RegisterExecutor(runtimeexecutor.NewOpenAICompatExecutor(channel, cfg))
+	a := &auth.Auth{ID: "vision-proxy-fixture", Provider: channel, ProxyURL: proxy.URL, Attributes: map[string]string{
+		"compat_name": "example", "provider_key": channel, "api_key": visionFixtureKey, "base_url": visionFixtureURL,
+	}}
+	reg := registry.GetGlobalRegistry()
+	reg.RegisterClient(a.ID, channel, []*registry.ModelInfo{{ID: model}, {ID: "text-only", SupportedInputModalities: []string{"text"}}})
+	t.Cleanup(func() { reg.UnregisterClient(a.ID) })
+	if _, err := r.manager.Register(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	// A higher-priority credential with no proxy must not shadow the usable one.
+	bad := a.Clone()
+	bad.ID = "vision-without-proxy"
+	bad.ProxyURL = ""
+	bad.Attributes["api_key"] = "missing-proxy-fixture"
+	bad.Attributes["priority"] = "100"
+	reg.RegisterClient(bad.ID, channel, []*registry.ModelInfo{{ID: model}})
+	t.Cleanup(func() { reg.UnregisterClient(bad.ID) })
+	if _, err := r.manager.Register(t.Context(), bad); err != nil {
+		t.Fatal(err)
+	}
+	current := visionManagement(t, r, nil, 200)
+	src := current.Get(`vision_sources.#(id=="channel:example")`)
+	if src.Get("manual_model").Bool() || src.Get("models.#").Int() != 1 || src.Get("unverified_models.0").String() != model {
+		t.Fatal("missing model capability status")
+	}
+	fields := gin.H{"vision_source": source, "vision_model": "text-only", "vision_mode": "auto"}
+	p := gin.H{"revision": current.Get("revision").String(), "id": legacyID, "action": "test_vision", "settings": fields}
+	visionManagement(t, r, p, 400)
+	fields["vision_model"] = "not-listed"
+	visionManagement(t, r, p, 400)
+	if len(seen) != 0 {
+		t.Fatal("unknown or text-only model reached proxy")
+	}
+	fields["vision_model"] = model
+	res := visionManagement(t, r, p, 502)
+	if res.Get("error").String() != "vision_connection" || len(seen) != 1 || <-seen != "vision.example.org:443" {
+		t.Fatalf("expected one channel proxy connection, got %s", res.Raw)
 	}
 }

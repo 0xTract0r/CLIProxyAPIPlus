@@ -18,10 +18,13 @@ const (
 )
 
 type visionSource struct {
-	ID     string   `json:"id"`
-	Label  string   `json:"label"`
-	Models []string `json:"models"`
-	target string
+	ID            string   `json:"id"`
+	Label         string   `json:"label"`
+	Models        []string `json:"models"`
+	EgressMissing bool     `json:"egress_missing,omitempty"`
+	ManualModel   bool     `json:"manual_model,omitempty"`
+	Unverified    []string `json:"unverified_models,omitempty"`
+	target        string
 }
 
 func (s *routeFields) visionDefaults() {
@@ -90,9 +93,12 @@ func visionImageModel(m *registry.ModelInfo, native bool) bool {
 	if len(m.SupportedInputModalities) != 0 {
 		return slices.ContainsFunc(m.SupportedInputModalities, func(v string) bool { return strings.EqualFold(v, "image") })
 	}
-	// The native Claude catalog predates the modalities field. Do not infer
-	// capabilities for aliases or similarly named compatibility providers.
-	return native && slices.ContainsFunc(registry.GetClaudeModels(), func(model *registry.ModelInfo) bool {
+	// Compatibility models frequently omit input modalities. The editor
+	// labels these as unverified. Native Claude still needs a known ID.
+	if !native {
+		return true
+	}
+	return slices.ContainsFunc(registry.GetClaudeModels(), func(model *registry.ModelInfo) bool {
 		return model != nil && model.ID == m.ID && (strings.HasPrefix(m.ID, "claude-haiku-") || strings.HasPrefix(m.ID, "claude-sonnet-") || strings.HasPrefix(m.ID, "claude-opus-"))
 	})
 }
@@ -125,24 +131,42 @@ func (r *Route) visionSources() []visionSource {
 		if id == "" {
 			continue
 		}
+		manual := false
+		if id != claudeVision {
+			var enabled bool
+			manual, enabled = r.manager.PrivateVisionChannel(a)
+			if !enabled {
+				continue
+			}
+		}
 		src := channels[id]
 		if src == nil {
-			src = &visionSource{ID: id, Label: strings.TrimPrefix(id, channelPrefix), target: target}
+			src = &visionSource{ID: id, Label: strings.TrimPrefix(id, channelPrefix), Models: []string{}, EgressMissing: true, ManualModel: manual, target: target}
 			channels[id] = src
 		}
 		if target != src.target {
 			src.target = ""
 			continue
 		}
+		if id != claudeVision && !r.manager.PrivateVisionEgressMissing(a) {
+			src.EgressMissing = false
+		}
+		if manual {
+			continue
+		}
 		for _, model := range registry.GetGlobalRegistry().GetModelsForClient(a.ID) {
 			if visionImageModel(model, id == claudeVision) && !slices.Contains(src.Models, model.ID) {
 				src.Models = append(src.Models, model.ID)
+				if id != claudeVision && len(model.SupportedInputModalities) == 0 {
+					src.Unverified = append(src.Unverified, model.ID)
+				}
 			}
 		}
 	}
 	slices.Sort(sources[1].Models)
 	for _, src := range channels {
-		if src.target != "" && len(src.Models) > 0 {
+		if src.target != "" && (src.ManualModel || len(src.Models) > 0) {
+			slices.Sort(src.Unverified)
 			slices.Sort(src.Models)
 			sources = append(sources, *src)
 		}
@@ -200,7 +224,7 @@ func (r *Route) prepareVision(f *routeFile, item *routeRecord, p routeChange) er
 		} else if p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision || strings.HasPrefix(s.VisionSource, channelPrefix) {
 			found := false
 			for _, src := range r.visionSources() {
-				if src.ID == s.VisionSource && slices.Contains(src.Models, s.Vision) {
+				if src.ID == s.VisionSource && (src.ManualModel || slices.Contains(src.Models, s.Vision)) {
 					// 已绑定的同名渠道迁址后，试用与保存都要求先解除原绑定。
 					if sameTarget && item.VisionTarget != "" && src.target != item.VisionTarget {
 						return errSettings
