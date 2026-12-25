@@ -180,6 +180,9 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	if compact && b.enhanced() && b.mode == recentMode {
 		notes = recentNotes(body)
 		hint := "Return only the continuation summary. Reconcile earlier open user requests item by item using later evidence. A worker report still awaits delivery until answered. In Next include only unresolved user requests, excluding completed, cancelled and superseded work."
+		if b.backup == nil && b.historyLimit > 0 {
+			hint += " The next assistant may have only this summary. Preserve each outstanding deliverable, the latest explicit correction, and the last verified state with its non-secret receipt. Repeated polling is not evidence of completion. Record what must be checked before any retry; never infer permission from history."
+		}
 		if len(refs) > 0 {
 			hint += taskPrompt + strings.Join(refs, ", ")
 		}
@@ -196,6 +199,9 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	// input validation. Check the final projection as well.
 	if b.desktop1214() && hasImageData(string(body)) {
 		return errPicture
+	}
+	if history.primary != nil && (compact || history.previous != "") {
+		body = foldRepeatedResults(body, compact)
 	}
 	plan := chatPlan{root: root, compact: compact, stream: stream, body: body, source: source, tail: tail, history: history, refs: refs, notes: notes}
 	err = b.sendAttempt(c, plan)

@@ -79,18 +79,34 @@ func TestRecentHistoryReplay(t *testing.T) {
 		if request(t, b, raw, "owner", historySession, false, false).Code != 200 || !seen {
 			t.Fatal("replay")
 		}
-		for _, sid := range []string{"", "opaque", "00000000-0000-4000-9000-000000000042", historySession} {
+		for _, sid := range []string{"", "opaque", "00000000-0000-4000-9000-000000000042"} {
 			x := historyFixture(t, store, func(data []byte) {
 				if strings.Contains(string(data), "EXACT") || !strings.Contains(string(data), "CEDAR") {
 					t.Fatal("session leak or summary missing")
 				}
 			})
-			if sid == historySession {
-				x.history = new(historyStore)
-			}
 			if request(t, x, raw, "owner", sid, false, false).Code != 200 {
 				t.Fatal("fallback")
 			}
+		}
+		cold := historyFixture(t, new(historyStore), func(data []byte) {
+			if !strings.Contains(string(data), "EXACT-B") || !strings.Contains(string(data), "CEDAR") {
+				t.Fatal("cold continuation missing")
+			}
+		})
+		if request(t, cold, raw, "owner", historySession, false, false).Code != 200 {
+			t.Fatal("cold replay")
+		}
+		// A v1 item without a companion still degrades to a usable summary.
+		legacy := gjson.Get(prior, "encrypted_content").String()
+		oldRaw := strings.Replace(raw, prior, `{"type":"compaction","encrypted_content":"`+legacy+`"}`, 1)
+		old := historyFixture(t, new(historyStore), func(data []byte) {
+			if strings.Contains(string(data), "EXACT") || !strings.Contains(string(data), "CEDAR") {
+				t.Fatal("v1 fallback")
+			}
+		})
+		if request(t, old, oldRaw, "owner", historySession, false, false).Code != 200 {
+			t.Fatal("v1 replay")
 		}
 		prior = checkpoint(t, historyFixture(t, store, func(body []byte) {
 			if strings.Contains(string(body), "EXACT") {

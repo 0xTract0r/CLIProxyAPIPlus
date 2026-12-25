@@ -450,6 +450,8 @@ cc-private	vision-test-destination	pattern	r\.testVision\(c, change\)	internal/c
 cc-private	vision-claude-guard	pattern	privateVision && !privateVisionAllowed\(	internal/runtime/executor/claude_executor_execute.go
 cc-private	vision-channel-guard	pattern	privateVision && !privateVisionAllowed\(	internal/runtime/executor/openai_compat_executor.go
 cc-private	manual-backup	pattern	b\.checkBackupBody\(body\)	internal/ccbridge/chat.go
+cc-private	recent-checkpoint	pattern	history\.carryID\(aead, summary, tail\)	internal/ccbridge/compact.go
+cc-private	cold-replay	pattern	prior = h\.loadHistory\(\)	internal/ccbridge/history.go
 cc-private	upload-idle	pattern	tr\.DialContext = guardUpload\(tr\.DialContext, uploadIdleLimit\)	internal/ccbridge/provider.go
 cc-private	isolated-uploads	pattern	b\.client\.Transport = desktopTransport	internal/ccbridge/bridge.go
 cc-private	timing-get	pattern	r\.recentTimings\(f\)	internal/ccbridge/routes.go
