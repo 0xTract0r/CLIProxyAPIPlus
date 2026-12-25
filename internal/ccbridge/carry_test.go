@@ -144,3 +144,26 @@ func TestDesktopToolReasoningProjection(t *testing.T) {
 		t.Fatal("missing tool projection")
 	}
 }
+
+func TestDesktopCarryEmbeddedPrompt(t *testing.T) {
+	const prompt = "MY-PRIVATE-NOTE"
+	const user = `{"role":"user","content":"MY-PRIVATE-NOTE"}`
+	const leaked = `{"role":"assistant","content":"Rephrasing MY-PRIVATE-NOTE now."},{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"print MY-PRIVATE-NOTE\"}"},{"type":"function_call_output","call_id":"c1","output":"first must drop"},{"type":"function_call","call_id":"c2","name":"read","arguments":"{}"},{"type":"function_call_output","call_id":"c2","output":"Process exited with code 0\nOutput:\nMY-PRIVATE-NOTE\n"},{"type":"function_call","call_id":"c3","name":"read","arguments":"{\"cmd\":\"MY-PRIVATE-\\u004eOTE\"}"},{"type":"function_call_output","call_id":"c3","output":"escaped must drop"},{"role":"assistant","content":"retained-P479"}`
+	for _, again := range []bool{false, true} {
+		start := user
+		if again {
+			start += "," + checkpoint(t, historyFixture(t, new(historyStore), nil), historySession, user+`,{"role":"assistant","content":"before"}`) + `,{"role":"user","content":"Another question"}`
+		}
+		cp := checkpoint(t, historyFixture(t, new(historyStore), nil), historySession, start+","+leaked)
+		seen := false
+		next := historyFixture(t, new(historyStore), func(body []byte) {
+			seen = true
+			if strings.Contains(string(body), prompt) || strings.Contains(string(body), "must drop") || !strings.Contains(string(body), "retained-P479") {
+				t.Fatalf("embedded prompt retained or useful group missing, repeat=%v", again)
+			}
+		})
+		if w := request(t, next, `{"model":"`+Alias+`","input":[`+cp+`,{"role":"user","content":"resume"}]}`, "owner", historySession, false, false); w.Code != 200 || !seen {
+			t.Fatal("missing replay")
+		}
+	}
+}

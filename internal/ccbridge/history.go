@@ -198,9 +198,6 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 	}
 	// Remember only a digest of user text already kept by Desktop.
 	var anchor [32]byte
-	// Do not retain a verbatim echo of a user's whole text in a tool or reply.
-	// Check canonical JSON string values without storing the messages.
-	userText := make(map[[32]byte]bool)
 	type origin struct {
 		digest  [32]byte
 		ordinal int
@@ -210,12 +207,6 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 	for i, m := range ms {
 		if m.Get("role").String() == "user" {
 			anchor = historyAnchor(m)
-			userText[anchor] = true
-			for _, part := range m.Get("content").Array() {
-				if text := part.Get("text").String(); text != "" {
-					userText[sha256.Sum256([]byte(text))] = true
-				}
-			}
 			occurrences[anchor]++
 		}
 		if m.Get("role").String() == "assistant" {
@@ -236,9 +227,6 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 		}
 		calls := m.Get("tool_calls").Array()
 		if len(calls) != end-i || len(calls) > 128 {
-			continue
-		}
-		if userText[historyAnchor(m)] {
 			continue
 		}
 		if len(calls) == 0 && strings.TrimSpace(m.Get("content").String()) == "" {
@@ -276,7 +264,7 @@ func selectHistory(ms []gjson.Result, prior []historyGroup, budget int, routeKey
 		var batch strings.Builder
 		batch.WriteString(raw)
 		for j := i + 1; j <= end; j++ {
-			if userText[historyAnchor(ms[j])] || !safeHistoryText(ms[j].Get("content").String(), routeKey, callerKey) {
+			if !safeHistoryText(ms[j].Get("content").String(), routeKey, callerKey) {
 				safe = false
 				break
 			}
@@ -342,7 +330,11 @@ func (h historyRequest) prepare(body []byte, compact bool, routeKey, callerKey s
 		if boundary+1 >= len(ms) {
 			return body, nil
 		}
-		return body, selectHistory(ms[boundary+1:len(ms)-1], prior, h.budget, routeKey, callerKey)
+		selected := selectHistory(ms[boundary+1:len(ms)-1], prior, h.budget, routeKey, callerKey)
+		if h.primary != nil {
+			selected = omitPromptEchoes(ms[:len(ms)-1], selected)
+		}
+		return body, selected
 	}
 	if len(prior) == 0 {
 		return body, nil
