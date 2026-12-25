@@ -135,7 +135,7 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 			Metadata: map[string]any{executor.CallerScopeMetadataKey: b.scope, executor.RequestedModelMetadataKey: model},
 		})
 		if err != nil {
-			return "", errVision
+			return "", visionRequestFailure(err)
 		}
 		root := gjson.ParseBytes(out.Payload)
 		if root.Get("status").String() != "completed" || root.Get("error").IsObject() {
