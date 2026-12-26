@@ -10,7 +10,7 @@ import (
 // Only inspect closed resource tags printed in a tool result. Capture the
 // original byte range; parsing and reserializing HTML would alter the report.
 var (
-	resourceTag   = regexp.MustCompile(`(?i)<(link|meta|video|image)\s(?:[^"'<>]|"[^"]*"|'[^']*')*>`)
+	resourceTag   = regexp.MustCompile(`(?i)<(link|meta|video|image|img|source)\s(?:[^"'<>]|"[^"]*"|'[^']*')*>`)
 	resourceAttr  = regexp.MustCompile(`^\s+([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=]+)))?`)
 	markdownImage = regexp.MustCompile(`(?i)!\[[^\[\]\r\n]*\]\((data:image/[^\s\\"'()]+)\)`)
 )
@@ -21,8 +21,11 @@ func omitWebResource(tag string) string {
 	}
 	name := strings.ToLower(tag[1:strings.IndexAny(tag, " \n\t\r\f")])
 	attrs := map[string]string{}
-	start, end := -1, -1
-	resourceKey := ""
+	type edit struct {
+		start, end int
+		key, value string
+	}
+	var edits []edit
 	for i := 1 + len(name); i < len(tag); {
 		loc := resourceAttr.FindStringSubmatchIndex(tag[i:])
 		if loc == nil {
@@ -43,11 +46,20 @@ func omitWebResource(tag string) string {
 			lo, hi := i+loc[j], i+loc[j+1]
 			value := tag[lo:hi]
 			if imageScheme.MatchString(value) {
-				if j == 8 || start >= 0 || !completeWebImage(value) {
+				if j == 8 {
 					return tag
 				}
-				start, end = lo, hi
-				resourceKey = key
+				replacement := "[embedded image omitted]"
+				if key == "srcset" || key == "imagesrcset" {
+					var valid bool
+					replacement, valid = omitCandidates(value)
+					if !valid {
+						return tag
+					}
+				} else if !completeWebImage(value) {
+					return tag
+				}
+				edits = append(edits, edit{lo, hi, key, replacement})
 			} else if len(value) <= 128 {
 				attrs[key] = strings.ToLower(strings.TrimSpace(value))
 			}
@@ -55,17 +67,36 @@ func omitWebResource(tag string) string {
 		}
 		i += loc[1]
 	}
-	if start < 0 {
+	if len(edits) == 0 {
 		return tag
 	}
+	var out strings.Builder
+	pos := 0
+	for _, e := range edits {
+		if !webImageAttribute(name, e.key, attrs) {
+			return tag
+		}
+		out.WriteString(tag[pos:e.start])
+		out.WriteString(e.value)
+		pos = e.end
+	}
+	out.WriteString(tag[pos:])
+	return out.String()
+}
+
+func webImageAttribute(name, resourceKey string, attrs map[string]string) bool {
 	var ok bool
 	switch name {
+	case "img":
+		ok = resourceKey == "src" || resourceKey == "srcset"
+	case "source":
+		ok = resourceKey == "srcset"
 	case "link":
 		switch strings.Join(strings.Fields(attrs["rel"]), " ") {
 		case "icon", "shortcut icon", "apple-touch-icon", "apple-touch-icon-precomposed", "mask-icon":
 			ok = resourceKey == "href"
 		case "preload":
-			ok = resourceKey == "href" && attrs["as"] == "image"
+			ok = (resourceKey == "href" || resourceKey == "imagesrcset") && attrs["as"] == "image"
 		}
 	case "meta":
 		prop := attrs["property"]
@@ -81,10 +112,7 @@ func omitWebResource(tag string) string {
 	case "image":
 		ok = resourceKey == "href" || resourceKey == "xlink:href"
 	}
-	if !ok {
-		return tag
-	}
-	return tag[:start] + "[embedded image omitted]" + tag[end:]
+	return ok
 }
 
 // Before decoding a serialized media block, reject duplicate fields instead
