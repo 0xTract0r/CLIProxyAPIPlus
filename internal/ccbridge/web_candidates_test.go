@@ -106,3 +106,39 @@ func TestDesktopWebCandidateBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopCandidatePayloadBoundaries(t *testing.T) {
+	const nested = "data:image/svg+xml,%3Csvg%3E%3Csvg%3E%3C/svg%3E,%3Ctext%3EHIDDEN%3C/text%3E%3C/svg%3E"
+	const broken = "data:image/svg+xml,%3Csvg%3E%3Csvg%3E%3C/svg%3E"
+	got, ok := omitCandidates(nested + " 2x")
+	if !ok || got != "[embedded image omitted] 2x" {
+		t.Error("nested comma split the URL")
+	}
+	_, s, _ := strings.Cut(pngFixture(t, 10), ",")
+	raw, _ := base64.StdEncoding.DecodeString(s)
+	damaged := append([]byte(nil), raw...)
+	damaged[len(damaged)-18] ^= 1
+	truncated := "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw[:len(raw)-15])
+	corrupt := "data:image/png;base64," + base64.StdEncoding.EncodeToString(damaged)
+	icon := testWebIcon(t)
+	icon[len(icon)-18] ^= 1
+	if completeIcon(base64.StdEncoding.EncodeToString(icon)) {
+		t.Error("corrupt ICO PNG accepted")
+	}
+	for _, value := range []string{truncated, corrupt, broken, nested + " 2x,"} {
+		b := desktopFixture(t, func([]byte) string { t.Error("invalid or ambiguous resource forwarded"); return reply })
+		tag := `<source srcset="` + value + ` 2x">`
+		if w := request(t, b, compatInput(webResult("function_call", tag)), "owner", historySession, false, false); w.Code != 400 {
+			t.Error("invalid resource accepted")
+		}
+	}
+	b := desktopFixture(t, func(body []byte) string {
+		if strings.Contains(string(body), "HIDDEN") || !strings.Contains(string(body), "[embedded image omitted] 2x") {
+			t.Error("partial payload escaped")
+		}
+		return reply
+	})
+	if w := request(t, b, compatInput(webResult("function_call", `<img srcset="`+nested+` 2x">`)), "owner", historySession, false, false); w.Code != 200 {
+		t.Fatal("valid nested SVG rejected")
+	}
+}

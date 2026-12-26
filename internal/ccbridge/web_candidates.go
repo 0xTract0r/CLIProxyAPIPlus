@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"hash/crc32"
 	"image/png"
 	"regexp"
 	"strings"
@@ -41,7 +42,7 @@ func completeIcon(payload string) bool {
 		entry := raw[offset : offset+n]
 		if bytes.HasPrefix(entry, []byte("\x89PNG\r\n\x1a\n")) {
 			cfg, err := png.DecodeConfig(bytes.NewReader(entry))
-			if err != nil || cfg.Width != w || cfg.Height != h || !bytes.HasSuffix(entry, []byte("\x00\x00\x00\x00IEND\xae\x42\x60\x82")) {
+			if err != nil || cfg.Width != w || cfg.Height != h || !completePNGChunks(entry) {
 				return false
 			}
 		} else {
@@ -56,10 +57,10 @@ func completeIcon(payload string) bool {
 	return offset == len(raw)
 }
 
-// Deliberately narrow srcset grammar. A data URL's first comma belongs
-// to the URL, never to the surrounding list. Keep external candidates and
+// Deliberately narrow srcset grammar. Read the entire non-space URL token.
+// A literal comma can occur anywhere inside an SVG, even after a nested tag. Keep external candidates and
 // descriptors byte-for-byte. Ambiguous lists still hit the media guard.
-var candidate = regexp.MustCompile(`(?i)^\s*(data:image/[^,\s]+,[^,\s]+|[^,\s]+)(?:\s+([1-9][0-9]*w|(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)x))?\s*(,|$)`)
+var candidate = regexp.MustCompile(`(?i)^\s*([^\s]+)(?:\s+([1-9][0-9]*w|(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)x))?\s*(,|$)`)
 
 func omitCandidates(value string) (string, bool) {
 	var out strings.Builder
@@ -71,6 +72,9 @@ func omitCandidates(value string) (string, bool) {
 			return "", false
 		}
 		src := value[loc[2]:loc[3]]
+		if strings.HasSuffix(src, ",") || (count > 0 || loc[6] != loc[7]) && loc[4] < 0 {
+			return "", false
+		}
 		desc := "1x"
 		if loc[4] >= 0 {
 			desc = strings.ToLower(value[loc[4]:loc[5]])
@@ -106,4 +110,27 @@ func omitCandidates(value string) (string, bool) {
 		value = value[loc[1]:]
 	}
 	return "", false
+}
+
+// Check chunk bounds and checksums without inflating untrusted pixel data.
+// Callers have already checked the signature and dimensions with DecodeConfig.
+func completePNGChunks(data []byte) bool {
+	if len(data) < 8 {
+		return false
+	}
+	hasData := false
+	for data = data[8:]; len(data) >= 12; {
+		n := int(binary.BigEndian.Uint32(data[:4]))
+		if n < 0 || n > len(data)-12 || crc32.ChecksumIEEE(data[4:8+n]) != binary.BigEndian.Uint32(data[8+n:12+n]) {
+			return false
+		}
+		switch string(data[4:8]) {
+		case "IDAT":
+			hasData = hasData || n > 0
+		case "IEND":
+			return hasData && n == 0 && len(data) == 12
+		}
+		data = data[n+12:]
+	}
+	return false
 }
