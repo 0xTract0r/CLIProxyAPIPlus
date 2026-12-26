@@ -211,22 +211,30 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	if (err != errRetryReply && err != errEmptyReply) || c.Writer.Written() || c.Request.Context().Err() != nil {
 		return err
 	}
-	plan.body, err = correctedRequest(body)
+	cause := errInvalidReply
+	if err == errEmptyReply {
+		cause = errEmptyReply
+		plan.previousCommands = previousCommands(body)
+		plan.body, err = sjson.SetBytes(body, "messages.-1", gin.H{"role": "system", "content": emptyContinuation})
+	} else {
+		plan.body, err = correctedRequest(body)
+	}
 	if err != nil || len(plan.body) > maxBody {
-		return errInvalidReply
+		return cause
 	}
 	return b.sendAttempt(c, plan)
 }
 
 type chatPlan struct {
-	cursor          *replyCursor
-	root            map[string]any
-	compact, stream bool
-	body, source    []byte
-	tail            []historyGroup
-	history         historyRequest
-	refs            []string
-	notes           string
+	previousCommands map[commandKey]bool
+	cursor           *replyCursor
+	root             map[string]any
+	compact, stream  bool
+	body, source     []byte
+	tail             []historyGroup
+	history          historyRequest
+	refs             []string
+	notes            string
 }
 
 func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
@@ -314,7 +322,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		}
 		var guard *replyGuard
 		if b.desktop1214() {
-			guard = &replyGuard{cursor: plan.cursor, scan: replyScan{strict: primary}}
+			guard = &replyGuard{previousCommands: plan.previousCommands, cursor: plan.cursor, scan: replyScan{strict: primary}}
 		}
 		return streamChat(ctx, &timedStream{ResponseWriter: c.Writer, timing: b.timing}, source, reader, &record, guard)
 	}
@@ -331,7 +339,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		return errLimit
 	}
 	if b.desktop1214() {
-		guard := replyGuard{scan: replyScan{strict: primary}}
+		guard := replyGuard{previousCommands: plan.previousCommands, scan: replyScan{strict: primary}}
 		guard.observe(raw, "message")
 		if gjson.GetBytes(raw, "error").IsObject() {
 			return errUpstream
