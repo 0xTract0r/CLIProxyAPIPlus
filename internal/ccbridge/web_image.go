@@ -23,7 +23,7 @@ func cleanWebImageURLs(text string) string {
 		return text
 	}
 	text = resourceTag.ReplaceAllStringFunc(text, omitWebResource)
-	for _, pattern := range []*regexp.Regexp{cssImage, htmlImage, markdownImage} {
+	for _, pattern := range []*regexp.Regexp{cssImage, htmlImage, markdownImage, markdownReference} {
 		var out strings.Builder
 		rest := text
 		for {
@@ -70,6 +70,8 @@ func completeWebImage(data string) bool {
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(payload)
 		return err == nil && len(raw) <= maxPictureBytes && svgEnvelope(string(raw))
+	case "data:image/gif;base64":
+		return completeGIF(payload)
 	case "data:image/vnd.microsoft.icon;base64", "data:image/x-icon;base64":
 		return completeIcon(payload)
 	case "data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64":
@@ -97,7 +99,7 @@ func completeWebImage(data string) bool {
 // Require a single balanced SVG document. Never render or resolve SVG.
 func svgEnvelope(s string) bool {
 	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "<svg") || len(s) <= 4 || !strings.ContainsRune(" \t\r\n>/", rune(s[4])) {
+	if !strings.HasPrefix(s, "<?xml ") && !strings.HasPrefix(s, "<svg") {
 		return false
 	}
 	d := xml.NewDecoder(strings.NewReader(s))
@@ -107,8 +109,19 @@ func svgEnvelope(s string) bool {
 		if err != nil {
 			return false
 		}
-		switch tok.(type) {
+		switch v := tok.(type) {
+		case xml.ProcInst:
+			if depth != 0 || v.Target != "xml" || !strings.HasPrefix(s, "<?xml ") || d.InputOffset() != int64(strings.Index(s, "?>")+2) {
+				return false
+			}
+		case xml.CharData:
+			if depth == 0 && strings.TrimSpace(string(v)) != "" {
+				return false
+			}
 		case xml.StartElement:
+			if depth == 0 && (v.Name.Local != "svg" || v.Name.Space != "" && v.Name.Space != "http://www.w3.org/2000/svg") {
+				return false
+			}
 			depth++
 			if depth > 256 {
 				return false
@@ -118,7 +131,7 @@ func svgEnvelope(s string) bool {
 			if depth == 0 {
 				return d.InputOffset() == int64(len(s))
 			}
-		case xml.Directive, xml.ProcInst:
+		case xml.Directive:
 			return false
 		}
 	}

@@ -10,9 +10,10 @@ import (
 // Only inspect closed resource tags printed in a tool result. Capture the
 // original byte range; parsing and reserializing HTML would alter the report.
 var (
-	resourceTag   = regexp.MustCompile(`(?i)<(link|meta|video|image|img|source)\s(?:[^"'<>]|"[^"]*"|'[^']*')*>`)
-	resourceAttr  = regexp.MustCompile(`^\s+([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=]+)))?`)
-	markdownImage = regexp.MustCompile(`(?i)!\[[^\[\]\r\n]*\]\((data:image/[^\s\\"'()]+)\)`)
+	resourceTag       = regexp.MustCompile(`(?i)<(link|meta|video|image|img|source)\s(?:[^"'<>]|"[^"]*"|'[^']*')*>`)
+	resourceAttr      = regexp.MustCompile(`^\s+([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?`)
+	markdownImage     = regexp.MustCompile(`(?i)!\[[^\[\]\r\n]*\]\((data:image/[^\s\\"'()]+)(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\)`)
+	markdownReference = regexp.MustCompile(`(?im)^[ \t]{0,3}\[[^\[\]\r\n]+\]:[ \t]+(data:image/[^\s\"'()]+)[ \t]*\r?$`)
 )
 
 func omitWebResource(tag string) string {
@@ -46,7 +47,7 @@ func omitWebResource(tag string) string {
 			lo, hi := i+loc[j], i+loc[j+1]
 			value := tag[lo:hi]
 			if imageScheme.MatchString(value) {
-				if j == 8 {
+				if j == 8 && (key != "src" || name != "img") {
 					return tag
 				}
 				replacement := "[embedded image omitted]"

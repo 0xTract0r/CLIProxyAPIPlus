@@ -94,7 +94,7 @@ func TestDesktopClippedPageReject(t *testing.T) {
 
 func TestDesktopCutClosedAndCompacted(t *testing.T) {
 	text := shellLog + `before <img alt="size" src="data:image/jpeg;base64,/9j/HELLO` + clipMarker + `ABCD" width="19"> after`
-	if got := cleanDesktopCut(text); got != shellLog+"before [truncated embedded image omitted] after" {
+	if got := cleanDesktopCut(text); got != shellLog+`before <img alt="size" src="[truncated embedded image omitted]" width="19"> after` {
 		t.Fatal("closed src regression")
 	}
 	n := 0

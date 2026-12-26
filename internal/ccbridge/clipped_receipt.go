@@ -1,34 +1,57 @@
 package ccbridge
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 )
 
-// A terminal can cut through both the base64 value and the closing HTML
-// tag. Treat the header as a format check only, never as proof of origin.
-// A closed tag must have real attributes on each side of src.
-// In particular a JSON comma cannot begin another HTML attribute.
+// The shell header is a format check only. Match the data URL at a
+// resource position, never an arbitrary src-like attribute or bare blob.
 const receiptAttr = `(?:\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<> =]+))?)`
+const cutCount = `(?:[1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+)`
 
 var (
+	clippedValue       = regexp.MustCompile(`(?i)` + clippedImageURL)
 	closedReceiptImage = regexp.MustCompile(`(?i)<img` + receiptAttr + `*?\s+src\s*=\s*(?:"` + clippedImageURL + `"|'` + clippedImageURL + `')` + receiptAttr + `*\s*/?>`)
-	shellHeader        = regexp.MustCompile(`^Chunk ID: [0-9a-fA-F]{1,32}\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code [0-9]+\nOriginal token count: [1-9][0-9]*\nOutput:\n`)
-	cutSrc             = regexp.MustCompile(`(?i:<img\s+src\s*=\s*")data:image/(?:jpe?g;base64,/9j/|png;base64,iVBORw0KGgo|webp;base64,UklGR)[A-Za-z0-9+/]{128,}…[1-9][0-9]* tokens truncated…[A-Za-z0-9+/]+={0,2}","`)
+	shellHeader        = regexp.MustCompile(`^Chunk ID: [0-9a-fA-F]{1,32}\r?\nWall time: [0-9]+(?:\.[0-9]+)? seconds\r?\nProcess exited with code [0-9]+\r?\nOriginal token count: [1-9][0-9]*\r?\nOutput:\r?\n`)
+	cutSrc             = regexp.MustCompile(`(?i:<img` + receiptAttr + `*?\s+src\s*=\s*["']|(?:^|[^a-z0-9_-])url\(\s*["']?|!\[[^\[\]\r\n]*\]\()((?i:data:image/)(?:jpe?g;base64,/9j/|png;base64,iVBORw0KGgo|webp;base64,UklGR)[A-Za-z0-9+/]{128,}…` + cutCount + ` tokens truncated…)`)
+	cutTail            = regexp.MustCompile(`^[a-zA-Z0-9+/]+={0,2}`)
+	proseResume        = regexp.MustCompile(`^[a-z]{0,24}\.?[ \t]+[[:alpha:]]+[ .,!?:;\t]+[[:alpha:]]`)
+	cutBoundary        = regexp.MustCompile(`^(?:["'](?:[ \t]*(?:[,\]}]|\)|\r?\n)|$)|</?[a-zA-Z]|\)|\])`)
 )
 
-// Accept a single complete cut marker and a narrowly delimited resumption
-// in a quoted data list. Remove both adjacent fragments; leave the next
-// field intact. Do not search forward for '>' in unrelated trailing text.
 func cleanDesktopCut(text string) string {
-	if !strings.Contains(text, " tokens truncated…") {
+	if !strings.Contains(text, " tokens truncated…") || json.Valid([]byte(text)) {
 		return text
 	}
-	if loc := cutSrc.FindStringIndex(text); loc != nil {
-		if shellHeader.MatchString(text) && strings.Count(text, " tokens truncated…") == 1 {
-			return text[:loc[0]] + "[truncated embedded image omitted]" + text[loc[1]-len(`","`):]
-		}
+	const omitted = "[truncated embedded image omitted]"
+	if closedReceiptImage.MatchString(text) {
+		return closedReceiptImage.ReplaceAllStringFunc(text, func(tag string) string {
+			// Never erase neighboring attributes or mask a second payload.
+			if len(clippedValue.FindAllStringIndex(tag, 2)) != 1 {
+				return tag
+			}
+			return clippedValue.ReplaceAllString(tag, omitted)
+		})
+	}
+	if !shellHeader.MatchString(text) || strings.Count(text, " tokens truncated…") != 1 {
 		return text
 	}
-	return closedReceiptImage.ReplaceAllString(text, "[truncated embedded image omitted]")
+	loc := cutSrc.FindStringSubmatchIndex(text)
+	if loc == nil {
+		return text
+	}
+	// Discard only the contiguous possible base64 fragment. Never scan to
+	// a later closing tag: Desktop may already have resumed in unrelated text.
+	tail := text[loc[1]:]
+	n := len(cutTail.FindString(tail))
+	rest := tail[n:]
+	if n == 0 && !strings.HasPrefix(rest, "[") && !strings.HasPrefix(rest, "{") && !strings.HasPrefix(rest, ",") && !strings.HasPrefix(rest, "]") && !proseResume.MatchString(tail) {
+		return text
+	}
+	if n > 0 && !cutBoundary.MatchString(rest) && !proseResume.MatchString(tail) {
+		return text
+	}
+	return text[:loc[2]] + omitted + rest
 }
