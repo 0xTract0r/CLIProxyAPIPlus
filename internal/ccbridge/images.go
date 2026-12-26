@@ -166,7 +166,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	clean := func(text string) (string, bool) {
 		original := text
 		if optimized {
-			text = cleanDesktopCut(cleanWebImageURLs(cleanNetworkImageURLs(text)))
+			text = cleanDesktopText(text)
 		} else {
 			text = cleanToolText(text)
 		}
@@ -255,10 +255,10 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 			batch++
 			toolCount = 0
 		case "message", nil, "":
-			if item["role"] == "assistant" {
-				if optimized && item["phase"] != "commentary" && hasAssistantText(item["content"]) {
+			if item["role"] == "assistant" && (!optimized || item["phase"] != "commentary") {
+				if optimized && hasAssistantText(item["content"]) {
 					answered = len(pics)
-					taskDetailed = false
+					taskDetailed, followup = false, false
 					directCount = 0
 				}
 				batch++
@@ -312,7 +312,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				item["output"] = content
 			}
 			validateBlocks := false
-			if encoded, ok := content.(string); ok && (containsMedia(encoded) || (optimized && imageScheme.MatchString(encoded))) {
+			if encoded, ok := content.(string); ok && (mediaInProjection(encoded, optimized) || optimized && typedToolImage(encoded)) {
 				var decoded any
 				if json.Unmarshal([]byte(encoded), &decoded) != nil || (optimized && !distinctMediaFields(gjson.Parse(encoded), 0)) {
 					return nil, b.rejectInput("tool_encoding", errPicture)
@@ -322,6 +322,14 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				item["output"] = decoded
 			}
 			if obj, ok := content.(map[string]any); ok {
+				if optimized && obj["type"] == nil && obj["exit_code"] != nil && (obj["stdout"] != nil || obj["stderr"] != nil) {
+					raw, err := json.Marshal(obj)
+					if err != nil {
+						return nil, errFormat
+					}
+					item["output"] = cleanDesktopText(string(raw))
+					continue
+				}
 				content = []any{obj}
 				item["output"] = content
 			}
@@ -329,6 +337,8 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				for _, part := range parts {
 					block, _ := part.(map[string]any)
 					switch block["type"] {
+					case "image", "image_url", "input_image":
+						validateBlocks = validateBlocks || optimized
 					case "text", "input_text", "output_text", nil:
 						if text, ok := block["text"].(string); ok {
 							updated, web := clean(text)
@@ -378,13 +388,23 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 		pics[i].archived = i < answered || (optimized && p.tool && p.batch < batch)
 	}
 	if followup && latestGroup >= 0 {
+		last := pics[latestGroup]
+		if optimized && last.tool {
+			// Parallel tools can return separate receipts in either order.
+			for latestGroup > 0 && pics[latestGroup-1].batch == last.batch {
+				latestGroup--
+			}
+		}
 		for i := latestGroup; i < len(pics); i++ {
+			if optimized && last.tool && !pics[i].tool {
+				continue
+			}
 			pics[i].detailed = true
 			pics[i].archived = false
 		}
 	}
 	remaining, err := json.Marshal(root)
-	if err != nil || containsMedia(string(remaining)) || (optimized && hasImageData(string(remaining))) {
+	if err != nil || mediaInProjection(string(remaining), optimized) {
 		return nil, b.rejectInput("residual_media", errPicture)
 	}
 	if agents {

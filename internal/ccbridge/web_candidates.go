@@ -67,12 +67,24 @@ func omitCandidates(value string) (string, bool) {
 	var unit byte
 	seen := make(map[string]bool)
 	for count := 0; count < 64; count++ {
-		loc := candidate.FindStringSubmatchIndex(value)
+		// A data URL can contain commas. Only split off a trailing
+		// separator followed by whitespace, then validate the whole URL.
+		token := strings.TrimLeft(value, " \t\r\n\f")
+		end := strings.IndexAny(token, " \t\r\n\f")
+		input := value
+		if end > 0 && token[end-1] == ',' && imageScheme.MatchString(token[:end]) {
+			input = value[:len(value)-len(token)+end-1]
+		}
+		loc := candidate.FindStringSubmatchIndex(input)
 		if loc == nil {
 			return "", false
 		}
+		if len(input) != len(value) {
+			loc[1]++
+			loc[7]++
+		}
 		src := value[loc[2]:loc[3]]
-		if strings.HasSuffix(src, ",") || (count > 0 || loc[6] != loc[7]) && loc[4] < 0 {
+		if strings.HasSuffix(src, ",") || count > 0 && loc[4] < 0 {
 			return "", false
 		}
 		desc := "1x"
@@ -131,6 +143,62 @@ func completePNGChunks(data []byte) bool {
 			return hasData && n == 0 && len(data) == 12
 		}
 		data = data[n+12:]
+	}
+	return false
+}
+
+// Validate the GIF envelope and complete sub-blocks without registering
+// another upload codec or decompressing untrusted animation frames.
+func completeGIF(payload string) bool {
+	if len(payload) > base64.StdEncoding.EncodedLen(maxPictureBytes) {
+		return false
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(payload)
+	if err != nil || len(data) < 14 || len(data) > maxPictureBytes || (string(data[:6]) != "GIF87a" && string(data[:6]) != "GIF89a") {
+		return false
+	}
+	size := func(raw []byte) int { return int(binary.LittleEndian.Uint16(raw)) }
+	table := func(flags byte) int {
+		if flags&128 == 0 {
+			return 0
+		}
+		return 6 << (flags & 7)
+	}
+	width, height := size(data[6:]), size(data[8:])
+	if width == 0 || height == 0 || width > maxPixels/height {
+		return false
+	}
+	frames := 0
+	for i := 13 + table(data[10]); i < len(data); {
+		switch data[i] {
+		case 0x3b:
+			return frames > 0 && i == len(data)-1
+		case 0x21:
+			i += 2
+		case 0x2c:
+			if i+10 >= len(data) {
+				return false
+			}
+			w, h := size(data[i+5:]), size(data[i+7:])
+			if w == 0 || h == 0 || size(data[i+1:])+w > width || size(data[i+3:])+h > height {
+				return false
+			}
+			i += 10 + table(data[i+9])
+			if i+1 >= len(data) || data[i] < 2 || data[i] > 8 || data[i+1] == 0 {
+				return false
+			}
+			frames++
+			i++
+		default:
+			return false
+		}
+		for i < len(data) {
+			n := int(data[i])
+			i += 1 + n
+			if n == 0 {
+				break
+			}
+		}
 	}
 	return false
 }

@@ -71,10 +71,10 @@ func (b *Bridge) checkBackupBody(body []byte) error {
 	if b.backup == nil {
 		return nil
 	}
-	if err := validateChat(body); err != nil {
+	if err := validateChatFor(body, b.desktop1214()); err != nil {
 		return err
 	}
-	if hasImageData(string(body)) {
+	if !b.desktop1214() && hasImageData(string(body)) {
 		return errPicture
 	}
 	window := textWindow(b.backup.base)

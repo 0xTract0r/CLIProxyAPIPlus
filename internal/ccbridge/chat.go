@@ -84,7 +84,7 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 	} else {
 		source, _ = json.Marshal(responseSource(root))
 	}
-	if err := validateChat(body); err != nil {
+	if err := validateChatFor(body, b.desktop1214()); err != nil {
 		return nil, nil, err
 	}
 	return body, source, nil
@@ -99,7 +99,11 @@ func forcedToolChoice(body []byte) bool {
 }
 
 func validateChat(body []byte) error {
-	if !gjson.ValidBytes(body) || containsMedia(string(body)) {
+	return validateChatFor(body, false)
+}
+
+func validateChatFor(body []byte, desktop bool) error {
+	if !gjson.ValidBytes(body) || mediaInProjection(string(body), desktop) {
 		return errPicture
 	}
 	var pending = map[string]bool{}
@@ -200,7 +204,7 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	}
 	// Restoring recent history and adding vision notes both happen after
 	// input validation. Check the final projection as well.
-	if b.desktop1214() && hasImageData(string(body)) {
+	if b.desktop1214() && desktopMedia(string(body)) {
 		return errPicture
 	}
 	if history.primary != nil && (compact || history.previous != "") {
@@ -382,7 +386,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		refs, notes, history, tail := plan.refs, plan.notes, plan.history, plan.tail
 		content := gjson.GetBytes(raw, "choices.0.message.content")
 		text := strings.TrimSpace(content.String())
-		if content.Type != gjson.String || text == "" || containsMedia(text) {
+		if content.Type != gjson.String || text == "" || mediaInProjection(text, b.desktop1214()) {
 			return errUpstream
 		}
 		tokens := gin.H{"input_tokens": record.Detail.InputTokens, "output_tokens": record.Detail.OutputTokens, "total_tokens": record.Detail.TotalTokens}
