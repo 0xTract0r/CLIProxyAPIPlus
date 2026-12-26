@@ -2,7 +2,6 @@ package management
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,9 +10,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 func TestListAuthFilesFiltersByNameAndAuthIndex(t *testing.T) {
@@ -238,7 +238,7 @@ func TestAuthFileLookupAndEntryBuildConcurrentEnsureIndex(t *testing.T) {
 				if !matchesAuthFileLookup(auth, fileName, "idx-concurrent") {
 					t.Errorf("auth lookup did not match")
 				}
-				entry := h.buildAuthFileEntry(auth)
+				entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 				if entry == nil {
 					t.Errorf("entry is nil")
 					continue
@@ -270,7 +270,7 @@ func TestBuildAuthFileEntryProjectsFarmEnrolled(t *testing.T) {
 		Attributes: map[string]string{"path": filepath.Join(t.TempDir(), "not-enrolled.json")},
 		Metadata:   map[string]any{"type": "claude"},
 	}
-	entry := h.buildAuthFileEntry(notEnrolled)
+	entry := h.buildAuthFileEntry(notEnrolled, authFileQuotaContext{})
 	if entry == nil {
 		t.Fatalf("expected entry, got nil")
 	}
@@ -286,7 +286,7 @@ func TestBuildAuthFileEntryProjectsFarmEnrolled(t *testing.T) {
 		Attributes: map[string]string{"path": filepath.Join(t.TempDir(), "enrolled.json")},
 		Metadata:   map[string]any{"type": "claude", coreauth.FarmEnrolledMetadataKey: true},
 	}
-	entry = h.buildAuthFileEntry(enrolled)
+	entry = h.buildAuthFileEntry(enrolled, authFileQuotaContext{})
 	if entry == nil {
 		t.Fatalf("expected entry, got nil")
 	}

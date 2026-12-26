@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -29,7 +29,9 @@ func (m *Manager) SetHook(hook Hook) {
 		hook = NoopHook{}
 	}
 	m.mu.Lock()
-	m.hook = hook
+	// v8: hook 字段从 Hook 改为 *hookChain（上游新增 observer 订阅链）；SetHook 保持 base 的
+	// 全量替换语义，按 NewManager 同样的构造方式包一层新 chain。
+	m.hook = &hookChain{primary: hook}
 	m.mu.Unlock()
 }
 

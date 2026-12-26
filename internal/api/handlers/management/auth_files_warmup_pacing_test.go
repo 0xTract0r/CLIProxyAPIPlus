@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 func TestAuthFilesWarmupPacingReadOnlyProjection(t *testing.T) {
@@ -84,7 +84,7 @@ func TestAuthFilesWarmupPacingNullableStates(t *testing.T) {
 		cfg := &config.Config{AccountScheduling: config.DefaultAccountSchedulingConfig()}
 		cfg.AccountScheduling.WarmupTrafficPacing.Enabled = enabled
 		h := &Handler{cfg: cfg}
-		view := h.buildAuthFileEntry(a.Clone())["account_scheduling"].(gin.H)
+		view := h.buildAuthFileEntry(a.Clone(), authFileQuotaContext{})["account_scheduling"].(gin.H)
 		encoded, err := json.Marshal(view["warmup_traffic_pacing"])
 		if err != nil {
 			t.Fatal(err)
@@ -110,7 +110,7 @@ func TestAuthFilesWarmupPacingNullableStates(t *testing.T) {
 		}
 	}
 	a.Provider = "codex"
-	if _, ok := (&Handler{}).buildAuthFileEntry(a)["account_scheduling"]; ok {
+	if _, ok := (&Handler{}).buildAuthFileEntry(a, authFileQuotaContext{})["account_scheduling"]; ok {
 		t.Fatal("pacing added a Claude scheduling view to another provider")
 	}
 }

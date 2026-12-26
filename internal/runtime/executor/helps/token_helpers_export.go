@@ -1,6 +1,9 @@
 package helps
 
-import "github.com/tidwall/gjson"
+import (
+	"github.com/MoeForge/moego/ojson"
+	"github.com/tidwall/gjson"
+)
 
 func GetTokenizer(model string) (*TokenizerWrapper, error) {
 	return getTokenizer(model)
@@ -22,6 +25,9 @@ func BuildOpenAIUsageJSON(count int64) []byte {
 	return buildOpenAIUsageJSON(count)
 }
 
+// CollectOpenAIContent bridges the executor's gjson token path to the v8-migrated
+// ojson collector. Re-parsing the raw node (established gjson→ojson bridge pattern
+// used across the codebase) is the same JSON with no behavior change.
 func CollectOpenAIContent(content gjson.Result, segments *[]string) {
-	collectOpenAIContent(content, segments)
+	collectOpenAIContent(ojson.ParseBytes([]byte(content.Raw)), segments)
 }

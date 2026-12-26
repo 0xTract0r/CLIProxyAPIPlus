@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	claudeauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/claude"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -25,6 +25,43 @@ import (
 // reason is specific to the farm supply-atomicity policy rather than the generic
 // serving egress guard, and callers can errors.Is it distinctly.
 var errFarmUnprovisionedRefreshProxyMissing = errors.New("farm account not provisioned and no proxy configured: refusing direct OAuth refresh to prevent IP exposure")
+
+// ShouldPrepareRequestAuth reports whether a real Claude OAuth credential's
+// stored device pool must be pinned to its production device ID before serving.
+//
+// fork(anticorr) farm-device-id parity: production c6c3d3ab1 had no request-time
+// preparation for Claude at all — no GET /api/oauth/profile, no account_uuid /
+// organization / claude_account_profile_checked_at writes. The v8 upstream
+// preparer fetched the profile before the first request (an extra first-party
+// egress production never made) and generated a random device pool. Preparation
+// now only corrects claude_device_ids to [container claude_device_id or salted
+// SyntheticDeviceID] when it differs, so a pool polluted by the earlier random
+// path is rewritten and persisted through the standard prepare merge. It never
+// performs network I/O and never touches account identity fields.
+func (e *ClaudeExecutor) ShouldPrepareRequestAuth(auth *cliproxyauth.Auth) bool {
+	apiKey, _ := claudeCreds(auth)
+	if !isClaudeOAuthToken(apiKey) || auth == nil {
+		return false
+	}
+	return !helps.ClaudeOAuthDevicePoolPinned(auth, helps.ClaudeOAuthDeviceID(e.claudeAuthDir(), auth, apiKey))
+}
+
+func (e *ClaudeExecutor) PrepareRequestAuth(_ context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
+	if auth == nil || !e.ShouldPrepareRequestAuth(auth) {
+		return auth, nil
+	}
+	apiKey, _ := claudeCreds(auth)
+	claudeauth.EnsureMetadataMap(&auth.Metadata)
+	helps.PinClaudeOAuthDevicePool(auth, helps.ClaudeOAuthDeviceID(e.claudeAuthDir(), auth, apiKey))
+	return auth, nil
+}
+
+func (e *ClaudeExecutor) claudeAuthDir() string {
+	if e == nil {
+		return ""
+	}
+	return claudeAuthDir(e.cfg)
+}
 
 func (e *ClaudeExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
 	log.Debugf("claude executor: refresh called")
@@ -41,11 +78,9 @@ func (e *ClaudeExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (
 		log.Debugf("claude executor: refresh skipped because refresh_disabled=true")
 		return auth, nil
 	}
-	var refreshToken string
-	if auth.Metadata != nil {
-		if v, ok := auth.Metadata["refresh_token"].(string); ok && v != "" {
-			refreshToken = v
-		}
+	refreshToken := claudeauth.ReadMetadataString(&auth.Metadata, "refresh_token")
+	if refreshToken == "" {
+		refreshToken = claudeauth.ReadMetadataString(&auth.Metadata, "refreshToken")
 	}
 	if refreshToken == "" {
 		return auth, nil
@@ -87,18 +122,19 @@ func (e *ClaudeExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (
 	if err != nil {
 		return nil, err
 	}
-	if auth.Metadata == nil {
-		auth.Metadata = make(map[string]any)
-	}
-	auth.Metadata["access_token"] = td.AccessToken
-	if td.RefreshToken != "" {
-		auth.Metadata["refresh_token"] = td.RefreshToken
-	}
-	auth.Metadata["email"] = td.Email
-	auth.Metadata["expired"] = td.Expire
-	auth.Metadata["type"] = "claude"
-	now := time.Now().Format(time.RFC3339)
-	auth.Metadata["last_refresh"] = now
+	claudeauth.EnsureMetadataMap(&auth.Metadata)
+	claudeauth.StoreMetadataValue(&auth.Metadata, "access_token", td.AccessToken)
+	claudeauth.StoreMetadataString(&auth.Metadata, "refresh_token", td.RefreshToken)
+	// Never erase a previously stored email when the refresh response omits it.
+	claudeauth.StoreMetadataString(&auth.Metadata, "email", td.Email)
+	// fork(anticorr) OAuth egress parity: production c6c3d3ab1 writes only
+	// access_token / refresh_token / email / expired / type / last_refresh after a
+	// refresh. The account_uuid / organization_uuid / organization_name writes came
+	// with the upstream post-refresh /api/oauth/profile lookup, which is no longer
+	// issued; they are not written here either.
+	claudeauth.StoreMetadataValue(&auth.Metadata, "expired", td.Expire)
+	claudeauth.StoreMetadataValue(&auth.Metadata, "type", "claude")
+	claudeauth.StoreMetadataValue(&auth.Metadata, "last_refresh", time.Now().Format(time.RFC3339))
 	return auth, nil
 }
 

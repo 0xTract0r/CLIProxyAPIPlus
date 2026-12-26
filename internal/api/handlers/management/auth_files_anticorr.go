@@ -30,21 +30,21 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/auth/claude"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/auth/copilot"
-	geminiAuth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/gemini"
-	gitlabauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/gitlab"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/auth/kilo"
-	kiroauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/kiro"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/misc"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
-	runtimehelps "github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor/helps"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/util"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/proxyutil"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
+	geminiAuth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/gemini"
+	gitlabauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/gitlab"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kilo"
+	kiroauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kiro"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	runtimehelps "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"golang.org/x/oauth2"
@@ -196,6 +196,11 @@ type authFileAccountSettingsView struct {
 	// accounts always report false. Mirrors executor.codexFastEnabled's
 	// "is fast configured at all" determination so the management card badge
 	// matches the runtime gate.
+	// UltrafastEligible reports whether this is a Codex Pro Max account that may
+	// turn on Ultrafast; Ultrafast reports whether the switch is currently on
+	// (and still eligible). Both mirror Auth.CodexUltrafastEligible/Enabled.
+	UltrafastEligible  bool                                          `json:"ultrafast_eligible"`
+	Ultrafast          bool                                          `json:"ultrafast"`
 	Fast               bool                                          `json:"fast"`
 	TransportProfile   any                                           `json:"transport_profile"`
 	TLSProfile         any                                           `json:"tls_profile"`
@@ -859,6 +864,14 @@ func clearAuthReauthRequiredLock(auth *coreauth.Auth) {
 			auth.LastError = nil
 		}
 	}
+	// Advance the in-memory reauth-lock freshness clock so this authoritative
+	// clear (a completed re-auth via clearStaleReauthLockOnSave, or an operator
+	// refresh re-enable via applyAuthRefreshEnabledMetadata) wins over a
+	// concurrent background quota-snapshot poll whose List() clone predates it.
+	// Without this, preserveReauthLockFieldsOnStaleWriteback (sdk/cliproxy/auth)
+	// would treat the recovered record as the stale side and the poll's clone
+	// would silently resurrect the lock keys this function just removed.
+	auth.StampReauthLockState(time.Now())
 }
 
 // clearStaleReauthLockOnSave releases an automatic reauth-required lock that
@@ -977,6 +990,8 @@ func buildAuthFileAccountSettingsView(auth *coreauth.Auth, cfg *config.Config) a
 		ManagedHeaders:     managedHeaders,
 		ExtraHeaders:       extraHeaders,
 		RefreshEnabled:     refreshEnabled,
+		UltrafastEligible:  auth.CodexUltrafastEligible(),
+		Ultrafast:          auth.CodexUltrafastEnabled(),
 		Fast:               accountSettingsFastEnabled(auth),
 		TransportProfile:   stored.TransportProfile,
 		TLSProfile:         stored.TLSProfile,
@@ -1064,6 +1079,23 @@ func (h *Handler) syncAuthManagedHeaderState(ctx context.Context, auth *coreauth
 		return persisted
 	}
 	return updated
+}
+
+// authHasManagedHeaderCredential reports whether the auth carries a real OAuth
+// credential token whose managed-header / runtime-identity projection is worth
+// syncing. It mirrors the token presence check in
+// ensureManagedHeaderSeedForOAuthCredential: a credential-less entry has no
+// outbound requests and therefore no device fingerprint to manage.
+func authHasManagedHeaderCredential(auth *coreauth.Auth) bool {
+	if auth == nil || auth.Metadata == nil {
+		return false
+	}
+	for _, key := range []string{"refresh_token", "access_token", "id_token", "token"} {
+		if !isEmptyMetadataValue(auth.Metadata[key]) {
+			return true
+		}
+	}
+	return false
 }
 
 func ensureManagedHeaderSeedForOAuthCredential(auth *coreauth.Auth) {
@@ -2000,7 +2032,14 @@ func (h *Handler) RefreshAuthFileStatus(c *gin.Context) {
 		updated = targetAuth
 	}
 	after := authStatusHistorySnapshotFromAuth(updated)
-	entry := h.buildAuthFileEntry(updated)
+	h.mu.Lock()
+	host := h.pluginHost
+	h.mu.Unlock()
+	quota := authFileQuotaContext{v8: c.GetBool(ConfigV8ContextKey)}
+	if host != nil {
+		quota.pluginIDs = host.QuotaProviderPluginIDs(c.Request.Context())
+	}
+	entry := h.buildAuthFileEntry(updated, quota)
 	if entry == nil {
 		entry = gin.H{
 			"name":     name,
@@ -2373,6 +2412,7 @@ func (h *Handler) PatchAuthFileAccountSettings(c *gin.Context) {
 		ExtraHeaders     map[string]string `json:"extra_headers"`
 		RefreshEnabled   *bool             `json:"refresh_enabled"`
 		Fast             *bool             `json:"fast"`
+		Ultrafast        *bool             `json:"ultrafast"`
 		FarmEnrolled     *bool             `json:"farm_enrolled"`
 		TransportProfile any               `json:"transport_profile"`
 		TLSProfile       any               `json:"tls_profile"`
@@ -2395,6 +2435,13 @@ func (h *Handler) PatchAuthFileAccountSettings(c *gin.Context) {
 	targetAuth := findAuthByName(h.authManager, name)
 	if targetAuth == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "auth file not found"})
+		return
+	}
+
+	// Ultrafast may only be turned on for an Ultrafast-eligible Codex Pro Max account.
+	// Reject the write up front so an ineligible account never carries the flag.
+	if req.Ultrafast != nil && *req.Ultrafast && !targetAuth.CodexUltrafastEligible() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Ultrafast requires a Codex Pro Max account"})
 		return
 	}
 
@@ -2519,6 +2566,16 @@ func (h *Handler) PatchAuthFileAccountSettings(c *gin.Context) {
 	// sync and reaches the store the same way refresh_disabled/refresh_enabled do.
 	if req.Fast != nil && strings.EqualFold(providerKey(targetAuth), "codex") {
 		applyAuthFastModelsMetadata(targetAuth, *req.Fast)
+	}
+	// The Ultrafast switch is a single Metadata boolean (the 400 check above already
+	// rejected enabling it on an ineligible account). Turning it off deletes the key so
+	// a later downgrade cannot leave a stale true behind.
+	if req.Ultrafast != nil {
+		if *req.Ultrafast {
+			targetAuth.Metadata[coreauth.CodexUltrafastMetadataKey] = true
+		} else {
+			delete(targetAuth.Metadata, coreauth.CodexUltrafastMetadataKey)
+		}
 	}
 
 	targetAuth = h.syncAuthManagedHeaderState(c.Request.Context(), targetAuth)
@@ -2867,6 +2924,44 @@ func isReauthRuntimeMetadataKey(key string) bool {
 		return true
 	}
 	return false
+}
+
+// withoutReauthRuntimeMetadata returns existingMap without the derived quota
+// runtime keys (reauthRuntimeMetadataKeys). mergeExistingAuthFileMetadata merges
+// prior on-disk / in-memory metadata onto a freshly re-authenticated record via
+// the SDK coreauth.MergeExistingAuthMetadata, which has no knowledge of these
+// management-package runtime keys and would otherwise copy a stale
+// quota_refresh_status (e.g. reauth_required) forward onto the recovered
+// credential -- the exact T008 regression where a reconnected Claude account kept
+// showing "needs re-auth" on the Quota page. Filtering them here restores the a8
+// guarantee (which had no such pre-merge) and matches the DropsStale re-auth
+// contract: mergeUserDefinedAuthMetadataInto already skips these keys, but it runs
+// after this merge and only adds absent keys, so it cannot remove what the merge
+// already pulled in. The caller's map is never mutated (it may be the auth
+// manager's live metadata) and is returned unchanged when it holds no runtime keys
+// so the common path does not allocate.
+func withoutReauthRuntimeMetadata(existingMap map[string]any) map[string]any {
+	if len(existingMap) == 0 {
+		return existingMap
+	}
+	hasRuntime := false
+	for key := range existingMap {
+		if isReauthRuntimeMetadataKey(key) {
+			hasRuntime = true
+			break
+		}
+	}
+	if !hasRuntime {
+		return existingMap
+	}
+	filtered := make(map[string]any, len(existingMap))
+	for key, value := range existingMap {
+		if isReauthRuntimeMetadataKey(key) {
+			continue
+		}
+		filtered[key] = value
+	}
+	return filtered
 }
 
 // mergeUserDefinedAuthMetadataInto copies operator-controlled metadata from the
@@ -3268,6 +3363,21 @@ func claudeReauthHighWaterUserAgent(cfg *config.Config, target *coreauth.Auth) s
 
 func (h *Handler) newClaudeOAuthAuth(ctx context.Context, target *coreauth.Auth) *claude.ClaudeAuth {
 	if target == nil {
+		// Fork fail-close hardening (fix-oauth-egress-anticorr double-insurance):
+		// a new-account claude exchange with no account/session proxy resolves to
+		// the core global proxy; when that is empty or invalid too, present a
+		// blocking transport (zero network I/O) instead of the bare direct uTLS
+		// client NewClaudeAuth(h.cfg) would otherwise build. The StartOAuth egress
+		// gate (checkOAuthStartEgress) already rejects a no-proxy-anywhere new
+		// account with 400 before this runs, so the normal proxied path keeps its
+		// exact observable behavior and only a gate bypass reaches this fallback.
+		globalProxyURL := ""
+		if h.cfg != nil {
+			globalProxyURL = h.cfg.ProxyURL
+		}
+		if oauthEgressProxyBlockReason(globalProxyURL) != "" {
+			return claude.NewClaudeAuthWithHTTPClient(&http.Client{Transport: proxyutil.BlockingRoundTripper()})
+		}
 		return claude.NewClaudeAuth(h.cfg)
 	}
 	client := h.oauthIdentityHTTPClient(ctx, "api.anthropic.com", target, anthropicOAuthExchangeTimeout)

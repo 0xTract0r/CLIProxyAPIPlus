@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
 // These tests guard the Codex credits-aware cooldown: a successful Codex response
@@ -187,11 +187,14 @@ func TestManager_StreamSuccessCodexExhaustedHeaderWithCreditsDoesNotCool(t *test
 		auth.Clone(),
 		"codex",
 		model,
+		model,
 		headers,
 		[]cliproxyexecutor.StreamChunk{{Payload: []byte("data: done\n\n")}},
 		remaining,
 		OAuthModelAliasResult{},
 		false,
+		cliproxyexecutor.Options{},
+		0,
 	)
 	for range result.Chunks {
 	}
