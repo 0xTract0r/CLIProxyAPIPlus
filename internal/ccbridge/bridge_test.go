@@ -33,6 +33,9 @@ func pngFixture(t *testing.T, width int) string {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 func fixture(t *testing.T, body func([]byte) string) *Bridge {
+	return fixtureCheckingMedia(t, body, containsMedia)
+}
+func fixtureCheckingMedia(t *testing.T, body func([]byte) string, unsafe func(string) bool) *Bridge {
 	return &Bridge{cache: &noteCache{}, key: "fixture", scope: session.CallerScope("owner"), model: "gpt-6.2-sol", vision: func(context.Context, string, string) (string, error) {
 		t.Error("unexpected vision")
 		return "", errVision
@@ -42,7 +45,7 @@ func fixture(t *testing.T, body func([]byte) string) *Bridge {
 				t.Error("unsafe CC request")
 			}
 			raw, _ := io.ReadAll(r.Body)
-			if containsMedia(string(raw)) || strings.Contains(gjson.GetBytes(raw, "messages").Raw, `"type":"image_url"`) || gjson.GetBytes(raw, "model").String() != upstream {
+			if unsafe(string(raw)) || strings.Contains(gjson.GetBytes(raw, "messages").Raw, `"type":"image_url"`) || gjson.GetBytes(raw, "model").String() != upstream {
 				t.Error("unsafe CC payload")
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body(raw)))}, nil
