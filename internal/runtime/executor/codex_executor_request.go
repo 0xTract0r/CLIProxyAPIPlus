@@ -35,13 +35,21 @@ const (
 var dataTag = []byte("data:")
 
 func translateCodexRequestPair(from, to sdktranslator.Format, model string, originalPayload, payload []byte, stream bool) ([]byte, []byte) {
+	translate := func(raw []byte) []byte {
+		body := sdktranslator.TranslateRequest(from, to, model, raw, stream)
+		// OpenAI translators omit ultrafast. Preserve the explicit request before
+		// payload filters run; only the final account policy can authorize it.
+		if to == sdktranslator.FormatCodex && (from == sdktranslator.FormatOpenAIResponse || from == sdktranslator.FormatOpenAI) &&
+			gjson.GetBytes(raw, "service_tier").String() == "ultrafast" {
+			return helps.SetStringIfDifferent(body, "service_tier", "ultrafast")
+		}
+		return body
+	}
 	if bytes.Equal(originalPayload, payload) {
-		body := sdktranslator.TranslateRequest(from, to, model, payload, stream)
+		body := translate(payload)
 		return body, body
 	}
-	originalTranslated := sdktranslator.TranslateRequest(from, to, model, originalPayload, stream)
-	body := sdktranslator.TranslateRequest(from, to, model, payload, stream)
-	return originalTranslated, body
+	return translate(originalPayload), translate(payload)
 }
 
 // PrepareRequest injects Codex credentials into the outgoing HTTP request.

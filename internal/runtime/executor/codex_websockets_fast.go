@@ -97,30 +97,53 @@ func codexFastSessionFallbackID(opts cliproxyexecutor.Options, req cliproxyexecu
 	return ""
 }
 
-// applyCodexServiceTierPolicy makes the account setting authoritative for Codex Fast.
-// An enabled account always sends priority. A disabled account downgrades an explicit
-// client fast/priority request to default so a local /fast setting cannot bypass the
-// CPA account policy and consume premium credits. Other explicit tiers (notably flex)
-// keep their existing pass-through behavior.
-func applyCodexServiceTierPolicy(body []byte, fastEnabled bool) []byte {
+// Ultrafast is a per-request choice on eligible Fast-enabled accounts. An
+// older client that never requests it must continue to get ordinary Fast.
+func applyCodexServiceTierPolicy(body, client []byte, auth *cliproxyauth.Auth, model string) []byte {
 	if len(body) == 0 {
 		return body
 	}
-	tier := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "service_tier").String()))
+	rawTier := gjson.GetBytes(body, "service_tier").String()
+	tier := strings.ToLower(strings.TrimSpace(rawTier))
 	target := ""
-	if fastEnabled {
+	if codexFastEnabled(auth, model) {
 		target = "priority"
-	} else if tier == "fast" || tier == "priority" {
+		if tier == "ultrafast" && gjson.GetBytes(client, "service_tier").String() == "ultrafast" && codexUltrafastEligible(auth, model) {
+			target = "ultrafast"
+		}
+	} else if tier == "fast" || tier == "priority" || tier == "ultrafast" {
 		target = "default"
 	}
-	if target == "" || tier == target {
+	if target == "" || rawTier == target {
 		return body
 	}
-	updated, err := sjson.SetBytes(body, "service_tier", target)
-	if err != nil || len(updated) == 0 {
-		return body
+	return helps.SetStringIfDifferent(body, "service_tier", target)
+}
+
+func codexUltrafastEligible(auth *cliproxyauth.Auth, model string) bool {
+	if auth == nil || auth.Provider != "codex" || auth.Attributes["api_key"] != "" {
+		return false
 	}
-	return updated
+	switch model {
+	case "gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol":
+	default:
+		return false
+	}
+	// The file synthesizer preserves the ID token's raw plan in Attributes.
+	// The quota refresh keeps the raw wham response under quota_snapshot.usage,
+	// but folds promax to pro in the top-level plan_type used for scheduling.
+	claim := strings.TrimSpace(auth.Attributes["plan_type"])
+	snapshot, _ := auth.Metadata["quota_snapshot"].(map[string]any)
+	usage, _ := snapshot["usage"].(map[string]any)
+	quotaPlan, _ := usage["plan_type"].(string)
+	quotaPlan = strings.TrimSpace(quotaPlan)
+	if claim != "" && !strings.EqualFold(claim, "promax") {
+		return false
+	}
+	if quotaPlan != "" {
+		return strings.EqualFold(quotaPlan, "promax")
+	}
+	return strings.EqualFold(claim, "promax")
 }
 
 // buildCodexWebsocketPrewarmBody builds the generate:false prewarm frame from the
