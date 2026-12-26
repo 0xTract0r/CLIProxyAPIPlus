@@ -20,7 +20,8 @@ func cleanWebImageURLs(text string) string {
 		// Structured outputs go through their existing field-specific handlers.
 		return text
 	}
-	for _, pattern := range []*regexp.Regexp{cssImage, htmlImage} {
+	text = resourceTag.ReplaceAllStringFunc(text, omitWebResource)
+	for _, pattern := range []*regexp.Regexp{cssImage, htmlImage, markdownImage} {
 		var out strings.Builder
 		rest := text
 		for {

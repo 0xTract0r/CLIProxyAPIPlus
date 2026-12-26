@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -163,13 +164,12 @@ func cleanToolText(text string) string {
 func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	optimized := b.desktop1214()
 	clean := func(text string) (string, bool) {
-		web := false
+		original := text
 		if optimized {
-			projected := cleanNetworkImageURLs(text)
-			text = cleanWebImageURLs(projected)
-			web = text != projected
+			text = cleanWebImageURLs(cleanNetworkImageURLs(text))
 		}
-		return cleanToolText(text), web
+		text = cleanToolText(text)
+		return text, optimized && text != original
 	}
 	var pics []picture
 	var detailed, taskDetailed bool
@@ -310,7 +310,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 			validateBlocks := false
 			if encoded, ok := content.(string); ok && (containsMedia(encoded) || (optimized && imageScheme.MatchString(encoded))) {
 				var decoded any
-				if json.Unmarshal([]byte(encoded), &decoded) != nil {
+				if json.Unmarshal([]byte(encoded), &decoded) != nil || (optimized && !distinctMediaFields(gjson.Parse(encoded), 0)) {
 					return nil, errPicture
 				}
 				validateBlocks = optimized
