@@ -74,6 +74,9 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 			return nil, nil, sourceErr
 		}
 		body, err = distinctChatTools(body)
+		if err == nil && !compact && b.backup == nil && model == upstream {
+			body, err = describeDispatch(body)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -212,10 +215,14 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 		return err
 	}
 	cause := errInvalidReply
-	if err == errEmptyReply {
-		cause = errEmptyReply
+	if b.desktop1214() && b.backup == nil && !compact {
+		note := correction
+		if err == errEmptyReply {
+			cause = errEmptyReply
+			note = emptyContinuation
+		}
 		plan.previousCommands = previousCommands(body)
-		plan.body, err = sjson.SetBytes(body, "messages.-1", gin.H{"role": "system", "content": emptyContinuation})
+		plan.body, err = sjson.SetBytes(body, "messages.-1", gin.H{"role": "system", "content": note})
 	} else {
 		plan.body, err = correctedRequest(body)
 	}
