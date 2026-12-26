@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -43,12 +44,14 @@ type routeTiming struct {
 	OmittedBytes     int    `json:"omitted_tool_bytes,omitempty"`
 	OutputFailure    string `json:"output_failure,omitempty"`
 	TransportFailure string `json:"transport_failure,omitempty"`
+	ConnectionStage  string `json:"connection_stage,omitempty"`
 }
 
 type timingHistory struct {
-	mu   sync.Mutex
-	rows [128]routeTiming
-	next int
+	window retryWindow
+	mu     sync.Mutex
+	rows   [128]routeTiming
+	next   int
 }
 
 // Filter by configuration digest to avoid mixing old destinations under the same ID.
@@ -81,6 +84,7 @@ func (r *Route) recentTimings(f routeFile) []routeTiming {
 }
 
 type requestTiming struct {
+	phase string
 	routeTiming
 	start, cc              time.Time
 	visionStart, visionEnd time.Time
@@ -148,6 +152,7 @@ func (b *Bridge) saveTiming(failed bool) {
 
 func (t *requestTiming) trace(req *http.Request, start time.Time) *http.Request {
 	t.mu.Lock()
+	t.phase = "acquire"
 	t.Attempts++
 	attempt := t.Attempts
 	if attempt == 1 {
@@ -158,7 +163,39 @@ func (t *requestTiming) trace(req *http.Request, start time.Time) *http.Request 
 	}
 	t.mu.Unlock()
 	upload, _ := req.Context().Value(uploadKey{}).(*uploadProgress)
+	// Record fixed milestones only. DNS names, addresses and errors stay private.
+	phase := func(name string) {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.Attempts == attempt && t.ReadyMS == nil {
+			t.phase = name
+		}
+	}
 	trace := &httptrace.ClientTrace{
+		DNSStart: func(httptrace.DNSStartInfo) { phase("dns") },
+		DNSDone: func(v httptrace.DNSDoneInfo) {
+			if v.Err != nil {
+				phase("dns_failed")
+			} else {
+				phase("resolved")
+			}
+		},
+		ConnectStart: func(string, string) { phase("dial") },
+		ConnectDone: func(_, _ string, err error) {
+			if err != nil {
+				phase("dial_failed")
+			} else {
+				phase("connected")
+			}
+		},
+		TLSHandshakeStart: func() { phase("tls") },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err != nil {
+				phase("tls_failed")
+			} else {
+				phase("tls_ready")
+			}
+		},
 		GotConn: func(info httptrace.GotConnInfo) {
 			if upload != nil {
 				upload.active.Store(true)
@@ -192,6 +229,7 @@ func (t *requestTiming) transportFailure(cancelled, stalled bool) {
 		t.TransportFailure = "upload_stalled"
 	case t.ReadyMS == nil:
 		t.TransportFailure = "before_connection"
+		t.ConnectionStage = t.phase
 	case t.WriteMS == nil:
 		t.TransportFailure = "write_unconfirmed"
 	default:

@@ -282,7 +282,11 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		if primary && !compact {
 			b.timing.OutputFailure = replyFailure(err)
 			if b.timing.OutputFailure != "" {
-				record.Fail.StatusCode = http.StatusUnprocessableEntity
+				if err != errUnavailable && err != errInterrupted {
+					record.Fail.StatusCode = http.StatusUnprocessableEntity
+				} else if record.Fail.StatusCode == 0 {
+					record.Fail.StatusCode = http.StatusBadGateway
+				}
 				record.Fail.Body = b.timing.OutputFailure
 			}
 		}
@@ -290,6 +294,22 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		b.timing.observe(&record)
 		usage.PublishRecord(reportCtx, record)
 	}()
+	// Desktop may retry the same 5xx at both HTTP and stream layers.
+	// Preserve transient recovery but terminate a repeated failure explicitly.
+	// Never reconnect a partial stream or an ambiguous write on its behalf.
+	if sid := visionSession(c, root); primary && plan.cursor != nil && sid != "" {
+		defer func() {
+			if ctx.Err() != nil {
+				return
+			}
+			transient := err == errUpstream && (record.Fail.StatusCode >= 500 || b.timing.TransportFailure == "before_connection")
+			if b.stopReplay(sid, body, transient) {
+				err = errUnavailable
+			} else if err == errUpstream && (c.Writer.Written() || b.timing.TransportFailure == "write_unconfirmed" || b.timing.TransportFailure == "before_headers" || record.Fail.StatusCode == 0 && b.timing.TransportFailure == "") {
+				err = errInterrupted
+			}
+		}()
+	}
 	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
 	if upload != nil {
 		upload.active.Store(false)
