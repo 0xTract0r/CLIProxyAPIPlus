@@ -75,7 +75,11 @@ func Capture(c *gin.Context, endpoint string, body []byte) func(success bool) {
 	}
 	// Snapshot and registration happen together so a turn captured before a
 	// disable/enable switch, or overtaken by a newer turn, can never settle.
-	return s.begin(id, Excerpt(proto, body))
+	text, ignore := excerptForTurn(proto, body)
+	if ignore {
+		return nil
+	}
+	return s.begin(id, text)
 }
 
 // CaptureCodex is used by private routes that already resolved a validated

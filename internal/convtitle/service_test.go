@@ -406,6 +406,46 @@ func TestCaptureWithdrawsOnlyOnSuccess(t *testing.T) {
 	}
 }
 
+func TestClaudeRecapDoesNotReplaceHumanTurn(t *testing.T) {
+	const recap = "The user stepped away and is coming back. Recap in under 40 words what the current task is."
+	svc := Default()
+	svc.Enable(true)
+	t.Cleanup(func() { svc.Enable(false) })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	c.Request.Header.Set("X-Claude-Code-Session-Id", strings.TrimPrefix(claudeID, "claude:"))
+	c.Set("userApiKey", "client")
+	capture := func(content string) func(bool) {
+		body := []byte(`{"messages":[{"role":"user","content":"earlier task"},{"role":"assistant","content":"done"},{"role":"user","content":` + content + `}]}`)
+		return Capture(c, "POST /v1/messages", body)
+	}
+	human := capture(`"Plan a short recap of the workshop"`)
+	if human == nil {
+		t.Fatal("ordinary request for a recap was ignored")
+	}
+	human(true)
+	for _, content := range []string{
+		`"` + recap + `"`,
+		`[{"type":"text","text":"` + recap + `"},{"type":"text","text":"<system-reminder>latest</system-reminder>"}]`,
+	} {
+		if done := capture(content); done != nil {
+			done(true)
+			t.Error("client recap registered as a turn")
+		}
+	}
+	svc.mu.Lock()
+	p := svc.pending[claudeID]
+	kept := p != nil && p.excerpt == "Plan a short recap of the workshop"
+	svc.mu.Unlock()
+	if !kept {
+		t.Error("recap changed the pending human excerpt")
+	}
+	capture(`"password: do not send"`)(true)
+	if len(svc.Exchange(ExchangeRequest{}).Candidates) != 0 {
+		t.Fatal("sensitive human input must still withdraw the pending excerpt")
+	}
+}
+
 // IDs must equal what the usage queue exports for the same request.
 func TestThreadIDMatchesMonitor(t *testing.T) {
 	gin.SetMode(gin.TestMode)

@@ -29,21 +29,32 @@ var (
 // System prompts, history, tool content, images and assistant output are
 // never read into the result. Any doubt yields an empty string.
 func Excerpt(p Protocol, body []byte) string {
+	text, _ := excerptForTurn(p, body)
+	return text
+}
+
+// A background request must not register a turn. An unusable human message,
+// by contrast, must withdraw an older candidate on successful completion.
+func excerptForTurn(p Protocol, body []byte) (text string, ignore bool) {
 	if len(body) == 0 || !gjson.ValidBytes(body) {
-		return ""
+		return "", false
 	}
-	var text string
 	switch p {
 	case ProtocolClaude:
 		text = claudeUserText(gjson.GetBytes(body, "messages"))
+		// Claude Code sends its return recap as a user turn with the same
+		// session ID. Match the client preamble, not generic recap requests.
+		if strings.HasPrefix(text, "The user stepped away and is coming back. Recap ") {
+			return "", true
+		}
 	case ProtocolResponses:
 		text = responsesUserText(gjson.GetBytes(body, "input"))
 	case ProtocolChat:
 		text = chatUserText(gjson.GetBytes(body, "messages"))
 	default:
-		return ""
+		return "", false
 	}
-	return sanitize(text)
+	return sanitize(text), false
 }
 
 // Claude Code places tool results under the user role. Only pure tool turns
