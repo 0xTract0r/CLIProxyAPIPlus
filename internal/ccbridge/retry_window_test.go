@@ -108,3 +108,27 @@ func TestDesktopInterruptedStream(t *testing.T) {
 		t.Fatal("expected interrupted terminal")
 	}
 }
+
+func TestDesktopAmbiguousUploadStops(t *testing.T) {
+	for _, stage := range []string{"upload_stalled", "write_unconfirmed", "before_headers"} {
+		r, f, b := timingFixture(t, nil)
+		hits := 0
+		b.client.Transport = sendFunc(func(req *http.Request) (*http.Response, error) {
+			hits++
+			tr := httptrace.ContextClientTrace(req.Context())
+			tr.GotConn(httptrace.GotConnInfo{})
+			if stage == "upload_stalled" {
+				req.Context().Value(uploadKey{}).(*uploadProgress).stalled.Store(true)
+			}
+			if stage == "before_headers" {
+				tr.WroteRequest(httptrace.WroteRequestInfo{})
+			}
+			return nil, io.ErrUnexpectedEOF
+		})
+		w := request(t, b, replyRequest(true), "owner", historySession, false, false)
+		row := r.recentTimings(f)[0]
+		if w.Code != 200 || strings.Count(w.Body.String(), "event: response.incomplete") != 1 || !strings.Contains(w.Body.String(), "upstream_interrupted") || strings.Contains(w.Body.String(), "response.completed") || row.TransportFailure != stage || !row.Failed || hits != 1 {
+			t.Fatal(stage, w.Code, hits)
+		}
+	}
+}

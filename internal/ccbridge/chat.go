@@ -312,7 +312,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 			transient := err == errUpstream && (record.Fail.StatusCode >= 500 || b.timing.TransportFailure == "before_connection")
 			if b.stopReplay(sid, body, transient) {
 				err = errUnavailable
-			} else if err == errUpstream && (c.Writer.Written() || b.timing.TransportFailure == "write_unconfirmed" || b.timing.TransportFailure == "before_headers" || record.Fail.StatusCode == 0 && b.timing.TransportFailure == "") {
+			} else if err == errUploadStalled || (err == errUpstream && !transient && record.Fail.StatusCode == 0) {
 				err = errInterrupted
 			}
 		}()
