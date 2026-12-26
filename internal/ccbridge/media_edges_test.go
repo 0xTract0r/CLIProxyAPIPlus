@@ -121,3 +121,25 @@ func TestDesktopMediaBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopCutResumedWords(t *testing.T) {
+	prefix := strings.Split(clippedPage(), clipMarker)[0] + clipMarker
+	for _, words := range []string{"not safe to deploy", "some plain text\nnext line", "es. Notes. More text", "iption item description", "不能发布，检查报错"} {
+		text := prefix + words
+		parts := []any{auditM{"type": "input_text", "text": text}}
+		for _, output := range []any{text, parts, auditJSON(parts)} {
+			sent := 0
+			b := desktopFixture(t, func(data []byte) string {
+				sent++
+				v := gjson.GetBytes(data, `messages.#(tool_call_id=="web1").content`).Str
+				if !strings.HasSuffix(v, "[truncated embedded image omitted]"+words) || strings.Contains(v, "BEFORE") || strings.Contains(v, clipMarker) || strings.Contains(v, "data:image") {
+					t.Error("lost resumed words or leaked image bytes", words)
+				}
+				return reply
+			})
+			if w := request(t, b, compatInput(webResult("function_call", output)+","+auditMsg("user", "continue")), "owner", historySession, false, false); w.Code != 200 || sent != 1 {
+				t.Error("resume", words, w.Code)
+			}
+		}
+	}
+}

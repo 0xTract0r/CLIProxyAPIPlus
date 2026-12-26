@@ -17,7 +17,7 @@ var (
 	shellHeader        = regexp.MustCompile(`^Chunk ID: [0-9a-fA-F]{1,32}\r?\nWall time: [0-9]+(?:\.[0-9]+)? seconds\r?\nProcess exited with code [0-9]+\r?\nOriginal token count: [1-9][0-9]*\r?\nOutput:\r?\n`)
 	cutSrc             = regexp.MustCompile(`(?i:<img` + receiptAttr + `*?\s+src\s*=\s*["']|(?:^|[^a-z0-9_-])url\(\s*["']?|!\[[^\[\]\r\n]*\]\()((?i:data:image/)(?:jpe?g;base64,/9j/|png;base64,iVBORw0KGgo|webp;base64,UklGR)[A-Za-z0-9+/]{128,}…` + cutCount + ` tokens truncated…)`)
 	cutTail            = regexp.MustCompile(`^[a-zA-Z0-9+/]+={0,2}`)
-	proseResume        = regexp.MustCompile(`^[a-z]{0,24}\.?[ \t]+[[:alpha:]]+[ .,!?:;\t]+[[:alpha:]]`)
+	proseResume        = regexp.MustCompile(`^(?:[a-z]{0,24}\.?[ \t]+[[:alpha:]]+[ .,!?:;\t]+[[:alpha:]]|\p{Han}{2})`)
 	cutBoundary        = regexp.MustCompile(`^(?:["'](?:[ \t]*(?:[,\]}]|\)|\r?\n)|$)|</?[a-zA-Z]|\)|\])`)
 )
 
@@ -42,16 +42,17 @@ func cleanDesktopCut(text string) string {
 	if loc == nil {
 		return text
 	}
-	// Discard only the contiguous possible base64 fragment. Never scan to
-	// a later closing tag: Desktop may already have resumed in unrelated text.
+	// A resumed sentence can start with a word made only of base64
+	// characters. Never strip a word (especially a negation) from prose.
 	tail := text[loc[1]:]
+	if proseResume.MatchString(tail) || (len(tail) > 0 && strings.ContainsRune("[{,]", rune(tail[0]))) {
+		return text[:loc[2]] + omitted + tail
+	}
+	// Strip a nonempty contiguous fragment only at a confirmed delimiter.
+	// Do not search ahead for a closing tag in unrelated text.
 	n := len(cutTail.FindString(tail))
-	rest := tail[n:]
-	if n == 0 && !strings.HasPrefix(rest, "[") && !strings.HasPrefix(rest, "{") && !strings.HasPrefix(rest, ",") && !strings.HasPrefix(rest, "]") && !proseResume.MatchString(tail) {
+	if n == 0 || !cutBoundary.MatchString(tail[n:]) {
 		return text
 	}
-	if n > 0 && !cutBoundary.MatchString(rest) && !proseResume.MatchString(tail) {
-		return text
-	}
-	return text[:loc[2]] + omitted + rest
+	return text[:loc[2]] + omitted + tail[n:]
 }
