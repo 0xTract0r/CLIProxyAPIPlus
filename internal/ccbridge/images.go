@@ -166,9 +166,10 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	clean := func(text string) (string, bool) {
 		original := text
 		if optimized {
-			text = cleanWebImageURLs(cleanNetworkImageURLs(text))
+			text = cleanDesktopCut(cleanWebImageURLs(cleanNetworkImageURLs(text)))
+		} else {
+			text = cleanToolText(text)
 		}
-		text = cleanToolText(text)
 		return text, optimized && text != original
 	}
 	var pics []picture
