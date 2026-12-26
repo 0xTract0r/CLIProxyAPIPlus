@@ -68,8 +68,10 @@ func completeWebImage(data string) bool {
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(payload)
 		return err == nil && len(raw) <= maxPictureBytes && svgEnvelope(string(raw))
+	case "data:image/vnd.microsoft.icon;base64", "data:image/x-icon;base64":
+		return completeIcon(payload)
 	case "data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64":
-		_, err := parsePicture(map[string]any{"image_url": data})
+		_, err := parsePicture(map[string]any{"image_url": strings.ToLower(header) + "," + payload})
 		return err == nil
 	}
 	return false
