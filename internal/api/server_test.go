@@ -105,6 +105,11 @@ func (s *codexSearchAPIKeyFirstSelector) Pick(_ context.Context, _ string, _ str
 }
 
 func (e *codexSearchCaptureExecutor) HttpRequest(_ context.Context, selected *auth.Auth, req *http.Request) (*http.Response, error) {
+	// Some other test executors embed this capture. A background quota
+	// request must never consume their single search response.
+	if req == nil || req.Method != http.MethodPost || req.Body == nil {
+		return nil, errors.New("search fixture expects a POST with a body")
+	}
 	if e.httpErr != nil {
 		return nil, e.httpErr
 	}
@@ -2284,5 +2289,15 @@ func TestAmpProviderModelRoutes(t *testing.T) {
 				t.Fatalf("response body for %s missing %q: %s", tc.path, tc.wantContains, body)
 			}
 		})
+	}
+}
+
+func TestSearchCaptureRejectsBackgroundGET(t *testing.T) {
+	e := &codexSearchCaptureExecutor{}
+	req := httptest.NewRequest(http.MethodGet, "/backend-api/wham/usage", nil)
+	req.Body = nil
+	_, err := e.HttpRequest(t.Context(), &auth.Auth{ID: "poll"}, req)
+	if err == nil || e.request != nil || len(e.authIDs) != 0 || e.body != nil {
+		t.Fatal("quota poll mutated search capture")
 	}
 }
