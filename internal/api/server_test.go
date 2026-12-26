@@ -220,7 +220,7 @@ func TestAuditHomeBusyNormalAndStream429Headers(t *testing.T) {
 }
 
 func TestAuditHomeCodexSearchBusyReturnsTrustedRetryAfter(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	server.handlers.AuthManager.SetConfig(&proxyconfig.Config{Home: proxyconfig.HomeConfig{Enabled: true}})
 	server.handlers.AuthManager.PublishHomeDispatch(&codexSearchBusyHomeDispatcher{}, executionregistry.New(), 1)
 
@@ -241,7 +241,7 @@ func TestAuditHomeCodexSearchBusyReturnsTrustedRetryAfter(t *testing.T) {
 }
 
 func TestAuditHomeCodexSearchBodyCloseBeforeRelease(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	dispatcher := &codexSearchHomeDispatcher{}
 	registry := executionregistry.New()
 	body := newDrainAwareSearchResponseBody()
@@ -329,7 +329,7 @@ func TestHomeCodexAlphaSearchEndsSelectionAcrossDirectHTTPPaths(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			server := newTestServer(t)
+			server := newSearchTestServer(t)
 			dispatcher := &codexSearchHomeDispatcher{}
 			registry := executionregistry.New()
 			server.handlers.AuthManager.SetConfig(&proxyconfig.Config{Home: proxyconfig.HomeConfig{Enabled: true}})
@@ -364,9 +364,22 @@ func newTestServer(t *testing.T) *Server {
 	return newTestServerWithOptions(t)
 }
 
+func newSearchTestServer(t *testing.T) *Server {
+	t.Helper()
+	// Only the search request may reach the single-request capture
+	// executor. The quota refresher would also send a bodyless GET.
+	enabled := false
+	return newTestServerWithQuota(t, &enabled)
+}
+
 func newTestServerWithOptions(t *testing.T, opts ...ServerOption) *Server {
 	t.Helper()
 
+	return newTestServerWithQuota(t, nil, opts...)
+}
+
+func newTestServerWithQuota(t *testing.T, enabled *bool, opts ...ServerOption) *Server {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	tmpDir := t.TempDir()
@@ -386,6 +399,7 @@ func newTestServerWithOptions(t *testing.T, opts ...ServerOption) *Server {
 		UsageStatisticsEnabled: false,
 	}
 
+	cfg.QuotaSnapshotRefresh.Enabled = enabled
 	authManager := auth.NewManager(nil, nil, nil)
 	accessManager := sdkaccess.NewManager()
 
@@ -635,7 +649,7 @@ func TestCodexLiveRoutesRequireAuthAndAreRegistered(t *testing.T) {
 }
 
 func TestCodexAlphaSearchForwardsRequest(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	executor := &codexSearchCaptureExecutor{}
 	server.handlers.AuthManager.RegisterExecutor(executor)
 	credential := &auth.Auth{
@@ -690,7 +704,7 @@ func TestCodexAlphaSearchForwardsRequest(t *testing.T) {
 }
 
 func TestCodexAlphaSearchUsesPluginProviderTargetModel(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	executor := &codexSearchCaptureExecutor{}
 	server.handlers.AuthManager.RegisterExecutor(executor)
 	router := &codexSearchModelRouter{
@@ -774,7 +788,7 @@ func TestCodexAlphaSearchUsesPluginProviderTargetModel(t *testing.T) {
 }
 
 func TestCodexAlphaSearchFallsBackWhenPluginDoesNotHandleRoute(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	executor := &codexSearchCaptureExecutor{}
 	server.handlers.AuthManager.RegisterExecutor(executor)
 	credential := &auth.Auth{
@@ -814,7 +828,7 @@ func TestCodexAlphaSearchFallsBackWhenPluginDoesNotHandleRoute(t *testing.T) {
 }
 
 func TestCodexAlphaSearchRejectsUnsupportedPluginRouteTarget(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	executor := &codexSearchCaptureExecutor{}
 	server.handlers.AuthManager.RegisterExecutor(executor)
 	credential := &auth.Auth{
@@ -853,7 +867,7 @@ func TestCodexAlphaSearchRejectsUnsupportedPluginRouteTarget(t *testing.T) {
 }
 
 func TestCodexAlphaSearchSanitizesResponsesOnlyFields(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	executor := &codexSearchCaptureExecutor{}
 	server.handlers.AuthManager.RegisterExecutor(executor)
 	credential := &auth.Auth{
@@ -904,7 +918,7 @@ func TestCodexAlphaSearchSanitizesResponsesOnlyFields(t *testing.T) {
 func TestCodexAlphaSearchRequiresOAuthCredential(t *testing.T) {
 	newServer := func(t *testing.T, credentials ...*auth.Auth) (*Server, *codexSearchCaptureExecutor) {
 		t.Helper()
-		server := newTestServer(t)
+		server := newSearchTestServer(t)
 		server.handlers.AuthManager.SetSelector(&codexSearchAPIKeyFirstSelector{})
 		executor := &codexSearchCaptureExecutor{}
 		server.handlers.AuthManager.RegisterExecutor(executor)
@@ -964,7 +978,7 @@ func TestCodexAlphaSearchRequiresOAuthCredential(t *testing.T) {
 }
 
 func TestCodexAlphaSearchPassesGinContextToAuthSelection(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	selector := &codexSearchGinContextSelector{}
 	server.handlers.AuthManager.SetSelector(selector)
 	executor := &codexSearchCaptureExecutor{}
@@ -996,7 +1010,7 @@ func TestCodexAlphaSearchPassesGinContextToAuthSelection(t *testing.T) {
 }
 
 func TestCodexAlphaSearchUsesRequestIDForSessionAffinity(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	server.handlers.AuthManager.SetSelector(auth.NewSessionAffinitySelector(&auth.RoundRobinSelector{}))
 	executor := &codexSearchCaptureExecutor{}
 	server.handlers.AuthManager.RegisterExecutor(executor)
@@ -1042,7 +1056,7 @@ func TestCodexAlphaSearchUsesRequestIDForSessionAffinity(t *testing.T) {
 }
 
 func TestCodexAlphaSearchRecordsRequestLog(t *testing.T) {
-	server := newTestServer(t)
+	server := newSearchTestServer(t)
 	server.cfg.RequestLog = true
 
 	executor := &codexSearchCaptureExecutor{}

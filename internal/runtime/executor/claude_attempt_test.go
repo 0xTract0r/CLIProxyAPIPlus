@@ -627,6 +627,12 @@ func TestClaudeHTTPAttemptFailureReporting(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					sends.Add(1)
 					if kind == "previous-failure" {
+						// Drain the POST before closing the connection. Otherwise a
+						// racing write can hit EPIPE instead of the intended EOF.
+						if _, err := io.Copy(io.Discard, r.Body); err != nil {
+							t.Error(err)
+							return
+						}
 						conn, _, err := w.(http.Hijacker).Hijack()
 						if err != nil {
 							t.Error(err)
@@ -685,6 +691,9 @@ func TestClaudeHTTPAttemptFailureReporting(t *testing.T) {
 						var gateErr *cliproxyexecutor.HTTPAttemptGateError
 						if !errors.As(err, &gateErr) || gateErr.Previous == nil {
 							t.Fatal("previous transport failure missing")
+						}
+						if !errors.Is(err, blocked) || len(gate.infos) != 2 {
+							t.Fatal("expected a retryable transport failure followed by a denied retry")
 						}
 						if records[0].Fail.Body != gateErr.Previous.Error() || strings.Contains(records[0].Fail.Body, blocked.Error()) {
 							t.Fatalf("record used local refusal rather than actual failure: %q", records[0].Fail.Body)
