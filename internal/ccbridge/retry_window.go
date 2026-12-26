@@ -14,7 +14,7 @@ type retryWindow struct {
 }
 type retryEntry struct {
 	key      [32]byte
-	since    time.Time
+	last     time.Time
 	failures int
 }
 
@@ -27,10 +27,11 @@ func (h *timingHistory) exhausted(key [32]byte, failed bool, now time.Time) bool
 		if e.failures == 0 || e.key != key {
 			continue
 		}
-		if !failed || now.Sub(e.since) > 2*time.Minute {
+		if !failed || now.Sub(e.last) > 2*time.Minute {
 			*e = retryEntry{}
 			break
 		}
+		e.last = now
 		e.failures++
 		if e.failures >= 3 {
 			*e = retryEntry{}
@@ -39,7 +40,7 @@ func (h *timingHistory) exhausted(key [32]byte, failed bool, now time.Time) bool
 		return false
 	}
 	if failed {
-		w.entries[w.next] = retryEntry{key: key, since: now, failures: 1}
+		w.entries[w.next] = retryEntry{key: key, last: now, failures: 1}
 		w.next = (w.next + 1) % len(w.entries)
 	}
 	return false

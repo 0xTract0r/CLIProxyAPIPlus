@@ -7,9 +7,13 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -45,6 +49,8 @@ type routeTiming struct {
 	OutputFailure    string `json:"output_failure,omitempty"`
 	TransportFailure string `json:"transport_failure,omitempty"`
 	ConnectionStage  string `json:"connection_stage,omitempty"`
+	ConnectionError  string `json:"connection_error,omitempty"`
+	InputFailure     string `json:"input_failure,omitempty"`
 }
 
 type timingHistory struct {
@@ -219,7 +225,7 @@ func (t *requestTiming) trace(req *http.Request, start time.Time) *http.Request 
 }
 
 // Report observed milestones only. A local write cannot prove upstream receipt.
-func (t *requestTiming) transportFailure(cancelled, stalled bool) {
+func (t *requestTiming) transportFailure(cancelled, stalled bool, cause error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch {
@@ -230,6 +236,7 @@ func (t *requestTiming) transportFailure(cancelled, stalled bool) {
 	case t.ReadyMS == nil:
 		t.TransportFailure = "before_connection"
 		t.ConnectionStage = t.phase
+		t.ConnectionError = connectionError(cause)
 	case t.WriteMS == nil:
 		t.TransportFailure = "write_unconfirmed"
 	default:
@@ -303,4 +310,37 @@ func (w *timedStream) Flush() {
 		}
 		w.content, w.text = false, false
 	}
+}
+
+// Only classify failures at the original 1214 target. Never retain error
+// strings (they can include URLs, certificate names and proxy credentials).
+func connectionError(err error) string {
+	var cert *tls.CertificateVerificationError
+	var dns *net.DNSError
+	var network net.Error
+	switch {
+	case errors.As(err, &cert):
+		return "certificate"
+	case errors.As(err, &network) && network.Timeout():
+		return "timeout"
+	case errors.As(err, &dns):
+		return "dns"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "reset"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "refused"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return "eof"
+	default:
+		return "other"
+	}
+}
+
+// Called during synchronous input processing, before the request is saved.
+// Use only fixed category labels, never the input that failed validation.
+func (b *Bridge) rejectInput(stage string, err error) error {
+	if b.timing != nil && b.desktop1214() && b.backup == nil && b.timing.InputFailure == "" {
+		b.timing.InputFailure = stage
+	}
+	return err
 }

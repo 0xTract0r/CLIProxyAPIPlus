@@ -2,7 +2,9 @@ package ccbridge
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"net/url"
 	"regexp"
 	"strings"
@@ -68,20 +70,58 @@ func completeWebImage(data string) bool {
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(payload)
 		return err == nil && len(raw) <= maxPictureBytes && svgEnvelope(string(raw))
+	case "data:image/vnd.microsoft.icon;base64", "data:image/x-icon;base64":
+		return completeIcon(payload)
 	case "data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64":
-		_, err := parsePicture(map[string]any{"image_url": data})
-		return err == nil
+		_, err := parsePicture(map[string]any{"image_url": strings.ToLower(header) + "," + payload})
+		if err != nil {
+			return false
+		}
+		raw, err := base64.StdEncoding.Strict().DecodeString(payload)
+		if err != nil {
+			return false
+		}
+		switch strings.ToLower(header) {
+		case "data:image/png;base64":
+			return completePNGChunks(raw)
+		case "data:image/jpeg;base64":
+			return len(raw) >= 2 && raw[len(raw)-2] == 0xff && raw[len(raw)-1] == 0xd9
+		case "data:image/webp;base64":
+			return len(raw) >= 12 && int(binary.LittleEndian.Uint32(raw[4:8])) == len(raw)-8
+		}
+		return false
 	}
 	return false
 }
 
-// Only recognize the outer envelope for omission. Never render or resolve SVG.
+// Require a single balanced SVG document. Never render or resolve SVG.
 func svgEnvelope(s string) bool {
 	s = strings.TrimSpace(s)
 	if !strings.HasPrefix(s, "<svg") || len(s) <= 4 || !strings.ContainsRune(" \t\r\n>/", rune(s[4])) {
 		return false
 	}
-	return strings.HasSuffix(s, "</svg>") || (strings.HasSuffix(s, "/>") && strings.IndexByte(s, '>') == len(s)-1)
+	d := xml.NewDecoder(strings.NewReader(s))
+	depth := 0
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return false
+		}
+		switch tok.(type) {
+		case xml.StartElement:
+			depth++
+			if depth > 256 {
+				return false
+			}
+		case xml.EndElement:
+			depth--
+			if depth == 0 {
+				return d.InputOffset() == int64(len(s))
+			}
+		case xml.Directive, xml.ProcInst:
+			return false
+		}
+	}
 }
 
 // Reinterpreting JSON as content blocks would otherwise silently drop

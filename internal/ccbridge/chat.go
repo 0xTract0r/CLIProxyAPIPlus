@@ -323,7 +323,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		if err != nil {
 			cancelled := ctx.Err() != nil
 			stalled := !cancelled && upload.stalled.Load()
-			b.timing.transportFailure(cancelled, stalled)
+			b.timing.transportFailure(cancelled, stalled, err)
 			if stalled {
 				record.Fail.StatusCode = http.StatusGatewayTimeout
 				return errUploadStalled

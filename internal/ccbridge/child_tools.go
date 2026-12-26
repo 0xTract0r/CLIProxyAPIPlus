@@ -185,17 +185,41 @@ func sampleChildEvidence(text string, limit int) string {
 
 // Keep only complete lines in their original order and within the existing
 // byte budget. These are untrusted observations, never execution authority.
-var evidenceLabel = regexp.MustCompile(`(?i)^(?:error|fatal|fail|failed|failure|warning|receipt|reference|evidence|错误|失败|回执|证据|警告)[ :：=]`)
+var (
+	evidenceLabel = regexp.MustCompile(`(?i)^(?:warning|receipt|reference|evidence|回执|证据|警告)[ :：=]`)
+	failureLabel  = regexp.MustCompile(`(?i)^(?:error|fatal|fail|failed|failure|错误|失败)[ :：=]`)
+)
 
+// Keep an early anchor and the latest explicit failure when both fit.
+// A later failure takes priority over an earlier receipt, even under
+// pressure. Do not splice truncated lines into apparent confirmations.
 func evidenceLine(part string, budget int) string {
 	const gap = "\n[... omitted ...]\n"
 	_, part, ok := strings.Cut(part, "\n")
+	var first, failure string
 	for ok {
 		var line string
 		line, part, ok = strings.Cut(part, "\n")
-		if ok && len(line)+len(gap) <= budget && evidenceLabel.MatchString(strings.TrimSpace(line)) {
-			return line + gap
+		if !ok || len(line)+len(gap) > budget {
+			continue
 		}
+		trimmed := strings.TrimSpace(line)
+		if failureLabel.MatchString(trimmed) {
+			failure = line
+			continue
+		}
+		if first == "" && failure == "" && evidenceLabel.MatchString(trimmed) {
+			first = line
+		}
+	}
+	if failure != "" {
+		if first != "" && len(first)+len(failure)+2*len(gap) <= budget {
+			return first + gap + failure + gap
+		}
+		return failure + gap
+	}
+	if first != "" {
+		return first + gap
 	}
 	return ""
 }
@@ -205,12 +229,17 @@ const deliveryNote = " Dispatch alone does not prove completion. Check each chil
 // Attach stable guidance to the existing dispatch tool. Do not rewrite
 // receipts or inject a new user turn when a child reports a failure.
 func describeDispatch(body []byte) ([]byte, error) {
-	for i, tool := range gjson.GetBytes(body, "tools").Array() {
-		if tool.Get("function.name").Str != "collaboration__spawn_agent" {
-			continue
+	tools := gjson.GetBytes(body, "tools").Array()
+	// Prefer the existing spawn description so the normal request prefix is
+	// unchanged. A reduced follow-up toolset still needs the same advice.
+	for _, name := range []string{"collaboration__spawn_agent", "collaboration__followup_task", "collaboration__wait_agent"} {
+		for i, tool := range tools {
+			if tool.Get("function.name").Str != name {
+				continue
+			}
+			desc := tool.Get("function.description").Str
+			return sjson.SetBytes(body, "tools."+strconv.Itoa(i)+".function.description", desc+deliveryNote)
 		}
-		desc := tool.Get("function.description").Str
-		return sjson.SetBytes(body, "tools."+strconv.Itoa(i)+".function.description", desc+deliveryNote)
 	}
 	return body, nil
 }
