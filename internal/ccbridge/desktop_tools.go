@@ -164,7 +164,13 @@ func normalizeDesktopTools(root map[string]any) {
 // 反向转换只用类型和名称。与 Chat 转换器的名称限定规则保持一致，
 // 防止相同的上游工具名被还原为两种不同操作。
 func desktopToolSource(root map[string]any) (map[string]any, error) {
-	type identity struct{ namespace, name, kind string }
+	// def carries a canonical signature of the full declaration. v8's Chat
+	// converter collapses same-name tools (first wins) before distinctChatTools
+	// runs on the converted body, so a conflicting duplicate would otherwise slip
+	// through here. main rejected it by comparing the converted tool bytes; mirror
+	// that at the source so the same name with a different declaration is refused
+	// instead of silently resolving to two operations.
+	type identity struct{ namespace, name, kind, def string }
 	seen := make(map[string]identity)
 	var project func(any, string) ([]any, error)
 	project = func(value any, ns string) ([]any, error) {
@@ -200,7 +206,8 @@ func desktopToolSource(root map[string]any) (map[string]any, error) {
 				continue
 			}
 			key := desktopToolName(ns, name)
-			entry := identity{ns, name, kind}
+			defSig, _ := json.Marshal(tool)
+			entry := identity{ns, name, kind, string(defSig)}
 			if existing, ok := seen[key]; ok {
 				if existing != entry {
 					return nil, errFormat
