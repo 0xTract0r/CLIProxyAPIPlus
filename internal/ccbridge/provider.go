@@ -108,7 +108,7 @@ func (b *Bridge) baseURL() string {
 	return b.base
 }
 func (b *Bridge) source() string {
-	if b.baseURL() == defaultURL {
+	if b.textTarget().base == defaultURL {
 		return "compute-cheap"
 	}
 	return "private-route"

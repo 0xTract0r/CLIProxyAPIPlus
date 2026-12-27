@@ -108,6 +108,13 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 		if cfg := e.resolveCompatConfig(auth, req); cfg == nil || !privateTitleAllowed(ctx, e.Identifier(), auth, req, opts, cfg) {
 			return resp, denyPrivateTitle()
 		}
+	}
+	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
+	if privateVision && !privateVisionAllowed(e.Identifier(), auth, req, opts, e.resolveCompatConfig(auth, req)) {
+		return resp, statusErr{code: http.StatusForbidden, msg: "private vision route unavailable"}
+	}
+	private := privateTitle || privateVision
+	if private {
 		defer privateTitleResult(ctx, &resp, &err)
 	}
 	if endpointPath := openAICompatImageEndpointPath(opts); endpointPath != "" {
@@ -123,7 +130,11 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 	// main(#179 privateTitle): v8 split the single upstream Execute into
 	// executeWithCredentials, so recompute the (already validated in Execute) private
 	// title flag here, deterministically from ctx/opts, to gate the title-only path.
+	// #184 privateVision is likewise deterministic from opts.Alt and already
+	// validated in Execute; recompute it here to gate the private-vision path.
 	privateTitle := privateTitleAttempt(ctx, opts)
+	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
+	private := privateTitle || privateVision
 	if opts.SourceFormat == sdktranslator.FormatOpenAIResponse {
 		if opts.Alt == "responses/compact" {
 			if errExpand := helps.ExpandRecognizedResponsesCompactionCapsules(&req, &opts); errExpand != nil {
@@ -178,10 +189,10 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 
 	requestedModel := helps.PayloadRequestedModel(opts, req.Model)
 	requestPath := helps.PayloadRequestPath(opts)
-	if privateTitle {
+	if private {
 		// main(#179): private title bypasses the doc pipeline — only the model is
 		// overridden on the original request; no tool/token normalization, prompt
-		// cache key or payload config.
+		// cache key or payload config. #184 routes private vision the same way.
 		translated = e.overrideModel(opts.OriginalRequest, baseModel)
 		if opts.Alt == "responses/compact" {
 			if updated, errDelete := sjson.DeleteBytes(translated, "stream"); errDelete == nil {
@@ -222,7 +233,10 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 	if auth != nil {
 		attrs = auth.Attributes
 	}
-	util.ApplyCustomHeadersFromAttrs(httpReq, attrs, opts.Headers)
+	// #184: the private vision route must not leak account-scoped custom headers.
+	if !privateVision {
+		util.ApplyCustomHeadersFromAttrs(httpReq, attrs, opts.Headers)
+	}
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID
@@ -243,7 +257,7 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	if privateTitle {
+	if private {
 		httpClient = privateTitleClient(httpClient)
 	}
 	httpResp, err := httpClient.Do(httpReq)
@@ -258,7 +272,7 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 	}()
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		if privateTitle {
+		if private {
 			return resp, privateTitleHTTPError(httpResp)
 		}
 		b, errRead := io.ReadAll(httpResp.Body)

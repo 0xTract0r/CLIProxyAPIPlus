@@ -29,19 +29,25 @@ const (
 )
 
 type Bridge struct {
-	key, scope, model string
-	id, base, mode    string
-	settings          Settings
-	client            *http.Client
-	vision            visionFunc
-	cache             *noteCache
-	history           *historyStore
-	historyLimit      int
+	timings                  *timingHistory
+	timingKey                [32]byte
+	timing                   *requestTiming
+	backup                   *textTarget
+	key, scope, model        string
+	id, base, mode           string
+	settings                 Settings
+	client                   *http.Client
+	vision                   visionFunc
+	visionMode, visionTarget string
+	cache                    *noteCache
+	history                  *historyStore
+	historyLimit             int
 }
 
 // Route keeps no credentials between requests. Operators can atomically
 // install or withdraw the private file after a normal backend deployment.
 type Route struct {
+	timings timingHistory
 	manager *auth.Manager
 	path    string
 	cache   noteCache
@@ -76,22 +82,43 @@ func (r *Route) active(name string) *Bridge {
 	}
 	for _, rec := range cfg.Routes {
 		if !rec.Disabled && (name == rec.Alias || name == Alias && rec.ID == legacyID) {
-			return r.bridge(rec, cfg.Scope)
+			b := r.bridge(rec, cfg.Scope)
+			if rec.UseBackup {
+				target := cfg.backupFor(rec)
+				if target == nil {
+					return nil
+				}
+				b.backup = &textTarget{base: target.BaseURL, key: target.Key, model: target.Upstream}
+				b.client = providerClient(target.BaseURL)
+			}
+			return b
 		}
 	}
 	return nil
 }
 
 func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
+	timingKey := routeTimingKey(scope, rec)
+	rec.visionDefaults()
 	model := rec.Vision
 	manager := r.manager
 	b := &Bridge{key: rec.Key, scope: scope, model: model, id: rec.ID, mode: rec.Mode, base: rec.BaseURL, cache: &r.cache, settings: rec.Settings, client: providerClient(rec.BaseURL)}
+	b.timings, b.timingKey = &r.timings, timingKey
+	b.visionMode = rec.VisionMode
+	b.visionTarget = strings.Join([]string{rec.VisionSource, rec.VisionBaseURL, rec.VisionTarget}, "\n")
 	if rec.RecentTokens != nil {
 		b.history = &r.history
 		b.historyLimit = *rec.RecentTokens
 	}
 	b.vision = func(ctx context.Context, data, question string) (string, error) {
-		if !registry.PrivateVisionAllowed(model) || manager.HomeEnabled() {
+		if manager.HomeEnabled() || model == "off" {
+			return "", errVision
+		}
+		ctx = isolatedVisionContext(ctx)
+		if rec.VisionSource != codexVision {
+			return r.inspectVision(ctx, rec, scope, data, question)
+		}
+		if !registry.PrivateVisionAllowed(model) {
 			return "", errVision
 		}
 		// No Gin context, user headers, conversation IDs, tool definitions,
@@ -176,9 +203,13 @@ func (r *Route) Models(c *gin.Context) []map[string]any {
 		if rec.Vision != "off" {
 			modalities = append(modalities, "image")
 		}
-		size, provider := contextSize, "compute-cheap"
-		if rec.BaseURL != defaultURL {
-			size, provider = 128000, "private-route"
+		base := rec.BaseURL
+		if rec.UseBackup {
+			base = cfg.backupFor(rec).BaseURL
+		}
+		size, provider := textWindow(base), "compute-cheap"
+		if base != defaultURL {
+			provider = "private-route"
 		}
 		models = append(models, gin.H{"id": rec.Alias, "private_route_id": rec.ID, "object": "model", "owned_by": provider, "display_name": rec.DisplayName, "description": rec.Description, "context_length": size, "input_modalities": modalities, "supported_input_modalities": modalities})
 	}
@@ -232,7 +263,9 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		return true
 	}
 	c.Header("Cache-Control", "no-store")
+	b = b.timed(c)
 	root, err := decodeRoot(raw, model)
+	defer func() { b.saveTiming(err != nil || c.IsAborted() || c.Request.Context().Err() != nil) }()
 	// Capture the original client body before any sanitization so image
 	// descriptions never reach the title excerpt; settle on every exit path.
 	var settleTitle func(bool)

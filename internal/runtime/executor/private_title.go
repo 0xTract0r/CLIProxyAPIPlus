@@ -124,3 +124,51 @@ func privateTitleResult(ctx context.Context, resp *cliproxyexecutor.Response, er
 func privateTitleHTTPError(resp *http.Response) error {
 	return statusErr{code: resp.StatusCode, msg: "private title response rejected"}
 }
+
+// Recheck the pinned private image request after account selection and alias
+// resolution. The compatibility channel must still refer to the same origin.
+func privateVisionAllowed(provider string, a *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, compat *config.OpenAICompatibility) bool {
+	if opts.Alt != cliproxyexecutor.PrivateVisionAlt || a == nil || a.Disabled || a.ID == "" ||
+		opts.Metadata[cliproxyexecutor.PinnedAuthMetadataKey] != a.ID || opts.Stream ||
+		len(opts.Headers) != 0 || len(opts.Query) != 0 || req.Metadata["action"] != nil ||
+		!bytes.Equal(req.Payload, opts.OriginalRequest) {
+		return false
+	}
+	requested, _ := opts.Metadata[cliproxyexecutor.RequestedModelMetadataKey].(string)
+	if requested == "" || requested != gjson.GetBytes(req.Payload, "model").String() ||
+		cliproxyexecutor.ResponseFormatOrSource(opts) != opts.SourceFormat {
+		return false
+	}
+	if provider == "claude" {
+		return a.Provider == "claude" && a.Attributes["compat_name"] == "" && requested == req.Model &&
+			strings.HasPrefix(requested, "claude-") && opts.SourceFormat == sdktranslator.FromString("claude") &&
+			opts.Metadata["cc_vision_source"] == "claude" && opts.Metadata["cc_vision_target"] == ""
+	}
+	if compat == nil || opts.SourceFormat != sdktranslator.FormatOpenAI {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(compat.Name))
+	target := strings.TrimRight(strings.TrimSpace(compat.BaseURL), "/")
+	if provider != util.OpenAICompatibleProviderKey(name) || convtitle.ProviderForAuth(a) != "openai:"+name ||
+		opts.Metadata["cc_vision_source"] != "channel:"+name || opts.Metadata["cc_vision_target"] != target {
+		return false
+	}
+	if prefix := strings.TrimSpace(a.Prefix); prefix != "" {
+		requested = strings.TrimPrefix(requested, prefix+"/")
+	}
+	if !privateCompatMatch(a, compat, requested, req.Model) {
+		return false
+	}
+	for _, model := range compat.Models {
+		if model.Image || strings.TrimSpace(model.Name) != req.Model ||
+			(requested != req.Model && requested != strings.TrimSpace(model.Alias)) {
+			continue
+		}
+		for _, modality := range model.InputModalities {
+			if strings.EqualFold(strings.TrimSpace(modality), "image") {
+				return true
+			}
+		}
+	}
+	return false
+}

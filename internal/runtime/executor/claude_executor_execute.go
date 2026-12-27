@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
@@ -23,6 +24,13 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		if !privateTitleAllowed(ctx, "claude", auth, req, opts, nil) || e.Identifier() != "claude" {
 			return resp, denyPrivateTitle()
 		}
+	}
+	privateVision := opts.Alt == cliproxyexecutor.PrivateVisionAlt
+	if privateVision && !privateVisionAllowed(e.Identifier(), auth, req, opts, nil) {
+		return resp, statusErr{code: http.StatusForbidden, msg: "private vision route unavailable"}
+	}
+	private := privateTitle || privateVision
+	if private {
 		defer privateTitleResult(ctx, &resp, &err)
 	}
 	ctx = contextWithClaudeInboundHeaders(ctx, opts.Headers)
@@ -40,7 +48,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	if baseURL == "" {
 		baseURL = "https://api.anthropic.com"
 	}
-	if privateTitle && (baseURL != "https://api.anthropic.com" || upstreamModel != baseModel || apiKey == "") {
+	if privateVision {
+		baseURL = strings.TrimRight(baseURL, "/")
+	}
+	if private && (baseURL != "https://api.anthropic.com" || upstreamModel != baseModel || apiKey == "") {
 		return resp, denyPrivateTitle()
 	}
 	url := fmt.Sprintf("%s/v1/messages?beta=true", baseURL)
@@ -275,8 +286,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	// User rules match the fully prepared business body and are applied only once.
 	// main(#179 privateTitle): gateway-internal title requests must not carry the
 	// caller's payload config/user rules, so skip ApplyPayloadConfig for them.
+	// #184 privateVision: private vision requests are gateway-internal too.
 	var touchedPayloadPaths map[string]bool
-	if !privateTitle {
+	if !private {
 		touchedPayloadPaths = helps.ApplyPayloadConfigWithTrackedPathsDoc(
 			e.cfg, baseModel, to.String(), from.String(), "", doc, stripTranslatedDefaultMaxTokens(from, originalPayload, originalTranslated),
 			helps.PayloadRequestedModel(opts, req.Model), helps.PayloadRequestPath(opts), opts.Headers,
@@ -363,7 +375,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	ctx = helps.WithRuntimeTransportHostFromRequest(ctx, httpReq)
 	httpClient := newProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	if privateTitle {
+	if private {
 		httpClient = privateTitleClient(httpClient)
 	}
 	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq)
@@ -384,7 +396,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	defer attempt.Abandon()
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		if privateTitle {
+		if private {
 			_ = httpResp.Body.Close()
 			return resp, privateTitleHTTPError(httpResp)
 		}
