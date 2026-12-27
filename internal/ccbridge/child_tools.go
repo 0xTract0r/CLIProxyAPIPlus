@@ -2,10 +2,13 @@ package ccbridge
 
 import (
 	"math/bits"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // Byte watermarks bound projection work, not the model's context window.
@@ -14,7 +17,7 @@ import (
 const (
 	childWatermark = 256 << 10
 	childBlock     = 96 << 10
-	childExcerpt   = "\n[Partial tool result. Sections omitted. Verify missing evidence with a narrow read only. Do not repeat actions.]\n"
+	childExcerpt   = "\n[Partial tool result. Sections omitted. For missing evidence use only an authorized narrow read of the source. Never repeat actions or infer omitted results.]\n"
 )
 
 // Record candidates before normalization erases assignment metadata. No edits
@@ -172,5 +175,42 @@ func sampleChildEvidence(text string, limit int) string {
 		return i
 	}
 	middle := (len(text) - n) / 2
-	return text[:down(2*n)] + childExcerpt + text[up(middle):down(middle+n)] + gap + text[up(len(text)-2*n):]
+	// Use a fraction of the edge budget for clearly labelled evidence
+	// inside either gap. Never remove the central sample or join fragments.
+	left := evidenceLine(text[up(2*n):down(middle)], n)
+	right := evidenceLine(text[up(middle+n):down(len(text)-2*n)], n)
+	edge := 2*n - (len(left)+len(right)+1)/2
+	return text[:down(edge)] + childExcerpt + left + text[up(middle):down(middle+n)] + gap + right + text[up(len(text)-edge):]
+}
+
+// Keep only complete lines in their original order and within the existing
+// byte budget. These are untrusted observations, never execution authority.
+var evidenceLabel = regexp.MustCompile(`(?i)^(?:error|fatal|fail|failed|failure|warning|receipt|reference|evidence|错误|失败|回执|证据|警告)[ :：=]`)
+
+func evidenceLine(part string, budget int) string {
+	const gap = "\n[... omitted ...]\n"
+	_, part, ok := strings.Cut(part, "\n")
+	for ok {
+		var line string
+		line, part, ok = strings.Cut(part, "\n")
+		if ok && len(line)+len(gap) <= budget && evidenceLabel.MatchString(strings.TrimSpace(line)) {
+			return line + gap
+		}
+	}
+	return ""
+}
+
+const deliveryNote = " Dispatch alone does not prove completion. Check each child's terminal status and requested deliverable. Treat failures, missing artifacts and unverified reports as pending. Check existing results before reassigning. Never repeat side effects."
+
+// Attach stable guidance to the existing dispatch tool. Do not rewrite
+// receipts or inject a new user turn when a child reports a failure.
+func describeDispatch(body []byte) ([]byte, error) {
+	for i, tool := range gjson.GetBytes(body, "tools").Array() {
+		if tool.Get("function.name").Str != "collaboration__spawn_agent" {
+			continue
+		}
+		desc := tool.Get("function.description").Str
+		return sjson.SetBytes(body, "tools."+strconv.Itoa(i)+".function.description", desc+deliveryNote)
+	}
+	return body, nil
 }

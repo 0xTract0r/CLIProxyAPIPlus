@@ -77,6 +77,9 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 			return nil, nil, sourceErr
 		}
 		body, err = distinctChatTools(body)
+		if err == nil && !compact && b.backup == nil && model == upstream {
+			body, err = describeDispatch(body)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -214,22 +217,34 @@ func (b *Bridge) complete(c *gin.Context, root map[string]any, compact bool, ref
 	if (err != errRetryReply && err != errEmptyReply) || c.Writer.Written() || c.Request.Context().Err() != nil {
 		return err
 	}
-	plan.body, err = correctedRequest(body)
+	cause := errInvalidReply
+	if b.desktop1214() && b.backup == nil && !compact {
+		note := correction
+		if err == errEmptyReply {
+			cause = errEmptyReply
+			note = emptyContinuation
+		}
+		plan.previousCommands = previousCommands(body)
+		plan.body, err = sjson.SetBytes(body, "messages.-1", gin.H{"role": "system", "content": note})
+	} else {
+		plan.body, err = correctedRequest(body)
+	}
 	if err != nil || len(plan.body) > maxBody {
-		return errInvalidReply
+		return cause
 	}
 	return b.sendAttempt(c, plan)
 }
 
 type chatPlan struct {
-	cursor          *replyCursor
-	root            map[string]any
-	compact, stream bool
-	body, source    []byte
-	tail            []historyGroup
-	history         historyRequest
-	refs            []string
-	notes           string
+	previousCommands map[commandKey]bool
+	cursor           *replyCursor
+	root             map[string]any
+	compact, stream  bool
+	body, source     []byte
+	tail             []historyGroup
+	history          historyRequest
+	refs             []string
+	notes            string
 }
 
 func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
@@ -277,7 +292,11 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		if primary && !compact {
 			b.timing.OutputFailure = replyFailure(err)
 			if b.timing.OutputFailure != "" {
-				record.Fail.StatusCode = http.StatusUnprocessableEntity
+				if err != errUnavailable && err != errInterrupted {
+					record.Fail.StatusCode = http.StatusUnprocessableEntity
+				} else if record.Fail.StatusCode == 0 {
+					record.Fail.StatusCode = http.StatusBadGateway
+				}
 				record.Fail.Body = b.timing.OutputFailure
 			}
 		}
@@ -285,6 +304,22 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		b.timing.observe(&record)
 		usage.PublishRecord(reportCtx, record)
 	}()
+	// Desktop may retry the same 5xx at both HTTP and stream layers.
+	// Preserve transient recovery but terminate a repeated failure explicitly.
+	// Never reconnect a partial stream or an ambiguous write on its behalf.
+	if sid := visionSession(c, root); primary && plan.cursor != nil && sid != "" {
+		defer func() {
+			if ctx.Err() != nil {
+				return
+			}
+			transient := err == errUpstream && (record.Fail.StatusCode >= 500 || b.timing.TransportFailure == "before_connection")
+			if b.stopReplay(sid, body, transient) {
+				err = errUnavailable
+			} else if err == errUploadStalled || (err == errUpstream && !transient && record.Fail.StatusCode == 0) {
+				err = errInterrupted
+			}
+		}()
+	}
 	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
 	if upload != nil {
 		upload.active.Store(false)
@@ -317,7 +352,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		}
 		var guard *replyGuard
 		if b.desktop1214() {
-			guard = &replyGuard{cursor: plan.cursor, scan: replyScan{strict: primary}}
+			guard = &replyGuard{previousCommands: plan.previousCommands, cursor: plan.cursor, scan: replyScan{strict: primary}}
 		}
 		return streamChat(ctx, &timedStream{ResponseWriter: c.Writer, timing: b.timing}, source, reader, &record, guard)
 	}
@@ -334,7 +369,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		return errLimit
 	}
 	if b.desktop1214() {
-		guard := replyGuard{scan: replyScan{strict: primary}}
+		guard := replyGuard{previousCommands: plan.previousCommands, scan: replyScan{strict: primary}}
 		guard.observe(raw, "message")
 		if gjson.GetBytes(raw, "error").IsObject() {
 			return errUpstream

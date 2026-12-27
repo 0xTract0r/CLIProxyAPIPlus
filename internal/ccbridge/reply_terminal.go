@@ -3,10 +3,14 @@ package ccbridge
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
+
+var errUnavailable = errors.New("upstream unavailable after repeated client requests")
+var errInterrupted = errors.New("upstream interrupted; verify previous steps")
 
 // A terminal Responses event stops Desktop from reconnecting to replay a
 // failed turn. A generic error frame or HTTP 422 can trigger multiple retries.
@@ -29,6 +33,10 @@ func replyFailure(err error) string {
 		return "invalid_model_output"
 	case errEmptyReply:
 		return "empty_model_output"
+	case errUnavailable:
+		return "upstream_unavailable"
+	case errInterrupted:
+		return "upstream_interrupted"
 	case errOutputLimit:
 		return "max_output_tokens"
 	}

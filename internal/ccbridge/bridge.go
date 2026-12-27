@@ -295,6 +295,9 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		err = normalizeDesktopReceipts(root)
 	}
 	primary := b.desktop1214() && b.backup == nil
+	if err == nil && primary {
+		restoreChildBootstrap(root)
+	}
 	var calls map[string]string
 	if err == nil && primary && !compact {
 		calls = childToolCandidates(root)

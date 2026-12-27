@@ -172,6 +172,46 @@ func omitMalformedHistory(root map[string]any, strict bool) {
 	}
 }
 
+// Only an empty, clean stop may use this suffix. Keep the validated transcript
+// byte-for-byte, including completed tool batches, instead of changing the
+// system prefix cached for the turn. Never add a synthetic user authorization.
+const emptyContinuation = "Recovery after an empty response. This is not a new request or authorization. Resume the latest valid task from the existing results. Do not repeat completed actions or retry actions with uncertain outcomes. If done, give the verified result. If blocked, state what is missing. Otherwise use only an authorized, necessary new structured tool call. Never emit an empty answer."
+
+// The recovery generation must not resubmit an immediately preceding command.
+// Match the command independent of polling and output limits. Different steps
+// and write_stdin polls remain available. This is not general idempotency.
+func previousCommands(body []byte) map[commandKey]bool {
+	messages := gjson.GetBytes(body, "messages").Array()
+	i := len(messages) - 1
+	for i >= 0 && messages[i].Get("role").Str == "tool" {
+		i--
+	}
+	if i < 0 || i == len(messages)-1 || messages[i].Get("role").Str != "assistant" {
+		return nil
+	}
+	var commands map[commandKey]bool
+	for _, call := range messages[i].Get("tool_calls").Array() {
+		cmd := commandIdentity(call.Get("function.name").Str, call.Get("function.arguments").Str)
+		if cmd.cmd != "" {
+			if commands == nil {
+				commands = make(map[commandKey]bool)
+			}
+			commands[cmd] = true
+		}
+	}
+	return commands
+}
+
+type commandKey struct{ cmd, workdir string }
+
+func commandIdentity(name, args string) commandKey {
+	switch name {
+	case "exec_command", "functions__exec_command":
+		return commandKey{strings.TrimSpace(gjson.Get(args, "cmd").Str), gjson.Get(args, "workdir").Str}
+	}
+	return commandKey{}
+}
+
 func correctedRequest(body []byte) ([]byte, error) {
 	ms := gjson.GetBytes(body, "messages")
 	first := ms.Get("0")
@@ -190,6 +230,7 @@ func correctedRequest(body []byte) ([]byte, error) {
 
 // Don't retry mixed replies, terminal failures, or tool-only deltas.
 type replyGuard struct {
+	previousCommands     map[commandKey]bool
 	cursor               *replyCursor
 	scan                 replyScan
 	tool, stop           bool
@@ -312,6 +353,9 @@ func (g *replyGuard) terminal() error {
 		if strings.TrimSpace(c.id) == "" || seen[c.id] || strings.TrimSpace(c.name) == "" || !gjson.Valid(args) || !gjson.Parse(args).IsObject() {
 			return errInvalidReply
 		}
+		if g.previousCommands != nil && g.previousCommands[commandIdentity(c.name, args)] {
+			return errInvalidReply
+		}
 		seen[c.id] = true
 	}
 	if g.scan.invalid || (len(g.calls) == 0 && !g.scan.visible && strings.TrimSpace(g.scan.pending) == "") {
@@ -348,8 +392,9 @@ func (g *replyGuard) forward(line []byte, done bool, send func([]byte) error) er
 			}
 		}
 	}
-	// Hold the tool finalization frame until the response is validated.
-	if !done && g.tool && (g.stop || g.toolFinish) {
+	// Until the merged command is checked, even partial arguments must not
+	// reach Desktop. Ordinary streams still hold only the finalization frame.
+	if !done && g.tool && (g.stop || g.toolFinish || g.previousCommands != nil) {
 		if g.size+len(line) > 16<<20 || len(g.held) >= 4096 {
 			return errInvalidReply
 		}
