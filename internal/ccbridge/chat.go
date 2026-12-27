@@ -63,7 +63,7 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 		}
 		body, _ = sjson.SetBytes(body, "messages.-1", gin.H{"role": "user", "content": "Return only the continuation summary."})
 		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
-	} else if effort == "none" {
+	} else if effort == "none" || (b.desktop1214() && model == upstream && forcedToolChoice(body)) {
 		body, _ = sjson.DeleteBytes(body, "reasoning_effort")
 	}
 	if stream {
@@ -88,6 +88,14 @@ func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, 
 		return nil, nil, err
 	}
 	return body, source, nil
+}
+
+// CC rejects forced tools together with high reasoning. Inspect the
+// translated choice so a request without tools keeps its normal effort.
+func forcedToolChoice(body []byte) bool {
+	choice := gjson.GetBytes(body, "tool_choice")
+	return (choice.Type == gjson.String && choice.Str == "required") ||
+		(choice.Get("type").String() == "function" && strings.TrimSpace(choice.Get("function.name").String()) != "")
 }
 
 func validateChat(body []byte) error {
@@ -227,6 +235,14 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	if err != nil {
 		return errUpstream
 	}
+	primary := b.desktop1214() && b.backup == nil
+	var upload *uploadProgress
+	if primary {
+		upload = new(uploadProgress)
+		req = req.WithContext(context.WithValue(req.Context(), uploadKey{}, upload))
+		// Never give the transport a replayable POST after an ambiguous write.
+		req.GetBody = nil
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+target.key)
 	// Keep the authenticated caller separate from the upstream key and the
@@ -253,6 +269,18 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		usage.PublishRecord(reportCtx, record)
 	}()
 	resp, err := reporter.TrackHTTPClient(b.client).Do(req)
+	if upload != nil {
+		upload.active.Store(false)
+		if err != nil {
+			cancelled := ctx.Err() != nil
+			stalled := !cancelled && upload.stalled.Load()
+			b.timing.transportFailure(cancelled, stalled)
+			if stalled {
+				record.Fail.StatusCode = http.StatusGatewayTimeout
+				return errUploadStalled
+			}
+		}
+	}
 	if err != nil {
 		return errUpstream
 	}
@@ -266,7 +294,7 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	}
 	if stream && !compact {
 		var reader io.Reader = resp.Body
-		// 兼容遗漏 SSE 响应类型的渠道，避免与 UsageReporter 的自动观察重复。
+		// Observe SSE manually only when the reporter cannot detect its content type.
 		if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 			reader = io.TeeReader(reader, reporter.ContentEventObserver())
 		}

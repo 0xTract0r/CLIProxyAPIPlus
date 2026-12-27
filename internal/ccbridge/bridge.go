@@ -103,6 +103,9 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	model := rec.Vision
 	manager := r.manager
 	b := &Bridge{key: rec.Key, scope: scope, model: model, id: rec.ID, mode: rec.Mode, base: rec.BaseURL, cache: &r.cache, settings: rec.Settings, client: providerClient(rec.BaseURL)}
+	if b.desktop1214() && !rec.UseBackup {
+		b.client.Transport = desktopTransport
+	}
 	b.timings, b.timingKey = &r.timings, timingKey
 	b.visionMode = rec.VisionMode
 	b.visionTarget = strings.Join([]string{rec.VisionSource, rec.VisionBaseURL, rec.VisionTarget}, "\n")
@@ -323,6 +326,8 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	case nil:
 	case errInvalidReply, errRetryReply:
 		fail(c, 422, errInvalidReply.Error())
+	case errUploadStalled:
+		fail(c, http.StatusGatewayTimeout, errUploadStalled.Error())
 	case errVision:
 		fail(c, 502, errVision.Error())
 	case errLimit:
