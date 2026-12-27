@@ -2574,7 +2574,7 @@ func (m *Manager) pickNextLegacyOnce(ctx context.Context, provider, model string
 		if !eligibility.allows(candidate) {
 			continue
 		}
-		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
+		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) && !m.manualVisionMatch(candidate, model, opts) {
 			continue
 		}
 		// Fork subscription gate: skip accounts whose plan is not entitled to the
@@ -2713,6 +2713,33 @@ func (m *Manager) SelectAuthExcluding(ctx context.Context, provider, model strin
 		return nil, &Error{Code: "home_unavailable", Message: "legacy auth selection is unavailable while Home is enabled", HTTPStatus: http.StatusServiceUnavailable}
 	}
 	selected, _, errPick := m.pickNextLegacy(ctx, provider, model, opts, tried)
+	// A channel may have several keys with different egress settings.
+	// Exclude unusable keys before pinning, without making network attempts
+	// or changing their cooldown state. The transport provider may take the
+	// manager lock, so do not call it while enumerating auths under RLock.
+	// v8 note: SelectAuthExcluding carries a caller-supplied tried set (nil on
+	// the private-vision path), so seed skipped with it to keep re-picks from
+	// resurrecting an already-excluded credential.
+	if opts.Alt == cliproxyexecutor.PrivateVisionAlt && opts.Metadata["cc_vision_target"] != nil {
+		var skipped map[string]struct{}
+		for errPick == nil && isConfiguredOpenAICompatAuth(selected) && m.PrivateVisionEgressMissing(selected) {
+			if skipped == nil {
+				skipped = make(map[string]struct{}, len(tried))
+				for id := range tried {
+					skipped[id] = struct{}{}
+				}
+			}
+			if _, repeated := skipped[selected.ID]; repeated {
+				return nil, ErrPrivateVisionEgress
+			}
+			skipped[selected.ID] = struct{}{}
+			selected, _, errPick = m.pickNextLegacy(ctx, provider, model, opts, skipped)
+		}
+		var selectionErr *Error
+		if len(skipped) > 0 && errors.As(errPick, &selectionErr) && selectionErr.Code == "auth_not_found" {
+			return nil, ErrPrivateVisionEgress
+		}
+	}
 	if errPick != nil {
 		return nil, unwrapExecutionBoundaryError(errPick)
 	}
@@ -3094,7 +3121,7 @@ func (m *Manager) pickNextMixedLegacyOnce(ctx context.Context, providers []strin
 		if _, ok := m.executorLocked(providerKey); !ok {
 			continue
 		}
-		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
+		if modelKey != "" && !m.authSupportsRouteModel(registryRef, candidate, model) && !m.manualVisionMatch(candidate, model, opts) {
 			continue
 		}
 		// Fork subscription gate: skip accounts whose plan is not entitled to the
@@ -3252,7 +3279,7 @@ func (m *Manager) pickNextMixed(ctx context.Context, providers []string, model s
 	opts.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey] = "mixed"
 	opts.Metadata[cliproxyexecutor.SessionAffinityModelMetadataKey] = model
 
-	if m.hasPluginScheduler() || !m.useSchedulerFastPath() {
+	if (opts.Alt == cliproxyexecutor.PrivateVisionAlt && opts.Metadata["cc_vision_manual"] == true) || m.hasPluginScheduler() || !m.useSchedulerFastPath() {
 		return m.pickNextMixedLegacy(ctx, providers, model, opts, tried)
 	}
 

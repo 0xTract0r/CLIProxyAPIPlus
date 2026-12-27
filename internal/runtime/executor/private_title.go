@@ -159,10 +159,21 @@ func privateVisionAllowed(provider string, a *cliproxyauth.Auth, req cliproxyexe
 	if !privateCompatMatch(a, compat, requested, req.Model) {
 		return false
 	}
+	// A channel without a model list accepts an explicit ID only. Recheck
+	// this against current config even after the scheduler pinned the key.
+	manual := opts.Metadata["cc_vision_manual"] == true
+	if len(compat.Models) == 0 || manual {
+		return manual && len(compat.Models) == 0 && requested == req.Model
+	}
 	for _, model := range compat.Models {
 		if model.Image || strings.TrimSpace(model.Name) != req.Model ||
 			(requested != req.Model && requested != strings.TrimSpace(model.Alias)) {
 			continue
+		}
+		// Missing metadata is unknown. An explicit text-only declaration
+		// still excludes this model.
+		if len(model.InputModalities) == 0 {
+			return true
 		}
 		for _, modality := range model.InputModalities {
 			if strings.EqualFold(strings.TrimSpace(modality), "image") {
