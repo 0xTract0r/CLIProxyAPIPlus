@@ -137,7 +137,11 @@ func TestReplyRetryStops(t *testing.T) {
 			if mixed {
 				want = 1
 			}
-			if hits != want || w.Code != 422 || strings.Contains(w.Body.String(), "never-execute") || strings.Contains(w.Body.String(), "tool_call") {
+			failed := w.Code == 422
+			if stream {
+				failed = w.Code == 200 && strings.Contains(w.Body.String(), "event: response.incomplete") && !strings.Contains(w.Body.String(), "response.completed")
+			}
+			if hits != want || !failed || strings.Contains(w.Body.String(), "never-execute") || strings.Contains(w.Body.String(), "tool_call") {
 				t.Errorf("terminal failure: %d, hits %d", w.Code, hits)
 			}
 		}

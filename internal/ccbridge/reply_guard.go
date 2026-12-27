@@ -11,6 +11,8 @@ import (
 
 var (
 	errRetryReply   = errors.New("malformed assistant output before delivery")
+	errOutputLimit  = errors.New("model output limit reached; verify partial results and request a smaller step")
+	errEmptyReply   = errors.New("empty model output; verify previous steps before continuing")
 	errInvalidReply = errors.New("invalid model output; verify previous steps before continuing")
 )
 
@@ -21,6 +23,7 @@ const correction = "The previous generation used invalid output formatting and w
 // Keep partial delimiters across deltas, but release ordinary text promptly.
 type replyScan struct {
 	visible, invalid bool
+	strict           bool
 	pending          string
 	inLine, escaped  bool
 	fence            byte
@@ -104,6 +107,16 @@ func (s *replyScan) feed(text string) {
 					return
 				}
 			}
+			if s.strict {
+				// A delimiter may follow prose, start at a chunk boundary,
+				// or be missing the opening angle bracket entirely.
+				if c == '<' && s.match(text, text, "<analysis>", "</analysis>", "<think>", "</think>", "<final>", "</final>", "<lemma>", "</lemma>") {
+					return
+				}
+				if (c == '|' || c == "｜"[0]) && s.match(text, text, "｜DSML｜", "|DSML|") {
+					return
+				}
+			}
 			if c == '<' && s.match(text, text, "<｜DSML｜", "</｜DSML｜", "<|DSML|", "</|DSML|") {
 				return
 			}
@@ -116,12 +129,18 @@ func (s *replyScan) feed(text string) {
 
 func (s *replyScan) finish() {
 	partial := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(s.pending, "@@")))
+	if s.strict {
+		switch partial {
+		case "</think", "</analysis", "<final", "</final", "<lemma", "</lemma":
+			s.invalid = true
+		}
+	}
 	if strings.HasPrefix(partial, "<analysis") || strings.HasPrefix(partial, "<think") || strings.HasPrefix(partial, "*** begin pat") || strings.Contains(partial, "dsml") {
 		s.invalid = true
 	}
 }
 
-func omitMalformedHistory(root map[string]any) {
+func omitMalformedHistory(root map[string]any, strict bool) {
 	input, _ := root["input"].([]any)
 	for _, raw := range input {
 		item, _ := raw.(map[string]any)
@@ -133,7 +152,7 @@ func omitMalformedHistory(root map[string]any) {
 		default:
 			continue
 		}
-		var s replyScan
+		s := replyScan{strict: strict}
 		switch content := item["content"].(type) {
 		case string:
 			s.feed(content)
@@ -171,6 +190,7 @@ func correctedRequest(body []byte) ([]byte, error) {
 
 // Don't retry mixed replies, terminal failures, or tool-only deltas.
 type replyGuard struct {
+	cursor               *replyCursor
 	scan                 replyScan
 	tool, stop           bool
 	calls                map[int64]*replyCall
@@ -296,6 +316,9 @@ func (g *replyGuard) terminal() error {
 	}
 	if g.scan.invalid || (len(g.calls) == 0 && !g.scan.visible && strings.TrimSpace(g.scan.pending) == "") {
 		if !g.tool && g.stop {
+			if g.scan.strict && !g.scan.invalid {
+				return errEmptyReply
+			}
 			return errRetryReply
 		}
 		return errInvalidReply

@@ -39,6 +39,9 @@ type routeTiming struct {
 	FlushMS          *int64 `json:"flush_ms,omitempty"`
 	TextMS           *int64 `json:"text_ms,omitempty"`
 	Failed           bool   `json:"failed"`
+	Excerpted        int    `json:"excerpted_tools,omitempty"`
+	OmittedBytes     int    `json:"omitted_tool_bytes,omitempty"`
+	OutputFailure    string `json:"output_failure,omitempty"`
 	TransportFailure string `json:"transport_failure,omitempty"`
 }
 

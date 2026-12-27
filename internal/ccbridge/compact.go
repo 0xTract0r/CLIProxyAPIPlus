@@ -25,8 +25,8 @@ const (
 // A client-supplied compaction_summary cannot manufacture this Go value.
 type openedCheckpoint struct{}
 
-// Desktop 在普通流式 Responses 末尾触发压缩，旧 /compact 则只接受非流式请求。
-// 先还原本路由签发的摘要，再统一执行图片筛查、历史归一化和工具配对检查。
+// Desktop appends a streaming compaction trigger. Legacy /compact is non-streaming.
+// Open the summary before applying media, normalization and pairing checks.
 func (b *Bridge) prepareCompaction(root map[string]any, compact bool) (bool, error) {
 	stream := root["stream"] == true
 	if compact && stream {
@@ -63,8 +63,8 @@ func (b *Bridge) prepareCompaction(root map[string]any, compact bool) (bool, err
 	return compact, nil
 }
 
-// 仅供本桥接器签发和回放，无需保存会话状态。别名变更、进程重启不影响回放。
-// 密钥轮换、调用方、供应商地址或路由身份变更会使旧摘要失效。
+// Aliases and restarts do not invalidate this stateless summary.
+// Rotate the key, caller, provider or route to invalidate earlier summaries.
 func (b *Bridge) summaryCipher() (cipher.AEAD, error) {
 	info := compactPrefix + "\x00" + b.scope + "\x00" + b.id + "\x00" + b.baseURL()
 	key, err := hkdf.Key(sha256.New, []byte(b.key), nil, info, 32)
@@ -113,7 +113,15 @@ func (b *Bridge) streamCompaction(w gin.ResponseWriter, model string, start time
 	item := gin.H{"type": "compaction", "id": "cmp_" + uuid.NewString(),
 		"encrypted_content": compactPrefix + base64.RawURLEncoding.EncodeToString(sealed)}
 	if len(tail) > 0 {
-		history.store.put(history.key(item["encrypted_content"].(string)), tail)
+		summary := item["encrypted_content"].(string)
+		if history.primary != nil {
+			if id, selected := history.carryID(aead, summary, tail); id != "" {
+				item["id"] = id
+				history.store.put(history.key(summary+"\x00"+id), selected)
+			}
+		} else {
+			history.store.put(history.key(summary), tail)
+		}
 	}
 	created := gin.H{"id": "resp_" + uuid.NewString(), "object": "response", "model": model,
 		"created_at": start.Unix(), "status": "in_progress", "output": []gin.H{}}
