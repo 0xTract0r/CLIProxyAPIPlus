@@ -139,6 +139,11 @@ func (s *codexSearchAPIKeyFirstSelector) Pick(_ context.Context, _ string, _ str
 }
 
 func (e *codexSearchCaptureExecutor) HttpRequest(_ context.Context, selected *auth.Auth, req *http.Request) (*http.Response, error) {
+	// Some other test executors embed this capture. A background quota
+	// request must never consume their single search response.
+	if req == nil || req.Method != http.MethodPost || req.Body == nil {
+		return nil, errors.New("search fixture expects a POST with a body")
+	}
 	if e.httpErr != nil {
 		return nil, e.httpErr
 	}
@@ -181,8 +186,11 @@ func (e *codexSearchCaptureExecutor) HttpRequest(_ context.Context, selected *au
 // The background quota-snapshot poller (fetchQuotaJSON) issues GET probes built
 // with http.NewRequestWithContext(..., nil), whose Body is nil. Before the
 // guard, io.ReadAll(nil) panicked inside this mock off the test goroutine,
-// crashing the whole internal/api test binary; a GET with no body is valid
-// HTTP, so the mock must treat it as an empty body.
+// crashing the whole internal/api test binary; a GET with no body is valid HTTP.
+// #196 forward-port: the mock now rejects a bodyless/non-POST probe with an
+// error (instead of absorbing it as a 200) so a stray background poll can never
+// consume the single search response it captures. The panic-safety invariant is
+// preserved: the guard returns before io.ReadAll and captures nothing.
 func TestCodexSearchCaptureExecutorHandlesNilBody(t *testing.T) {
 	exec := &codexSearchCaptureExecutor{}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://chatgpt.com/backend-api/wham/usage", nil)
@@ -193,14 +201,14 @@ func TestCodexSearchCaptureExecutorHandlesNilBody(t *testing.T) {
 		t.Fatalf("precondition: GET request body = %v, want nil", req.Body)
 	}
 	resp, errHTTP := exec.HttpRequest(context.Background(), &auth.Auth{ID: "codex.json"}, req)
-	if errHTTP != nil {
-		t.Fatalf("HttpRequest with nil body returned error: %v", errHTTP)
+	if errHTTP == nil {
+		t.Fatalf("HttpRequest with nil body should reject, got resp = %+v", resp)
 	}
-	if resp == nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("HttpRequest with nil body response = %+v, want 200", resp)
+	if resp != nil {
+		t.Fatalf("rejected probe returned a response: %+v", resp)
 	}
-	if len(exec.body) != 0 {
-		t.Fatalf("nil request body captured as %q, want empty", string(exec.body))
+	if exec.request != nil || len(exec.authIDs) != 0 || len(exec.body) != 0 {
+		t.Fatalf("nil-body probe mutated the search capture: request=%v authIDs=%v body=%q", exec.request, exec.authIDs, string(exec.body))
 	}
 }
 
@@ -4667,4 +4675,13 @@ func TestCodexAlphaSearchRequiresOAuthCredential(t *testing.T) {
 			t.Fatalf("selected auth IDs = %v, want none", executor.authIDs)
 		}
 	})
+}
+func TestSearchCaptureRejectsBackgroundGET(t *testing.T) {
+	e := &codexSearchCaptureExecutor{}
+	req := httptest.NewRequest(http.MethodGet, "/backend-api/wham/usage", nil)
+	req.Body = nil
+	_, err := e.HttpRequest(t.Context(), &auth.Auth{ID: "poll"}, req)
+	if err == nil || e.request != nil || len(e.authIDs) != 0 || e.body != nil {
+		t.Fatal("quota poll mutated search capture")
+	}
 }

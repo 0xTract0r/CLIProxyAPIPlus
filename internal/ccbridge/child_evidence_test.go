@@ -62,3 +62,27 @@ func TestMalformedRetryPrefix(t *testing.T) {
 		t.Fatal("missing recovery")
 	}
 }
+
+func TestChildEvidenceLastFailure(t *testing.T) {
+	const first = "REFERENCE: output-4"
+	const failed = "失败：未生成交付物"
+	part := "edge\n" + first + "\nnoise\n" + failed + "\nedge"
+	if got := evidenceLine(part, 150); !strings.Contains(got, first) || strings.Index(got, failed) < strings.Index(got, first) {
+		t.Fatal("missing later failure or changed evidence order")
+	}
+	if got := evidenceLine(part, 52); !strings.Contains(got, failed) || len(got) > 52 {
+		t.Fatal("earlier reference displaced failure")
+	}
+	if got := evidenceLine(part+"\nERROR: second failure\nedge", 52); !strings.Contains(got, "second failure") {
+		t.Fatal("newest failure lost")
+	}
+}
+func TestChildFollowupVerification(t *testing.T) {
+	for _, name := range []string{"collaboration__followup_task", "collaboration__wait_agent", "unrelated__wait_agent"} {
+		body := []byte(`{"tools":[{"type":"function","function":{"name":"` + name + `","description":"original"}}]}`)
+		updated, err := describeDispatch(body)
+		if err != nil || strings.Contains(string(updated), deliveryNote) != strings.HasPrefix(name, "collaboration__") {
+			t.Fatal(name)
+		}
+	}
+}

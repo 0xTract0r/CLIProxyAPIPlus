@@ -293,6 +293,9 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	}
 	if err == nil && b.desktop1214() {
 		err = normalizeDesktopReceipts(root)
+		if err == errPicture {
+			b.rejectInput("desktop_receipt", err)
+		}
 	}
 	primary := b.desktop1214() && b.backup == nil
 	if err == nil && primary {
@@ -327,6 +330,9 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 			cursor = &replyCursor{}
 		}
 		err = b.complete(c, root, compact, refs, history, calls, cursor)
+		if err == errPicture {
+			b.rejectInput("chat_projection", err)
+		}
 		if cursor != nil && replyFailure(err) != "" {
 			cursor.incomplete(c, err)
 			return true

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tidwall/gjson"
 	_ "golang.org/x/image/webp"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
@@ -163,13 +164,13 @@ func cleanToolText(text string) string {
 func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	optimized := b.desktop1214()
 	clean := func(text string) (string, bool) {
-		web := false
+		original := text
 		if optimized {
-			projected := cleanNetworkImageURLs(text)
-			text = cleanWebImageURLs(projected)
-			web = text != projected
+			text = cleanDesktopCut(cleanWebImageURLs(cleanNetworkImageURLs(text)))
+		} else {
+			text = cleanToolText(text)
 		}
-		return cleanToolText(text), web
+		return text, optimized && text != original
 	}
 	var pics []picture
 	var detailed, taskDetailed bool
@@ -191,11 +192,14 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				directCount++
 			}
 			if len(pics) >= limit || toolCount > maxPictures || directCount > maxPictures {
-				return errLimit
+				return b.rejectInput("image_count", errLimit)
 			}
 			p, err := parsePicture(block)
 			if err != nil {
-				return err
+				if tool {
+					return b.rejectInput("tool_image", err)
+				}
+				return b.rejectInput("input_image", err)
 			}
 			p.detailed, p.tool, p.batch = detailed, tool, batch
 			pics = append(pics, p)
@@ -310,8 +314,8 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 			validateBlocks := false
 			if encoded, ok := content.(string); ok && (containsMedia(encoded) || (optimized && imageScheme.MatchString(encoded))) {
 				var decoded any
-				if json.Unmarshal([]byte(encoded), &decoded) != nil {
-					return nil, errPicture
+				if json.Unmarshal([]byte(encoded), &decoded) != nil || (optimized && !distinctMediaFields(gjson.Parse(encoded), 0)) {
+					return nil, b.rejectInput("tool_encoding", errPicture)
 				}
 				validateBlocks = optimized
 				content = decoded
@@ -335,7 +339,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				}
 				// Native and serialized results must preserve the same fields.
 				if validateBlocks && !validWebResult(parts) {
-					return nil, errPicture
+					return nil, b.rejectInput("tool_fields", errPicture)
 				}
 			}
 		case "agent_message":
@@ -381,7 +385,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	}
 	remaining, err := json.Marshal(root)
 	if err != nil || containsMedia(string(remaining)) || (optimized && hasImageData(string(remaining))) {
-		return nil, errPicture
+		return nil, b.rejectInput("residual_media", errPicture)
 	}
 	if agents {
 		// Scan the original fields for hidden media before projecting any
@@ -531,11 +535,11 @@ func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session stri
 		return err
 	}
 	if b.vision == nil || b.model == "off" {
-		return errVision
+		return b.rejectInput("vision_disabled", errVision)
 	}
 	optimized := b.desktop1214()
 	if len(pics) > maxPictures && (!optimized || refresh) {
-		return errLimit
+		return b.rejectInput("image_count", errLimit)
 	}
 	hasHistory := false
 	for i := range pics {
@@ -546,7 +550,7 @@ func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session stri
 	if optimized && !refresh && (len(pics) > maxPictures || hasHistory) {
 		pics, err = b.replayPictures(pics, session)
 		if err != nil {
-			return err
+			return b.rejectInput("replay_count", err)
 		}
 	}
 	index := make(map[[32]byte]int)
@@ -580,7 +584,10 @@ func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session stri
 		})
 	}
 	if group.Wait() != nil || ctx.Err() != nil {
-		return errVision
+		if ctx.Err() != nil {
+			return errVision
+		}
+		return b.rejectInput("vision_failed", errVision)
 	}
 	for _, p := range pics {
 		clear(p.part)

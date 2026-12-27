@@ -132,3 +132,13 @@ func TestDesktopAmbiguousUploadStops(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopRetryConsecutiveFailures(t *testing.T) {
+	h := new(timingHistory)
+	now := time.Now()
+	for i, d := range []int{0, 70, 130, 131, 252, 253} {
+		if h.exhausted([32]byte{1}, true, now.Add(time.Duration(d)*time.Second)) != (i == 2) {
+			t.Fatalf("failure sequence at %ds", d)
+		}
+	}
+}

@@ -43,7 +43,7 @@ func cleanNetworkImageURLs(text string) string {
 		if start < offset || end > len(text) || text[start:end] != field.Raw {
 			return
 		}
-		if _, err := parsePicture(map[string]any{"image_url": field.Str}); err != nil {
+		if !completeWebImage(field.Str) {
 			return
 		}
 		result.WriteString(text[offset:start])
