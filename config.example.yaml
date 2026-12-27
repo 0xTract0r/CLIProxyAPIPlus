@@ -1545,11 +1545,6 @@ conversation-title-routing:
   fallback-enabled: false
   interval-minutes: 30 # 30 to 1440. Only new activity can trigger a refresh.
 
-# How long (in seconds) usage queue items are retained in memory for the Management API.
-# The local Redis RESP usage output is disabled.
-# Default: 60. Max: 3600.
-redis-usage-queue-retention-seconds: 60
-
 # Global account env/cwd normalization switch (fork). DISABLED / DORMANT — do NOT enable.
 # The cwd-normalization chain (rewriting the real working directory, user name and
 # home path in the request body + response-side path restore + codex turn-metadata

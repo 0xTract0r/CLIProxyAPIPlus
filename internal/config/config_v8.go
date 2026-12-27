@@ -787,6 +787,13 @@ func v8AllowedRoots() map[string]bool {
 	// TestV8ExampleLoadsAndRoundTrips).
 	allowed["incognito-browser"] = true
 	allowed["error-log-alert"] = true
+	// fork: the conversation-title fields stay at the document root in the v8
+	// layout (not remapped through v8Paths). Register them so v8 validation
+	// accepts config.example.yaml. conversation-titles / -allow-free are scalar
+	// toggles; conversation-title-routing is the TitleRouting mapping section.
+	allowed["conversation-titles"] = true
+	allowed["conversation-titles-allow-free"] = true
+	allowed["conversation-title-routing"] = true
 	for _, section := range v8ForkProductionRoots {
 		allowed[section] = true
 	}
