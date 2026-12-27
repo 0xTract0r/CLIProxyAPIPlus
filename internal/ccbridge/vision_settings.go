@@ -18,13 +18,14 @@ const (
 )
 
 type visionSource struct {
-	ID            string   `json:"id"`
-	Label         string   `json:"label"`
-	Models        []string `json:"models"`
-	EgressMissing bool     `json:"egress_missing,omitempty"`
-	ManualModel   bool     `json:"manual_model,omitempty"`
-	Unverified    []string `json:"unverified_models,omitempty"`
-	target        string
+	ID              string   `json:"id"`
+	Label           string   `json:"label"`
+	Models          []string `json:"models"`
+	DirectAvailable bool     `json:"direct_available,omitempty"`
+	EgressMissing   bool     `json:"egress_missing,omitempty"`
+	ManualModel     bool     `json:"manual_model,omitempty"`
+	Unverified      []string `json:"unverified_models,omitempty"`
+	target          string
 }
 
 func (s *routeFields) visionDefaults() {
@@ -44,9 +45,16 @@ func (s routeFields) customVision() bool {
 	return s.VisionSource == customOpenAI || s.VisionSource == customAnthropic
 }
 
+func (s routeFields) directVision() bool {
+	return s.VisionDirect != nil && *s.VisionDirect && strings.HasPrefix(s.VisionSource, channelPrefix)
+}
+
 // Storage validation must not depend on temporary provider availability.
 func (s routeFields) validVision() bool {
 	s.visionDefaults()
+	if s.VisionDirect != nil && *s.VisionDirect && !s.directVision() {
+		return false
+	}
 	if s.VisionMode != "auto" && s.VisionMode != "quick" && s.VisionMode != "detail" {
 		return false
 	}
@@ -166,6 +174,7 @@ func (r *Route) visionSources() []visionSource {
 	slices.Sort(sources[1].Models)
 	for _, src := range channels {
 		if src.target != "" && (src.ManualModel || len(src.Models) > 0) {
+			src.DirectAvailable = src.EgressMissing
 			slices.Sort(src.Unverified)
 			slices.Sort(src.Models)
 			sources = append(sources, *src)
@@ -202,6 +211,12 @@ func (r *Route) prepareVision(f *routeFile, item *routeRecord, p routeChange) er
 		return errSettings
 	}
 	sameTarget := item.VisionSource == s.VisionSource && item.VisionBaseURL == s.VisionBaseURL
+	// Old editors omit this field when toggling a saved route. Never
+	// transfer consent across channels, or to an implicit sample request.
+	if sameTarget && p.Action == "update" && s.VisionDirect == nil && item.directVision() {
+		s.VisionDirect = new(true)
+	}
+	newDirect := s.directVision() && !(sameTarget && item.directVision())
 	if s.customVision() {
 		if p.VisionKeyBox != "" {
 			label := strings.Join([]string{p.Revision, p.Action, p.ID, "vision", s.VisionSource, s.VisionBaseURL}, "\n")
@@ -225,7 +240,10 @@ func (r *Route) prepareVision(f *routeFile, item *routeRecord, p routeChange) er
 			found := false
 			for _, src := range r.visionSources() {
 				if src.ID == s.VisionSource && (src.ManualModel || slices.Contains(src.Models, s.Vision)) {
-					// 已绑定的同名渠道迁址后，试用与保存都要求先解除原绑定。
+					if newDirect && !src.DirectAvailable {
+						return errSettings
+					}
+					// Require unbinding before a same-name channel can change its origin.
 					if sameTarget && item.VisionTarget != "" && src.target != item.VisionTarget {
 						return errSettings
 					}
@@ -233,8 +251,8 @@ func (r *Route) prepareVision(f *routeFile, item *routeRecord, p routeChange) er
 					break
 				}
 			}
-			// 暂时离线时允许保存无关字段，实际调用仍会复核目标。
-			if !found && (p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision) {
+			// Unrelated updates may preserve an offline channel but not grant new access.
+			if !found && (p.Action == "test_vision" || !sameTarget || s.Vision != item.Vision || newDirect) {
 				return errSettings
 			}
 		}

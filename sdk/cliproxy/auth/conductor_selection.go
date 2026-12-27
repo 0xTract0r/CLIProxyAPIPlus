@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -2723,6 +2724,12 @@ func (m *Manager) SelectAuthExcluding(ctx context.Context, provider, model strin
 	if opts.Alt == cliproxyexecutor.PrivateVisionAlt && opts.Metadata["cc_vision_target"] != nil {
 		var skipped map[string]struct{}
 		for errPick == nil && isConfiguredOpenAICompatAuth(selected) && m.PrivateVisionEgressMissing(selected) {
+			// #192: a channel explicitly opted into a no-proxy direct route keeps
+			// this pinned key instead of being skipped for a missing egress.
+			cfg, _ := m.runtimeConfig.Load().(*config.Config)
+			if PrivateVisionDirectAllowed(cfg, selected, opts) {
+				break
+			}
 			if skipped == nil {
 				skipped = make(map[string]struct{}, len(tried))
 				for id := range tried {
@@ -3279,7 +3286,11 @@ func (m *Manager) pickNextMixed(ctx context.Context, providers []string, model s
 	opts.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey] = "mixed"
 	opts.Metadata[cliproxyexecutor.SessionAffinityModelMetadataKey] = model
 
-	if (opts.Alt == cliproxyexecutor.PrivateVisionAlt && opts.Metadata["cc_vision_manual"] == true) || m.hasPluginScheduler() || !m.useSchedulerFastPath() {
+	// The normal scheduler intentionally excludes keys without an exit.
+	// Re-select only the previously pinned image key in the existing private path.
+	privateImage := opts.Alt == cliproxyexecutor.PrivateVisionAlt &&
+		(opts.Metadata["cc_vision_manual"] == true || opts.Metadata[cliproxyexecutor.PrivateVisionDirectKey] == true)
+	if privateImage || m.hasPluginScheduler() || !m.useSchedulerFastPath() {
 		return m.pickNextMixedLegacy(ctx, providers, model, opts, tried)
 	}
 
