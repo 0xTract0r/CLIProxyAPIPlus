@@ -25,14 +25,16 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 	var activeHeader string
 	afterTaskOrReply := false
 	ordinary := make(map[string]string)
-	for _, raw := range items {
+	for pos, raw := range items {
 		item, _ := raw.(map[string]any)
 		if item["type"] != "agent_message" {
 			// Follow-ups can also arrive just after a normal tool result.
 			// A new spawn must never serve as its own continuation proof.
 			// toChat still enforces pairing and ordering for the full replay.
 			id, _ := item["call_id"].(string)
-			afterTaskOrReply = false
+			// Desktop can retain the child's last task directly before a
+			// checkpoint. The next assignment must still match its header.
+			afterTaskOrReply = afterTaskOrReply && item["type"] == "compaction_summary" && item["verified"] == (openedCheckpoint{})
 			switch item["type"] {
 			case "message", nil, "":
 				afterTaskOrReply = item["role"] == "assistant"
@@ -73,7 +75,7 @@ func normalizeAgentReplay(items []any) ([]any, error) {
 				echo, _ := block["encrypted_content"].(string)
 				// A retry can follow the first task immediately. When a new
 				// spawn is present it must pass the original dispatch checks.
-				standalone := (!seenAgent && freshAgentContext(replay)) || (followup && header == activeHeader)
+				standalone := (!seenAgent && (freshAgentContext(replay) || compactedAgentContext(replay, items[pos:]))) || (followup && header == activeHeader)
 				n, task, err := agentTask(replay, author, recipient, header, echo, standalone)
 				if err != nil {
 					return nil, err
@@ -103,6 +105,46 @@ var (
 	agentPath  = regexp.MustCompile(`^/root(?:/[A-Za-z0-9_-]+)*$`)
 	opaqueTask = regexp.MustCompile(`^(?:gAAAA|-----BEGIN |[A-Za-z0-9_+./=-]{48,}$)`)
 )
+
+// After a full-history fork compacts, only parent user messages,
+// the normal fresh bootstrap and one or more assignments remain. Never
+// skip a dispatch or a tool result while checking this narrow shape.
+func compactedAgentContext(before, tail []any) bool {
+	// The client may reinsert a developer preamble before retained
+	// parent messages. Locate the final contiguous child bootstrap.
+	n := len(before) - 1
+	for n > 0 {
+		m, _ := before[n-1].(map[string]any)
+		if m["role"] != "developer" {
+			break
+		}
+		n--
+	}
+	if n <= 0 || !freshAgentContext(before[n:]) {
+		return false
+	}
+	for _, raw := range before[:n] {
+		m, _ := raw.(map[string]any)
+		if m["type"] != "message" || (m["role"] != "user" && m["role"] != "developer") {
+			return false
+		}
+	}
+	for _, raw := range tail {
+		m, _ := raw.(map[string]any)
+		if m["type"] != "agent_message" {
+			return m["type"] == "compaction_summary" && m["verified"] == (openedCheckpoint{})
+		}
+		blocks, _ := m["content"].([]any)
+		if len(blocks) != 2 {
+			return false
+		}
+		part, _ := blocks[1].(map[string]any)
+		if part["type"] != "encrypted_content" {
+			return false
+		}
+	}
+	return false
+}
 
 // With fork_turns=none Codex sends a fresh child bootstrap, not the
 // parent's dispatch. Accept only the initial text-only developer messages

@@ -21,6 +21,10 @@ const (
 	maxSummaryBytes = 256 << 10
 )
 
+// Only an envelope opened here can authorize the compacted replay shape.
+// A client-supplied compaction_summary cannot manufacture this Go value.
+type openedCheckpoint struct{}
+
 // Desktop 在普通流式 Responses 末尾触发压缩，旧 /compact 则只接受非流式请求。
 // 先还原本路由签发的摘要，再统一执行图片筛查、历史归一化和工具配对检查。
 func (b *Bridge) prepareCompaction(root map[string]any, compact bool) (bool, error) {
@@ -49,7 +53,11 @@ func (b *Bridge) prepareCompaction(root map[string]any, compact bool) (bool, err
 			if err != nil {
 				return false, err
 			}
-			items[i] = map[string]any{"type": "compaction_summary", "summary": summary}
+			restored := map[string]any{"type": "compaction_summary", "summary": summary}
+			if b.desktop1214() {
+				restored["verified"] = openedCheckpoint{}
+			}
+			items[i] = restored
 		}
 	}
 	return compact, nil
