@@ -170,6 +170,86 @@ func TestCodexFastCompletedTurnKeepsReusableConnection(t *testing.T) {
 	}
 }
 
+func TestCodexFastRotatesAgedConnectionBeforePrewarm(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream_%t", stream), func(t *testing.T) {
+			var connections, generations atomic.Int32
+			upgrader := websocket.Upgrader{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					t.Errorf("upgrade: %v", err)
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				n := connections.Add(1)
+				for turn := 0; fastTurnReadPrewarm(t, conn); turn++ {
+					warmID := fmt.Sprintf("warm_%d_%d", n, turn)
+					if !fastTurnComplete(conn, warmID, true) {
+						return
+					}
+					_, main, errRead := conn.ReadMessage()
+					if errRead != nil {
+						return
+					}
+					generations.Add(1)
+					if n == 1 && turn == 2 {
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":400,"error":{"code":"websocket_connection_limit_reached","message":"Responses websocket connection limit reached (60 minutes)."}}`))
+						return
+					}
+					if gjson.GetBytes(main, "previous_response_id").String() != warmID || gjson.GetBytes(main, "input.0.content").String() != "continue" {
+						t.Errorf("main lost prewarm link or input: %s", main)
+					}
+					if !fastTurnComplete(conn, fmt.Sprintf("main_%d_%d", n, turn), false) {
+						return
+					}
+				}
+			}))
+			t.Cleanup(server.Close)
+			exec, auth, req, opts := fastTurnExecutor(t, server.URL)
+			wsURL, err := buildCodexResponsesWebsocketURL(server.URL + "/responses")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess := exec.wsExec.getOrCreateSession(codexFastSessionFallbackID(opts, req), auth, wsURL)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			run := func() {
+				t.Helper()
+				if payload := fastTurnRun(t, exec, ctx, auth, req, opts, stream); !bytes.Contains(payload, []byte("fresh-main")) {
+					t.Fatalf("missing main response: %s", payload)
+				}
+			}
+			run()
+			_, first := existingWebsocketSessionConn(sess, auth.ID, wsURL)
+			if first == nil || first.openedAt.IsZero() {
+				t.Fatal("missing initial connection or handshake time")
+			}
+			first.openedAt = time.Now().Add(-54 * time.Minute)
+			run()
+			if connections.Load() != 1 {
+				t.Fatal("rotated a fresh connection too early")
+			}
+			first.openedAt = time.Now().Add(-55 * time.Minute)
+			run()
+			select {
+			case <-first.done:
+			default:
+				t.Fatal("old connection still open")
+			}
+			run()
+			if connections.Load() != 2 || generations.Load() != 4 {
+				t.Fatalf("connections=%d generations=%d, want 2 and 4", connections.Load(), generations.Load())
+			}
+			select {
+			case <-sess.upstreamDisconnectCh:
+				t.Fatal("planned rotation signaled an upstream failure")
+			default:
+			}
+		})
+	}
+}
+
 func fastTurnExecutor(t *testing.T, baseURL string) (*CodexAutoExecutor, *cliproxyauth.Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) {
 	t.Helper()
 	exec := NewCodexAutoExecutor(&config.Config{SDKConfig: config.SDKConfig{DisableImageGeneration: config.DisableImageGenerationAll}})
