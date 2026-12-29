@@ -149,7 +149,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if lease != nil {
 		sess = lease.session
 		if useFastFallbackSession && httpFallbackAllowed {
-			e.retireAgedFastConnection(sess)
+			e.retireAgedFastConnection(sess, req, opts, upstreamBody)
 		}
 	}
 	unlockSession := func() { lease.release() }

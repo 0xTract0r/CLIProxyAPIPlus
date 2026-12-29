@@ -193,12 +193,15 @@ func TestCodexFastRotatesAgedConnectionBeforePrewarm(t *testing.T) {
 						return
 					}
 					generations.Add(1)
-					if n == 1 && turn == 2 {
+					if n == 1 && turn == 3 {
 						_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":400,"error":{"code":"websocket_connection_limit_reached","message":"Responses websocket connection limit reached (60 minutes)."}}`))
 						return
 					}
-					if gjson.GetBytes(main, "previous_response_id").String() != warmID || gjson.GetBytes(main, "input.0.content").String() != "continue" {
+					if gjson.GetBytes(main, "previous_response_id").String() != warmID || gjson.GetBytes(main, "input.@reverse.0.content").String() != "continue" {
 						t.Errorf("main lost prewarm link or input: %s", main)
+					}
+					if n == 2 && turn == 0 && gjson.GetBytes(main, "input.0.output").String() != "old receipt" {
+						t.Error("rotation lost historical tool output")
 					}
 					if !fastTurnComplete(conn, fmt.Sprintf("main_%d_%d", n, turn), false) {
 						return
@@ -231,6 +234,16 @@ func TestCodexFastRotatesAgedConnectionBeforePrewarm(t *testing.T) {
 				t.Fatal("rotated a fresh connection too early")
 			}
 			first.openedAt = time.Now().Add(-55 * time.Minute)
+			opts.OriginalRequest = []byte(`{"conversation_id":"bound"}`)
+			run()
+			if connections.Load() != 1 {
+				t.Fatal("rotated a conversation-bound request")
+			}
+			opts.OriginalRequest = nil
+			req.Payload = []byte(`{"model":"gpt-5-codex","prompt_cache_key":"fast-turn-test","input":[{"type":"function_call_output","id":"old","name":"read","output":"old receipt"},{"type":"configuration_update","reasoning":{"effort":"high"}},{"type":"message","role":"user","content":"continue"}]}`)
+			if independent, reason := codexFastIndependentRequestEligibility(ctx, req, opts, req.Payload, true); independent || reason != "tool_dependency" {
+				t.Fatalf("historical receipts must still serialize: independent=%t reason=%s", independent, reason)
+			}
 			run()
 			select {
 			case <-first.done:
@@ -238,13 +251,30 @@ func TestCodexFastRotatesAgedConnectionBeforePrewarm(t *testing.T) {
 				t.Fatal("old connection still open")
 			}
 			run()
-			if connections.Load() != 2 || generations.Load() != 4 {
-				t.Fatalf("connections=%d generations=%d, want 2 and 4", connections.Load(), generations.Load())
+			if connections.Load() != 2 || generations.Load() != 5 {
+				t.Fatalf("connections=%d generations=%d, want 2 and 5", connections.Load(), generations.Load())
 			}
 			select {
 			case <-sess.upstreamDisconnectCh:
 				t.Fatal("planned rotation signaled an upstream failure")
 			default:
+			}
+		})
+	}
+}
+
+func TestCodexFastRotationGuards(t *testing.T) {
+	for name, payload := range map[string]string{
+		"reference":      `{"input":[{"type":"item_reference","id":"old"},{"role":"user","content":"next"}]}`,
+		"active receipt": `{"input":[{"role":"user","content":"next"},{"type":"function_call_output","name":"read","output":"result"}]}`,
+		"missing call":   `{"input":[{"type":"function_call_output","call_id":"c","output":"result"},{"role":"user","content":"next"}]}`,
+		"pending":        `{"input":[{"type":"function_call","call_id":"c"}]}`,
+		"multi agent":    `{"multi_agent":{"enabled":true},"input":"next"}`,
+		"stream":         `{"stream_id":"abc","input":"next"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ok, _ := codexFastInputEligibility(cliproxyexecutor.Request{}, cliproxyexecutor.Options{}, []byte(payload), true); ok {
+				t.Fatal("connection-dependent input allowed rotation")
 			}
 		})
 	}
