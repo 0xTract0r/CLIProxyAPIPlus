@@ -29,6 +29,9 @@ type codexWebsocketSessionStore struct {
 const codexWebsocketExtraPerTarget = 1
 const codexWebsocketExtraGlobal = 8
 
+// Responses sockets expire at 60 minutes. Leave headroom for prewarm and generation.
+const codexFastWebsocketMaxReuseAge = 55 * time.Minute
+
 var errCodexWebsocketSessionClosed = fmt.Errorf("codex websocket session closed")
 
 type codexWebsocketSessionLease struct {
@@ -308,6 +311,7 @@ var globalCodexWebsocketSessionStore = &codexWebsocketSessionStore{
 type websocketConnectionCloser struct {
 	liveness helps.CodexStreamLiveness
 	conn     *websocket.Conn
+	openedAt time.Time
 	done     chan struct{}
 	once     sync.Once
 	err      error
@@ -317,7 +321,7 @@ func newWebsocketConnectionCloser(conn *websocket.Conn) *websocketConnectionClos
 	if conn == nil {
 		return nil
 	}
-	return &websocketConnectionCloser{conn: conn, done: make(chan struct{})}
+	return &websocketConnectionCloser{conn: conn, openedAt: time.Now(), done: make(chan struct{})}
 }
 
 func (c *websocketConnectionCloser) Close() error {
@@ -804,6 +808,17 @@ func (e *CodexWebsocketsExecutor) UpstreamDisconnectChan(sessionID string) <-cha
 		return nil
 	}
 	return sess.upstreamDisconnectCh
+}
+
+// The caller holds the session lease between turns. Never expire a running
+// generation or notify the downstream client of a planned socket replacement.
+func (e *CodexWebsocketsExecutor) retireAgedFastConnection(sess *codexWebsocketSession) {
+	sess.connMu.Lock()
+	conn, closer := sess.conn, sess.connCloser
+	sess.connMu.Unlock()
+	if closer != nil && time.Since(closer.openedAt) >= codexFastWebsocketMaxReuseAge {
+		e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "max_reuse_age", nil)
+	}
 }
 
 func (e *CodexWebsocketsExecutor) ensureUpstreamConn(ctx context.Context, auth *cliproxyauth.Auth, sess *codexWebsocketSession, authID string, wsURL string, headers http.Header) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {
