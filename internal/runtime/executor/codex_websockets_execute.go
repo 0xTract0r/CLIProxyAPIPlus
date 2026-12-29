@@ -133,7 +133,8 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	}
 
 	executionSessionID := executionSessionIDFromOptions(opts)
-	if executionSessionID == "" && fastEnabled {
+	useFastFallbackSession := executionSessionID == "" && fastEnabled
+	if useFastFallbackSession {
 		// Codex fast needs a session to reuse the warm upstream connection across
 		// turns and to run the prewarm -> main turn link on one connection. Plain HTTP
 		// downstream carries no execution_session_id, so fall back to a stable
@@ -147,6 +148,9 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	var sess *codexWebsocketSession
 	if lease != nil {
 		sess = lease.session
+		if useFastFallbackSession && httpFallbackAllowed {
+			e.retireAgedFastConnection(sess, req, opts, upstreamBody)
+		}
 	}
 	unlockSession := func() { lease.release() }
 	defer unlockSession()

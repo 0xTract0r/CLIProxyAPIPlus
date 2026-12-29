@@ -29,6 +29,9 @@ type codexWebsocketSessionStore struct {
 const codexWebsocketExtraPerTarget = 1
 const codexWebsocketExtraGlobal = 8
 
+// Responses sockets expire at 60 minutes. Leave headroom for prewarm and generation.
+const codexFastWebsocketMaxReuseAge = 55 * time.Minute
+
 var errCodexWebsocketSessionClosed = fmt.Errorf("codex websocket session closed")
 
 type codexWebsocketSessionLease struct {
@@ -88,6 +91,12 @@ func codexFastIndependentRequestEligibility(ctx context.Context, req cliproxyexe
 	if !codexHTTPFallbackAllowed(ctx, req, opts, body) {
 		return false, "bound_or_incremental_request"
 	}
+	return codexFastInputEligibility(req, opts, body, false)
+}
+
+// Rotation holds the exclusive lease. Only there can a new user turn carry
+// old, self-contained Codex receipts without qualifying for parallel execution.
+func codexFastInputEligibility(req cliproxyexecutor.Request, opts cliproxyexecutor.Options, body []byte, rotating bool) (bool, string) {
 	for _, payload := range [][]byte{req.Payload, opts.OriginalRequest, body} {
 		if gjson.GetBytes(payload, "multi_agent.enabled").Bool() {
 			return false, "active_multi_agent"
@@ -96,6 +105,9 @@ func codexFastIndependentRequestEligibility(ctx context.Context, req cliproxyexe
 			if gjson.GetBytes(payload, key).Exists() {
 				return false, "connection_anchor"
 			}
+		}
+		if rotating && gjson.GetBytes(payload, `input.#(type=="item_reference")`).Exists() {
+			return false, "input_reference"
 		}
 	}
 	input := gjson.GetBytes(body, "input")
@@ -109,6 +121,7 @@ func codexFastIndependentRequestEligibility(ctx context.Context, req cliproxyexe
 		return false, "input_shape"
 	}
 	pending := make(map[string]bool)
+	needsNewUserTurn := false
 	for _, item := range input.Array() {
 		switch item.Get("type").String() {
 		case "item_reference":
@@ -121,10 +134,19 @@ func codexFastIndependentRequestEligibility(ctx context.Context, req cliproxyexe
 			pending[id] = true
 		case "function_call_output", "custom_tool_call_output":
 			id := item.Get("call_id").String()
+			if rotating && !item.Get("call_id").Exists() && item.Get("type").String() == "function_call_output" &&
+				codexHistoryNonemptyString(item.Get("name")) && item.Get("output").Type == gjson.String {
+				needsNewUserTurn = true
+				continue
+			}
 			if !pending[id] {
 				return false, "tool_dependency"
 			}
 			delete(pending, id)
+		case "configuration_update":
+			if !rotating || !item.Get("reasoning").IsObject() {
+				return false, "unknown_input_item"
+			}
 		case "message", "reasoning":
 		case "compaction":
 			if !codexHistoryNonemptyString(item.Get("encrypted_content")) {
@@ -146,8 +168,11 @@ func codexFastIndependentRequestEligibility(ctx context.Context, req cliproxyexe
 			// Unverified tool/approval items may depend on state held by the base socket.
 			return false, "unknown_input_item"
 		}
+		if needsNewUserTurn && item.Get("role").String() == "user" && item.Get("content").Exists() {
+			needsNewUserTurn = false
+		}
 	}
-	if len(pending) != 0 {
+	if len(pending) != 0 || needsNewUserTurn {
 		return false, "tool_dependency"
 	}
 	return true, "complete_input"
@@ -308,6 +333,7 @@ var globalCodexWebsocketSessionStore = &codexWebsocketSessionStore{
 type websocketConnectionCloser struct {
 	liveness helps.CodexStreamLiveness
 	conn     *websocket.Conn
+	openedAt time.Time
 	done     chan struct{}
 	once     sync.Once
 	err      error
@@ -317,7 +343,7 @@ func newWebsocketConnectionCloser(conn *websocket.Conn) *websocketConnectionClos
 	if conn == nil {
 		return nil
 	}
-	return &websocketConnectionCloser{conn: conn, done: make(chan struct{})}
+	return &websocketConnectionCloser{conn: conn, openedAt: time.Now(), done: make(chan struct{})}
 }
 
 func (c *websocketConnectionCloser) Close() error {
@@ -804,6 +830,20 @@ func (e *CodexWebsocketsExecutor) UpstreamDisconnectChan(sessionID string) <-cha
 		return nil
 	}
 	return sess.upstreamDisconnectCh
+}
+
+// The caller holds the session lease between turns. Never expire a running
+// generation or notify the downstream client of a planned socket replacement.
+func (e *CodexWebsocketsExecutor) retireAgedFastConnection(sess *codexWebsocketSession, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, body []byte) {
+	sess.connMu.Lock()
+	conn, closer := sess.conn, sess.connCloser
+	sess.connMu.Unlock()
+	if closer == nil || time.Since(closer.openedAt) < codexFastWebsocketMaxReuseAge {
+		return
+	}
+	if allowed, _ := codexFastInputEligibility(req, opts, body, true); allowed {
+		e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "max_reuse_age", nil)
+	}
 }
 
 func (e *CodexWebsocketsExecutor) ensureUpstreamConn(ctx context.Context, auth *cliproxyauth.Auth, sess *codexWebsocketSession, authID string, wsURL string, headers http.Header) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {

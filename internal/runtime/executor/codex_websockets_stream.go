@@ -125,7 +125,8 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	authType, authValue = auth.AccountInfo()
 
 	executionSessionID := executionSessionIDFromOptions(opts)
-	if executionSessionID == "" && fastEnabled {
+	useFastFallbackSession := executionSessionID == "" && fastEnabled
+	if useFastFallbackSession {
 		// See codex_websockets_execute.go: fast HTTP downstream needs a stable session
 		// id to reuse the warm connection and run prewarm -> main. Fast path only.
 		executionSessionID = codexFastSessionFallbackID(opts, req)
@@ -137,6 +138,9 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	var sess *codexWebsocketSession
 	if lease != nil {
 		sess = lease.session
+		if useFastFallbackSession && httpFallbackAllowed {
+			e.retireAgedFastConnection(sess, req, opts, upstreamBody)
+		}
 	}
 	unlockStreamSession := func() { lease.release() }
 	streamOwnsConnection := false
