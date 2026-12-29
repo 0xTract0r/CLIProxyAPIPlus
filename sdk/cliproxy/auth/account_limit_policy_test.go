@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v7/internal/config"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
 func TestAccountLimitPolicyExpiryReadOnlySnapshot(t *testing.T) {
@@ -71,6 +71,11 @@ func (s *blockingPolicyStore) Save(ctx context.Context, a *Auth) (string, error)
 }
 
 func TestAccountLimitPolicyLateGenericSaveCannotRevert(t *testing.T) {
+	// Isolate the package-global pacing admission queue so leftover tickets/bytes
+	// or an orphaned q.changed from sibling tests cannot perturb this test's
+	// concurrent save/publication ordering; drop our own residue on exit.
+	resetSharedPacingAdmissionQueueForTest()
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest)
 	store := &blockingPolicyStore{entered: make(chan struct{}), resume: make(chan struct{})}
 	m := NewManager(store, nil, nil)
 	cfg := internalconfig.DefaultAccountSchedulingConfig()
@@ -224,6 +229,11 @@ func (s *failingPolicyStore) Save(ctx context.Context, a *Auth) (string, error) 
 }
 
 func TestAccountLimitPolicyAtomicSaveAndRuntimePreservation(t *testing.T) {
+	// Isolate the package-global pacing admission queue so leftover tickets/bytes
+	// or an orphaned q.changed from sibling tests cannot perturb this test's
+	// concurrent save/publication ordering; drop our own residue on exit.
+	resetSharedPacingAdmissionQueueForTest()
+	t.Cleanup(resetSharedPacingAdmissionQueueForTest)
 	now := time.Now()
 	cfg := internalconfig.DefaultAccountSchedulingConfig()
 	store := &failingPolicyStore{}

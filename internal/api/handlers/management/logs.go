@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,8 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MoeForge/moego/base64"
+	"github.com/MoeForge/moego/json"
+
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 )
 
 const (
@@ -263,7 +264,82 @@ func (h *Handler) GetRequestLogByID(c *gin.Context) {
 		return
 	}
 
+	// MERGE-REVIEW: fork refactored this body into serveRequestLog (archive/gzip aware,
+	// path-safe) and upstream kept an inline plain-.log implementation. Kept fork's helper
+	// as the superset; upstream inline block dropped (its logic is covered by serveRequestLog).
 	h.serveRequestLog(c, requestID, "")
+}
+
+type logFileMeta struct {
+	prefix  string
+	time    time.Time
+	seq     int
+	hasTime bool
+}
+
+func parseLogMetadata(filename string) logFileMeta {
+	ext := filepath.Ext(filename)
+	base := strings.TrimSuffix(filename, ext)
+	lastHyphen := strings.LastIndex(base, "-")
+	if lastHyphen <= 0 {
+		return logFileMeta{prefix: base}
+	}
+	beforeID := base[:lastHyphen]
+
+	seq := 0
+	beforeSeq := beforeID
+	if lastUnderscore := strings.LastIndex(beforeID, "_"); lastUnderscore >= 0 {
+		if parsedSeq, errConv := strconv.Atoi(beforeID[lastUnderscore+1:]); errConv == nil {
+			seq = parsedSeq
+			beforeSeq = beforeID[:lastUnderscore]
+		}
+	}
+
+	const tsLen = 17 // len("2006-01-02T150405")
+	if len(beforeSeq) >= tsLen {
+		tsStr := beforeSeq[len(beforeSeq)-tsLen:]
+		if t, errTime := time.Parse("2006-01-02T150405", tsStr); errTime == nil {
+			prefix := beforeSeq
+			if len(beforeSeq) > tsLen && beforeSeq[len(beforeSeq)-tsLen-1] == '-' {
+				prefix = beforeSeq[:len(beforeSeq)-tsLen-1]
+			}
+			return logFileMeta{
+				prefix:  prefix,
+				time:    t,
+				seq:     seq,
+				hasTime: true,
+			}
+		}
+	}
+
+	return logFileMeta{
+		prefix: beforeSeq,
+		seq:    seq,
+	}
+}
+
+// logFileIsNewer determines whether candidate should take precedence over current.
+// It compares file modification times, and on ties, compares the embedded timestamp
+// and collision sequence for matching prefixes.
+func logFileIsNewer(candidateName string, candidateMod time.Time, currentName string, currentMod time.Time) bool {
+	if candidateMod.After(currentMod) {
+		return true
+	}
+	if candidateMod.Before(currentMod) {
+		return false
+	}
+	candMeta := parseLogMetadata(candidateName)
+	currMeta := parseLogMetadata(currentName)
+
+	if candMeta.hasTime && currMeta.hasTime {
+		if !candMeta.time.Equal(currMeta.time) {
+			return candMeta.time.After(currMeta.time)
+		}
+		if candMeta.prefix == currMeta.prefix && candMeta.seq != currMeta.seq {
+			return candMeta.seq > currMeta.seq
+		}
+	}
+	return candidateName > currentName
 }
 
 // DownloadRequestErrorLog downloads a specific error request log file by name.

@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -34,7 +36,16 @@ func openRequestLogIn(dir, requestID, exactName string) (*os.File, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	var candidates []os.DirEntry
+	// Request IDs are UUIDv7 strings but the on-disk file name only embeds the
+	// trailing short form (logging.ShortRequestID). Match both the full ID and the
+	// short form so a caller can look a log up by either representation.
+	shortID := logging.ShortRequestID(requestID)
+	type requestLogCandidate struct {
+		entry   os.DirEntry
+		name    string
+		modTime time.Time
+	}
+	var candidates []requestLogCandidate
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
@@ -44,16 +55,32 @@ func openRequestLogIn(dir, requestID, exactName string) (*os.File, string, error
 			if name != exactName && !(strings.HasSuffix(exactName, ".log") && name == exactName+".gz") {
 				continue
 			}
-		} else if !strings.HasSuffix(name, "-"+requestID+".log") && !strings.HasSuffix(name, "-"+requestID+".log.gz") {
+		} else if !requestLogNameMatchesID(name, requestID) && !requestLogNameMatchesID(name, shortID) {
 			continue
 		}
-		candidates = append(candidates, entry)
+		info, errInfo := entry.Info()
+		if os.IsNotExist(errInfo) {
+			continue
+		}
+		if errInfo != nil {
+			return nil, "", errInfo
+		}
+		candidates = append(candidates, requestLogCandidate{entry: entry, name: name, modTime: info.ModTime()})
 	}
-	// Preserve the legacy preference for a plain local log when both exist.
+	// Prefer a plain local log over a compressed copy of the same request; within the
+	// same compression, pick the most recent file (mod time, then the embedded
+	// timestamp and collision sequence) so a reused short ID resolves to the latest
+	// capture instead of an arbitrary directory-order match.
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return !strings.HasSuffix(candidates[i].Name(), ".gz") && strings.HasSuffix(candidates[j].Name(), ".gz")
+		iGzip := strings.HasSuffix(candidates[i].name, ".gz")
+		jGzip := strings.HasSuffix(candidates[j].name, ".gz")
+		if iGzip != jGzip {
+			return !iGzip
+		}
+		return logFileIsNewer(candidates[i].name, candidates[i].modTime, candidates[j].name, candidates[j].modTime)
 	})
-	for _, entry := range candidates {
+	for _, candidate := range candidates {
+		entry := candidate.entry
 		info, err := entry.Info()
 		if os.IsNotExist(err) {
 			continue
@@ -82,6 +109,15 @@ func openRequestLogIn(dir, requestID, exactName string) (*os.File, string, error
 		return file, entry.Name(), nil
 	}
 	return nil, "", errRequestLogMissing
+}
+
+// requestLogNameMatchesID reports whether a log file name ends with the request ID
+// suffix for either the plain or gzip-compressed form.
+func requestLogNameMatchesID(name, requestID string) bool {
+	if requestID == "" {
+		return false
+	}
+	return strings.HasSuffix(name, "-"+requestID+".log") || strings.HasSuffix(name, "-"+requestID+".log.gz")
 }
 
 // openRequestLog holds the selected FD across migration. Local ENOENT falls

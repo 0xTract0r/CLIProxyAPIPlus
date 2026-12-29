@@ -13,12 +13,24 @@ import (
 	"time"
 
 	tls "github.com/refraction-networking/utls"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/proxyutil"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/proxy"
 )
+
+// claudeRefreshHandshakeTimeoutContextKey carries a per-refresh TLS handshake
+// timeout (consumed on the OAuth control-plane uTLS dial path). The value is set
+// by anthropic_auth.go's refresh single-flight (claudeRefreshHandshakeTimeout).
+//
+// ④ OAuth 控制面 TLS（lead 裁决=keep-both 加 reader）：保留 fork 版 utls_transport.go 的纯
+// transport（HelloChrome_Auto + fail-closed dialer + http2 连接缓存），并把上游的握手时限
+// reader 注入到 createConnection —— 读取此 key，若 > 0 就用 context.WithTimeout 包一层
+// handshakeCtx 并以 HandshakeContext 限制 TLS 握手。anthropic_auth.go 写入的值不再悬空。
+// 注意：fork 并未采用上游 Axios/HelloCustom OAuth transport，因此 utls_transport_test.go 里
+// 期望上游 dialTLSContext / claudeOAuth* HelloCustom 画像的用例仍待 ④ 真机抓包决策，本次不动。
+type claudeRefreshHandshakeTimeoutContextKey struct{}
 
 // utlsRoundTripper implements http.RoundTripper using utls with Chrome fingerprint
 // to bypass Cloudflare's TLS fingerprinting on Anthropic domains.
@@ -200,7 +212,17 @@ func (t *utlsRoundTripper) createConnection(ctx context.Context, host, addr stri
 	tlsConfig := &tls.Config{ServerName: host}
 	tlsConn := tls.UClient(conn, tlsConfig, tls.HelloChrome_Auto)
 
-	if err := tlsConn.Handshake(); err != nil {
+	// ④ OAuth 控制面 TLS 握手时限 reader：消费 anthropic_auth.go 的 refresh single-flight
+	// 写入的 claudeRefreshHandshakeTimeoutContextKey（上游 reader 逻辑）。只对 TLS 握手加一道
+	// 时限；fork 的纯 transport、fail-closed dialer、HelloChrome_Auto ClientHello 画像全部
+	// 不变。无该 key 时 handshakeCtx 退回原 ctx，行为与之前一致。
+	handshakeCtx := ctx
+	if handshakeTimeout, _ := ctx.Value(claudeRefreshHandshakeTimeoutContextKey{}).(time.Duration); handshakeTimeout > 0 {
+		var cancelHandshake context.CancelFunc
+		handshakeCtx, cancelHandshake = context.WithTimeout(ctx, handshakeTimeout)
+		defer cancelHandshake()
+	}
+	if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
 		conn.Close()
 		return nil, err
 	}
@@ -268,7 +290,7 @@ func NewAnthropicHttpClient(cfg *config.SDKConfig) *http.Client {
 		// errors before any dial. Empty (ModeInherit) and explicit direct
 		// (ModeDirect) keep the normal path below.
 		log.Errorf("claude oauth: egress_blocked reason=invalid_proxy_url proxy=%s: %v", proxyutil.Redact(proxyURL), errBuild)
-		return &http.Client{Transport: proxyutil.BlockingRoundTripper(), Timeout: anthropicHTTPClientTimeout}
+		return &http.Client{Transport: proxyutil.BlockingRoundTripper()}
 	}
 	if transport == nil {
 		if mode == proxyutil.ModeDirect {
@@ -284,8 +306,11 @@ func NewAnthropicHttpClient(cfg *config.SDKConfig) *http.Client {
 	transport.ExpectContinueTimeout = 1 * time.Second
 	transport.ForceAttemptHTTP2 = true
 
+	// native Claude Code 2.1.220 OAuth plain client: no blanket http.Client.Timeout.
+	// The granular transport timeouts set above (TLSHandshakeTimeout 15s,
+	// ResponseHeaderTimeout 45s) plus the caller's context deadline bound the
+	// request, keeping the control-plane profile internally consistent.
 	return &http.Client{
 		Transport: transport,
-		Timeout:   anthropicHTTPClientTimeout,
 	}
 }

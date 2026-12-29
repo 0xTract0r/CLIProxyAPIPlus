@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
-	_ "github.com/router-for-me/CLIProxyAPI/v7/internal/translator"
-	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 // These tests guard the credits-aware 429 classification: a credit-backed Codex
@@ -50,7 +50,7 @@ func withReachedType(h http.Header) http.Header {
 // headers gets no header-derived retry-after.
 func TestNewCodexStatusErr_CreditsHeadersIgnoredOutside429(t *testing.T) {
 	headers := codexExhaustedWindowHeaders("X-Codex", time.Now().Add(5*24*time.Hour), true)
-	err := newCodexStatusErr(http.StatusInternalServerError, []byte(`{"error":{"message":"boom"}}`), headers)
+	err := newCodexStatusErrWithHeaders(http.StatusInternalServerError, headers, []byte(`{"error":{"message":"boom"}}`))
 	if got := err.RetryAfter(); got != nil {
 		t.Fatalf("RetryAfter() = %s, want nil for a non-429 status", *got)
 	}
@@ -80,7 +80,7 @@ func TestNewCodexStatusErr_CreditsAware429(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := newCodexStatusErr(http.StatusTooManyRequests, []byte(tc.body), tc.headers)
+			err := newCodexStatusErrWithHeaders(http.StatusTooManyRequests, tc.headers, []byte(tc.body))
 			if err.StatusCode() != http.StatusTooManyRequests {
 				t.Fatalf("StatusCode() = %d, want 429", err.StatusCode())
 			}

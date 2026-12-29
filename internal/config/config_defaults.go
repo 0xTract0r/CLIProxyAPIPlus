@@ -6,12 +6,15 @@ const (
 	DefaultPanelGitHubRepository = "https://github.com/router-for-me/Cli-Proxy-API-Management-Center"
 	DefaultPprofAddr             = "127.0.0.1:8316"
 	DefaultAuthDir               = "~/.cli-proxy-api"
+	// MERGE-DECISION: 保 fork 日志默认（7/30、时区 +8），上游 discovery/kvstore 默认 keep-both 并入首 const 块
 	DefaultErrorLogsMaxFiles     = 10
 	DefaultLogsCompressAfterDays = 7
 	DefaultLogsDeleteAfterDays   = 30
 	// DefaultLoggingDisplayTimezoneOffsetHours 是「人看的日志」默认显示时区偏移（小时）。
 	// 默认 8 = UTC+8（东八区）。只影响日志显示/解析，不影响出站时间字段。
 	DefaultLoggingDisplayTimezoneOffsetHours = 8
+	DefaultDiscoveryServiceType  = "_ai-gateway._tcp"
+	DefaultKVStorePath           = "kv.db"
 )
 
 const (

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	kiroauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/kiro"
+	kiroauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kiro"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -34,11 +34,17 @@ func (w *Watcher) start(ctx context.Context) error {
 	}
 	log.Debugf("watching config file: %s", w.configPath)
 
-	if errAddAuthDir := w.watcher.Add(w.authDir); errAddAuthDir != nil {
-		log.Errorf("failed to watch auth directory %s: %v", w.authDir, errAddAuthDir)
+	w.watchMu.Lock()
+	authDir := w.currentAuthDir()
+	if errAddAuthDir := w.watcher.Add(authDir); errAddAuthDir != nil {
+		w.watchMu.Unlock()
+		log.Errorf("failed to watch auth directory %s: %v", authDir, errAddAuthDir)
 		return errAddAuthDir
 	}
-	log.Debugf("watching auth directory: %s", w.authDir)
+	w.started = true
+	w.watchedAuthDir = authDir
+	w.watchMu.Unlock()
+	log.Debugf("watching auth directory: %s", authDir)
 
 	w.watchKiroIDETokenFile()
 
@@ -69,6 +75,42 @@ func (w *Watcher) watchKiroIDETokenFile() {
 	log.Debugf("watching Kiro IDE token directory: %s", kiroTokenDir)
 }
 
+func (w *Watcher) syncAuthDirWatch() {
+	if w == nil || w.watcher == nil || w.stopped.Load() {
+		return
+	}
+	w.watchMu.Lock()
+	defer w.watchMu.Unlock()
+	if !w.started || w.stopped.Load() {
+		return
+	}
+	target := strings.TrimSpace(w.currentAuthDir())
+	oldWatched := strings.TrimSpace(w.watchedAuthDir)
+	if oldWatched == target {
+		return
+	}
+	if oldWatched != "" && !w.sameNormalizedAuthPath(oldWatched, w.configPath) && !w.sameNormalizedAuthPath(oldWatched, target) {
+		if errRemove := w.watcher.Remove(oldWatched); errRemove != nil {
+			log.Debugf("failed to remove previous auth directory watch %s: %v", oldWatched, errRemove)
+		}
+		w.watchedAuthDir = ""
+	}
+	if target == "" {
+		w.watchedAuthDir = ""
+		return
+	}
+	if w.watchedAuthDir != "" && w.sameNormalizedAuthPath(w.watchedAuthDir, target) {
+		w.watchedAuthDir = target
+		return
+	}
+	if errAdd := w.watcher.Add(target); errAdd != nil {
+		log.Errorf("failed to watch auth directory %s: %v", target, errAdd)
+		return
+	}
+	w.watchedAuthDir = target
+	log.Debugf("watching auth directory: %s", target)
+}
+
 func (w *Watcher) processEvents(ctx context.Context) {
 	for {
 		select {
@@ -93,7 +135,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	configOps := fsnotify.Write | fsnotify.Create | fsnotify.Rename
 	normalizedName := w.normalizeAuthPath(event.Name)
 	normalizedConfigPath := w.normalizeAuthPath(w.configPath)
-	normalizedAuthDir := w.normalizeAuthPath(w.authDir)
+	normalizedAuthDir := w.normalizeAuthPath(w.currentAuthDir())
 	isConfigEvent := normalizedName == normalizedConfigPath && event.Op&configOps != 0
 	authOps := fsnotify.Create | fsnotify.Write | fsnotify.Remove | fsnotify.Rename
 	isAuthJSON := filepath.Dir(normalizedName) == normalizedAuthDir && strings.HasSuffix(normalizedName, ".json") && event.Op&authOps != 0
@@ -121,6 +163,10 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	// Handle auth directory changes incrementally (.json only)
 	w.authRescanMu.Lock()
 	defer w.authRescanMu.Unlock()
+	if !w.isPathInAuthDir(normalizedName, w.currentAuthDir()) {
+		return
+	}
+	w.observeAuthFile(event.Name)
 
 	if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 		if w.shouldDebounceRemove(normalizedName, now) {
@@ -130,7 +176,28 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 		// Atomic replace on some platforms may surface as Rename (or Remove) before the new file is ready.
 		// Wait briefly; if the path exists again, treat as an update instead of removal.
 		time.Sleep(replaceCheckDelay)
+		if !w.isPathInAuthDir(normalizedName, w.currentAuthDir()) {
+			return
+		}
+		statSucceeded := false
 		if _, statErr := os.Stat(event.Name); statErr == nil {
+			statSucceeded = true
+		} else if w.isKnownAuthFile(event.Name) {
+			// On macOS (and under disk I/O pressure), atomic replace (e.g. os.Rename from temp file)
+			// can trigger a NOTE_DELETE before the target inode is fully visible. Retry briefly
+			// before treating a known auth file as permanently removed.
+			for attempt := 0; attempt < 3; attempt++ {
+				time.Sleep(25 * time.Millisecond)
+				if !w.isPathInAuthDir(normalizedName, w.currentAuthDir()) {
+					return
+				}
+				if _, retryErr := os.Stat(event.Name); retryErr == nil {
+					statSucceeded = true
+					break
+				}
+			}
+		}
+		if statSucceeded {
 			if unchanged, errSame := w.authFileUnchanged(event.Name); errSame == nil && unchanged {
 				log.Debugf("auth file unchanged (hash match), skipping reload: %s", filepath.Base(event.Name))
 				return
@@ -192,6 +259,31 @@ func (w *Watcher) handleKiroIDETokenChange(event fsnotify.Event) {
 	if w.reloadCallback != nil && cfg != nil {
 		log.Debugf("triggering server update callback after Kiro IDE token change")
 		w.reloadCallback(cfg)
+	}
+}
+
+// observeAuthFile invalidates in-flight scans even if hash or content deduplication
+// suppresses an update. It must not invalidate an otherwise valid queued auth event.
+func (w *Watcher) observeAuthFile(path string) {
+	normalized := w.normalizeAuthPath(path)
+	if normalized == "" {
+		return
+	}
+	w.clientsMutex.Lock()
+	defer w.clientsMutex.Unlock()
+	if !w.isPathInCurrentAuthDirLocked(normalized) {
+		return
+	}
+	if w.fileObservations == nil {
+		w.fileObservations = make(map[string]uint64)
+	}
+	w.fileObservations[normalized]++
+	if w.activeAuthScans > 0 {
+		// A reload may cache a hash before publishing its auth. Force the event
+		// to parse it even if the scan finishes first, retaining the known path.
+		if _, known := w.lastAuthHashes[normalized]; known {
+			w.lastAuthHashes[normalized] = ""
+		}
 	}
 }
 

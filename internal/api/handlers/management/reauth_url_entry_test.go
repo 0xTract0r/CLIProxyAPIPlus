@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // TestBuildAuthFileEntry_ReauthURL covers the #163 additive reauth_url field:
@@ -35,7 +35,7 @@ func TestBuildAuthFileEntry_ReauthURL(t *testing.T) {
 				"refresh_disabled_reason": "reauth_required",
 			},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -58,7 +58,7 @@ func TestBuildAuthFileEntry_ReauthURL(t *testing.T) {
 			Attributes: map[string]string{"runtime_only": "true"},
 			Metadata:   map[string]any{},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -78,7 +78,7 @@ func TestBuildAuthFileEntry_ReauthURL(t *testing.T) {
 				"reauth_required": true,
 			},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -101,7 +101,7 @@ func TestBuildAuthFileEntry_ReauthURL(t *testing.T) {
 			Attributes:      map[string]string{"runtime_only": "true"},
 			Metadata:        map[string]any{},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -131,7 +131,7 @@ func TestBuildAuthFileEntry_ReauthURL(t *testing.T) {
 		if coreauth.IsReauthRequiredMetadata(auth.Metadata) {
 			t.Fatal("fixture setup: operator disable must not satisfy IsReauthRequiredMetadata")
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -180,7 +180,7 @@ func TestBuildAuthFileEntry_AutoQuarantinedFields(t *testing.T) {
 			t.Fatalf("precondition failed: auth not quarantined, got=%+v ok=%v", quarantined, ok)
 		}
 
-		entry := h.buildAuthFileEntry(quarantined)
+		entry := h.buildAuthFileEntry(quarantined, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}
@@ -209,7 +209,7 @@ func TestBuildAuthFileEntry_AutoQuarantinedFields(t *testing.T) {
 			Attributes: map[string]string{"runtime_only": "true"},
 			Metadata:   map[string]any{},
 		}
-		entry := h.buildAuthFileEntry(auth)
+		entry := h.buildAuthFileEntry(auth, authFileQuotaContext{})
 		if entry == nil {
 			t.Fatal("buildAuthFileEntry() = nil, want an entry")
 		}

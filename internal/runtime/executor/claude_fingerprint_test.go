@@ -171,10 +171,11 @@ func TestComputeFingerprint_LoneSurrogateEncodedAsReplacementChar(t *testing.T) 
 	if got := computeFingerprint(msg, genuineCaptureVersion); got != wantUTF16 {
 		t.Fatalf("lone-surrogate build = %q, want %q (a lone surrogate must hash as U+FFFD)", got, wantUTF16)
 	}
-	// Sanity: jsUTF16CodeUnitAt on the high-surrogate unit returns U+FFFD.
+	// Sanity: index 4 is the lone high surrogate of U+1F600; decoding it alone
+	// yields U+FFFD, exactly how computeFingerprint samples it via utf16.Decode.
 	units := utf16.Encode([]rune(msg))
-	if got := jsUTF16CodeUnitAt(units, 4); got != "�" {
-		t.Fatalf("jsUTF16CodeUnitAt on a lone surrogate = %q, want U+FFFD", got)
+	if got := string(utf16.Decode(units[4:5])); got != "�" {
+		t.Fatalf("lone high surrogate decoded = %q, want U+FFFD", got)
 	}
 }
 

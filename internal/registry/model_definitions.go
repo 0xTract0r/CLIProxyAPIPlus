@@ -7,14 +7,31 @@ import (
 )
 
 const (
-	codexBuiltinImage15ModelID      = "gpt-image-1.5"
-	codexBuiltinImageModelID        = "gpt-image-2"
-	codexSparkModelID               = "gpt-5.3-codex-spark"
-	codexFastServiceTierID          = "priority"
-	xaiBuiltinImageModelID          = "grok-imagine-image"
-	xaiBuiltinImageQualityModelID   = "grok-imagine-image-quality"
-	xaiBuiltinVideoModelID          = "grok-imagine-video"
-	xaiBuiltinVideo15PreviewModelID = "grok-imagine-video-1.5-preview"
+	// MERGE-DECISION: keep-both — fork codexSparkModelID / codexFastServiceTierID
+	// (Spark + codex priority tier) plus upstream's new image/video/speech model IDs.
+	// MERGE-REVIEW: fork=xaiBuiltinVideo15PreviewModelID upstream=xaiBuiltinVideo15PreviewID
+	// (same value "grok-imagine-video-1.5-preview"); both names kept so each catalog's
+	// constructor references resolve.
+	codexBuiltinImage15ModelID         = "gpt-image-1.5"
+	codexBuiltinImageModelID           = "gpt-image-2"
+	codexBuiltinImage25FlareModelID    = "gpt-image-2.5-flare"
+	codexBuiltinImage25SunburstModelID = "gpt-image-2.5-sunburst"
+	codexBuiltinImage25ModelID         = "gpt-image-2.5"
+	codexBuiltinImage26FlareModelID    = "gpt-image-2.6-flare"
+	codexBuiltinImage26SunburstModelID = "gpt-image-2.6-sunburst"
+	codexBuiltinImage26ModelID         = "gpt-image-2.6"
+	codexSparkModelID                  = "gpt-5.3-codex-spark"
+	codexFastServiceTierID             = "priority"
+	xaiBuiltinImageModelID             = "grok-imagine-image"
+	xaiBuiltinImageQualityModelID      = "grok-imagine-image-quality"
+	xaiBuiltinImage20ModelID           = "grok-imagine-image-2.0"
+	xaiBuiltinVideoModelID             = "grok-imagine-video"
+	xaiBuiltinVideo15ModelID           = "grok-imagine-video-1.5"
+	xaiBuiltinVideo15PreviewModelID    = "grok-imagine-video-1.5-preview"
+	xaiBuiltinVideo15PreviewID         = "grok-imagine-video-1.5-preview"
+	xaiBuiltinVideo15LiteModelID       = "grok-imagine-video-1.5-lite"
+	xaiBuiltinSpeechModelID            = "grok-tts"
+	xaiBuiltinSpeechVoiceModelID       = "grok-voice-tts-1.0"
 )
 
 var codexFastServiceTier = ServiceTierInfo{
@@ -25,6 +42,7 @@ var codexFastServiceTier = ServiceTierInfo{
 
 // staticModelsJSON mirrors the top-level structure of models.json.
 type staticModelsJSON struct {
+	Copilot     []*ModelInfo `json:"copilot"`
 	Claude      []*ModelInfo `json:"claude"`
 	Gemini      []*ModelInfo `json:"gemini"`
 	GeminiCLI   []*ModelInfo `json:"gemini-cli"`
@@ -37,6 +55,8 @@ type staticModelsJSON struct {
 	Kimi        []*ModelInfo `json:"kimi"`
 	Antigravity []*ModelInfo `json:"antigravity"`
 	XAI         []*ModelInfo `json:"xai"`
+	Devin       []*ModelInfo `json:"devin"`
+	Meta        []*ModelInfo `json:"meta"`
 }
 
 // GetClaudeModels returns the standard Claude model definitions.
@@ -48,6 +68,11 @@ func GetClaudeModels() []*ModelInfo {
 // known subscription plan. Only included subscription capabilities are exposed.
 func GetClaudeModelsForPlan(plan string, usageCreditsEnabled bool) []*ModelInfo {
 	return FilterClaudeModelsForPlan(GetClaudeModels(), plan, usageCreditsEnabled)
+}
+
+// GetCopilotModels returns the Copilot presets from the active model catalog.
+func GetCopilotModels() []*ModelInfo {
+	return cloneModelInfos(getModels().Copilot)
 }
 
 // GetGeminiModels returns the standard Gemini model definitions.
@@ -292,9 +317,19 @@ func GetXAIModels() []*ModelInfo {
 // not depend on remote models.json updates. Built-ins replace any matching IDs
 // already present in the provided slice.
 func WithCodexBuiltins(models []*ModelInfo) []*ModelInfo {
-	return upsertModelInfos(models, codexBuiltinImage15ModelInfo(), codexBuiltinImageModelInfo())
+	return upsertModelInfos(models,
+		codexBuiltinImage15ModelInfo(),
+		codexBuiltinImageModelInfo(),
+		codexBuiltinImage25FlareModelInfo(),
+		codexBuiltinImage25SunburstModelInfo(),
+		codexBuiltinImage25ModelInfo(),
+		codexBuiltinImage26FlareModelInfo(),
+		codexBuiltinImage26SunburstModelInfo(),
+		codexBuiltinImage26ModelInfo(),
+	)
 }
 
+// MERGE-DECISION: keep fork codex fast-mode/priority catalog helpers (codex priority tier).
 func applyCodexCatalogCompatibility(data *staticModelsJSON) {
 	if data == nil {
 		return
@@ -382,10 +417,10 @@ func appendUniqueServiceTier(values []ServiceTierInfo, value ServiceTierInfo) []
 	return append(values, value)
 }
 
-// WithXAIBuiltins injects hard-coded xAI image/video model definitions that should
-// not depend on remote models.json updates.
+// WithXAIBuiltins injects hard-coded xAI image, video, and speech model definitions
+// that should not depend on remote models.json updates.
 func WithXAIBuiltins(models []*ModelInfo) []*ModelInfo {
-	return upsertModelInfos(models, xaiBuiltinImageModelInfo(), xaiBuiltinImageQualityModelInfo(), xaiBuiltinVideoModelInfo(), xaiBuiltinVideo15PreviewModelInfo())
+	return upsertModelInfos(models, xaiBuiltinImageModelInfo(), xaiBuiltinImageQualityModelInfo(), xaiBuiltinImage20ModelInfo(), xaiBuiltinVideoModelInfo(), xaiBuiltinVideo15ModelInfo(), xaiBuiltinVideo15PreviewModelInfo(), xaiBuiltinVideo15LiteModelInfo(), xaiBuiltinSpeechModelInfo(), xaiBuiltinSpeechVoiceModelInfo())
 }
 
 func normalizeAntigravityCapabilityModelID(modelID string) string {
@@ -420,6 +455,78 @@ func codexBuiltinImageModelInfo() *ModelInfo {
 	}
 }
 
+func codexBuiltinImage25FlareModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          codexBuiltinImage25FlareModelID,
+		Object:      "model",
+		Created:     1704067200, // 2024-01-01
+		OwnedBy:     "openai",
+		Type:        "openai",
+		DisplayName: "GPT Image 2.5 Flare",
+		Version:     codexBuiltinImage25FlareModelID,
+	}
+}
+
+func codexBuiltinImage25SunburstModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          codexBuiltinImage25SunburstModelID,
+		Object:      "model",
+		Created:     1704067200, // 2024-01-01
+		OwnedBy:     "openai",
+		Type:        "openai",
+		DisplayName: "GPT Image 2.5 Sunburst",
+		Version:     codexBuiltinImage25SunburstModelID,
+	}
+}
+
+func codexBuiltinImage25ModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          codexBuiltinImage25ModelID,
+		Object:      "model",
+		Created:     1704067200, // 2024-01-01
+		OwnedBy:     "openai",
+		Type:        "openai",
+		DisplayName: "GPT Image 2.5",
+		Version:     codexBuiltinImage25ModelID,
+	}
+}
+
+func codexBuiltinImage26FlareModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          codexBuiltinImage26FlareModelID,
+		Object:      "model",
+		Created:     1704067200, // 2024-01-01
+		OwnedBy:     "openai",
+		Type:        "openai",
+		DisplayName: "GPT Image 2.6 Flare",
+		Version:     codexBuiltinImage26FlareModelID,
+	}
+}
+
+func codexBuiltinImage26SunburstModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          codexBuiltinImage26SunburstModelID,
+		Object:      "model",
+		Created:     1704067200, // 2024-01-01
+		OwnedBy:     "openai",
+		Type:        "openai",
+		DisplayName: "GPT Image 2.6 Sunburst",
+		Version:     codexBuiltinImage26SunburstModelID,
+	}
+}
+
+func codexBuiltinImage26ModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          codexBuiltinImage26ModelID,
+		Object:      "model",
+		Created:     1704067200, // 2024-01-01
+		OwnedBy:     "openai",
+		Type:        "openai",
+		DisplayName: "GPT Image 2.6",
+		Version:     codexBuiltinImage26ModelID,
+	}
+}
+
 func xaiBuiltinImageModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinImageModelID,
@@ -446,6 +553,19 @@ func xaiBuiltinImageQualityModelInfo() *ModelInfo {
 	}
 }
 
+func xaiBuiltinImage20ModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          xaiBuiltinImage20ModelID,
+		Object:      "model",
+		Created:     1786060800, // 2026-08-07
+		OwnedBy:     "xai",
+		Type:        "xai",
+		DisplayName: "Grok Imagine Image 2.0",
+		Name:        xaiBuiltinImage20ModelID,
+		Description: "xAI Grok image generation model.",
+	}
+}
+
 func xaiBuiltinVideoModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinVideoModelID,
@@ -459,16 +579,70 @@ func xaiBuiltinVideoModelInfo() *ModelInfo {
 	}
 }
 
+func xaiBuiltinVideo15ModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          xaiBuiltinVideo15ModelID,
+		Object:      "model",
+		Created:     1735689600, // 2025-01-01
+		OwnedBy:     "xai",
+		Type:        "xai",
+		DisplayName: "Grok Imagine Video 1.5",
+		Name:        xaiBuiltinVideo15ModelID,
+		Description: "xAI Grok video generation model.",
+	}
+}
+
 func xaiBuiltinVideo15PreviewModelInfo() *ModelInfo {
 	return &ModelInfo{
-		ID:          xaiBuiltinVideo15PreviewModelID,
+		ID:          xaiBuiltinVideo15PreviewID,
 		Object:      "model",
 		Created:     1735689600, // 2025-01-01
 		OwnedBy:     "xai",
 		Type:        "xai",
 		DisplayName: "Grok Imagine Video 1.5 Preview",
-		Name:        xaiBuiltinVideo15PreviewModelID,
-		Description: "xAI Grok preview video generation model.",
+		Name:        xaiBuiltinVideo15PreviewID,
+		Description: "Compatibility alias for the xAI Grok video generation model.",
+	}
+}
+
+func xaiBuiltinVideo15LiteModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:                        xaiBuiltinVideo15LiteModelID,
+		Object:                    "model",
+		Created:                   1787702400, // 2026-08-26
+		OwnedBy:                   "xai",
+		Type:                      "xai",
+		DisplayName:               "Grok Imagine Video 1.5 Lite",
+		Name:                      xaiBuiltinVideo15LiteModelID,
+		Description:               "xAI Grok Imagine Video 1.5 Lite supports text-to-video and image-to-video generation. Output pricing per second: $0.02 at 480p, $0.03 at 720p, and $0.14 at 1080p.",
+		SupportedInputModalities:  []string{"text", "image"},
+		SupportedOutputModalities: []string{"video"},
+	}
+}
+
+func xaiBuiltinSpeechModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          xaiBuiltinSpeechModelID,
+		Object:      "model",
+		Created:     1773619200, // 2026-03-16
+		OwnedBy:     "xai",
+		Type:        "xai",
+		DisplayName: "Grok TTS",
+		Name:        xaiBuiltinSpeechModelID,
+		Description: "xAI Grok unary text-to-speech model.",
+	}
+}
+
+func xaiBuiltinSpeechVoiceModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          xaiBuiltinSpeechVoiceModelID,
+		Object:      "model",
+		Created:     1773619200, // 2026-03-16
+		OwnedBy:     "xai",
+		Type:        "xai",
+		DisplayName: "Grok Voice TTS 1.0",
+		Name:        xaiBuiltinSpeechVoiceModelID,
+		Description: "xAI Grok unary text-to-speech model.",
 	}
 }
 
@@ -536,6 +710,7 @@ func cloneModelInfos(models []*ModelInfo) []*ModelInfo {
 // Supported channels:
 //   - claude
 //   - gemini
+//   - gemini-interactions
 //   - vertex
 //   - aistudio
 //   - codex
@@ -546,22 +721,37 @@ func cloneModelInfos(models []*ModelInfo) []*ModelInfo {
 //   - amazonq
 //   - antigravity
 //   - xai
+//   - devin
+//   - copilot
+//   - meta
 func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
-	key := strings.ToLower(strings.TrimSpace(channel))
-	switch key {
+	return cloneModelInfos(staticModelDefinitionsByChannel(strings.ToLower(strings.TrimSpace(channel))))
+}
+
+// staticModelDefinitionsByChannel returns read-only catalog entries for a normalized channel.
+func staticModelDefinitionsByChannel(channel string) []*ModelInfo {
+	data := getModels()
+	if data == nil {
+		data = &staticModelsJSON{}
+	}
+	switch channel {
 	case "claude":
+		// MERGE-DECISION: keep-both — fork catalog getters plus upstream channel aliases.
 		return GetClaudeModels()
-	case "gemini":
+	case "gemini", "gemini-interactions":
 		return GetGeminiModels()
 	case "gemini-cli":
 		return GetGeminiCLIModels()
 	case "vertex":
-		return GetGeminiVertexModels()
+		return data.Vertex
 	case "aistudio":
-		return GetAIStudioModels()
+		return data.AIStudio
 	case "codex":
+		// MERGE-DECISION: keep-both — fork GetCodexProModels (already wraps
+		// WithCodexBuiltins + plan filter) and fork catalog channels, plus upstream
+		// kimi channel aliases.
 		return GetCodexProModels()
-	case "kimi":
+	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		return GetKimiModels()
 	case "github-copilot":
 		return GetGitHubCopilotModels()
@@ -572,23 +762,81 @@ func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
 	case "amazonq":
 		return GetAmazonQModels()
 	case "antigravity":
-		return GetAntigravityModels()
+		return data.Antigravity
 	case "xai", "x-ai", "grok":
-		return GetXAIModels()
+		return WithXAIBuiltins(data.XAI)
+	case "copilot":
+		return data.Copilot
+	case "devin":
+		return devinModelDefinitions()
+	case "meta", "muse":
+		return data.Meta
 	default:
 		return nil
 	}
 }
 
-// LookupStaticModelInfo searches all static model definitions for a model by ID.
-// Returns nil if no matching model is found.
-func LookupStaticModelInfo(modelID string) *ModelInfo {
+// LookupStaticModelInfoByChannel searches one provider-specific static section.
+// A channel-qualified query can also match a bare catalog ID.
+// It does not fall back across providers, so callers can preserve provenance.
+func LookupStaticModelInfoByChannel(modelID, channel string) *ModelInfo {
+	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
 		return nil
 	}
+	channel = strings.ToLower(strings.TrimSpace(channel))
+	models := staticModelDefinitionsByChannel(channel)
+	if model := findStaticModel(models, modelID); model != nil {
+		return cloneModelInfo(model)
+	}
+	if prefix, nativeID, qualified := strings.Cut(modelID, "/"); qualified && nativeID != "" && strings.EqualFold(prefix, channel) {
+		model := findStaticModel(models, nativeID)
+		if lowerID := strings.ToLower(nativeID); model == nil && lowerID != nativeID {
+			model = findStaticModel(models, lowerID)
+		}
+		if model != nil {
+			info := cloneModelInfo(model)
+			info.ID = channel + "/" + info.ID
+			return info
+		}
+	}
+	if channel == "claude" {
+		for _, familyID := range claudeFamilyModelIDs(modelID) {
+			if model := findStaticModel(models, familyID); model != nil {
+				return cloneModelInfo(model)
+			}
+		}
+	}
+	return nil
+}
+
+// GetMetaModels returns the standard Meta Muse model definitions.
+func GetMetaModels() []*ModelInfo {
+	return cloneModelInfos(getModels().Meta)
+}
+
+// LookupStaticModelInfo searches all static model definitions for a model by ID.
+// Returns nil if no matching model is found.
+func LookupStaticModelInfo(modelID string) *ModelInfo {
+	return lookupStaticModelInfo(modelID, devinModelDefinitions())
+}
+
+func lookupStaticModelInfo(modelID string, additionalCatalog []*ModelInfo) *ModelInfo {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return nil
+	}
+	if channel, _, qualified := strings.Cut(modelID, "/"); qualified {
+		if info := LookupStaticModelInfoByChannel(modelID, channel); info != nil {
+			return info
+		}
+	}
 
 	data := getModels()
-	allModels := [][]*ModelInfo{
+	if data == nil {
+		data = &staticModelsJSON{}
+	}
+	for _, models := range [][]*ModelInfo{
 		data.Claude,
 		data.Gemini,
 		data.Vertex,
@@ -597,22 +845,29 @@ func LookupStaticModelInfo(modelID string) *ModelInfo {
 		data.Kimi,
 		data.Antigravity,
 		data.XAI,
+		// MERGE-DECISION: keep-both — search fork independent catalogs and upstream
+		// static sections in the same findStaticModel lookup loop.
 		GetGitHubCopilotModels(),
 		GetKiroModels(),
 		GetKiloModels(),
 		GetAmazonQModels(),
-	}
-	for _, models := range allModels {
-		for _, m := range models {
-			if m != nil && m.ID == modelID {
-				return cloneModelInfo(m)
-			}
+		data.Meta,
+		data.Copilot,
+		// Keep the existing lookup order for bare IDs shared with independent catalogs.
+		additionalCatalog,
+	} {
+		if model := findStaticModel(models, modelID); model != nil {
+			return cloneModelInfo(model)
 		}
 	}
-
+	if strings.HasPrefix(modelID, "claude-") {
+		return LookupStaticModelInfoByChannel(modelID, "claude")
+	}
 	return nil
 }
 
+// MERGE-DECISION: keep-both — fork independent catalog functions (Copilot/Kiro/Kilo/AmazonQ)
+// plus upstream static-JSON helpers (findStaticModel / claudeFamilyModelIDs / isEightDigits).
 // GetGitHubCopilotModels returns the available models for GitHub Copilot.
 // These models are available through the GitHub Copilot API at api.githubcopilot.com.
 func GetGitHubCopilotModels() []*ModelInfo {
@@ -1285,4 +1540,43 @@ func GetAmazonQModels() []*ModelInfo {
 			MaxCompletionTokens: 64000,
 		},
 	}
+}
+
+func findStaticModel(models []*ModelInfo, modelID string) *ModelInfo {
+	for _, model := range models {
+		if model != nil && model.ID == modelID {
+			return model
+		}
+	}
+	return nil
+}
+
+// claudeFamilyModelIDs returns the catalog IDs a Claude model variant may belong
+// to: without a "[...]" context suffix, then also without a "-YYYYMMDD" date.
+func claudeFamilyModelIDs(modelID string) []string {
+	if !strings.HasPrefix(modelID, "claude-") {
+		return nil
+	}
+	var ids []string
+	base := modelID
+	if i := strings.IndexByte(base, '['); i > 0 && strings.HasSuffix(base, "]") {
+		base = base[:i]
+		ids = append(ids, base)
+	}
+	if n := len(base); n > 9 && base[n-9] == '-' && isEightDigits(base[n-8:]) {
+		ids = append(ids, base[:n-9])
+	}
+	return ids
+}
+
+func isEightDigits(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

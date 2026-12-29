@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v7/internal/config"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
 // This file implements the "unfolded" subscription-tier read path required by
@@ -284,6 +284,36 @@ func (t CodexTier) String() string {
 var codexPlanTypeValues = map[string]CodexTier{
 	"pro":  CodexPro,
 	"plus": CodexPlus,
+}
+
+// CodexUltrafastEligible uses the original Codex OAuth plan signals. The
+// top-level display plan and scheduler overrides lose the Pro 500 distinction.
+func (a *Auth) CodexUltrafastEligible() bool {
+	if a == nil || a.Provider != "codex" || a.Attributes["api_key"] != "" {
+		return false
+	}
+	claim := strings.TrimSpace(a.Attributes["plan_type"])
+	quota := nestedMetadataString(a.Metadata, "quota_snapshot", "usage", "plan_type")
+	if claim != "" && !strings.EqualFold(claim, "promax") {
+		return false
+	}
+	if quota != "" {
+		return strings.EqualFold(quota, "promax")
+	}
+	return strings.EqualFold(claim, "promax")
+}
+
+// CodexUltrafastMetadataKey is the Metadata flag written by the management
+// Ultrafast toggle. The value MUST be a JSON boolean scalar.
+const CodexUltrafastMetadataKey = "ultrafast"
+
+// CodexUltrafastEnabled rechecks eligibility so a later downgrade takes effect.
+func (a *Auth) CodexUltrafastEnabled() bool {
+	if a == nil {
+		return false
+	}
+	enabled, _ := a.Metadata[CodexUltrafastMetadataKey].(bool)
+	return enabled && a.CodexUltrafastEligible()
 }
 
 // CodexSubscriptionTier returns a's Codex subscription tier, read from

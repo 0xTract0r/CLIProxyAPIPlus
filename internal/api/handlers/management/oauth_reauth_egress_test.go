@@ -22,9 +22,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // Handler-level egress regression tests for the OAuth token exchange entry
@@ -357,7 +357,7 @@ func TestRequestAnthropicTokenReauthUsesTargetAccountProxy(t *testing.T) {
 		t.Fatalf("token exchange never reached the target account proxy within %s; global sentinel CONNECTs=%v (the exchange used the core global proxy instead of auth_name's account proxy)", egressWaitTimeout, globalSentinel.connects())
 	}
 	if capture.target != "api.anthropic.com:443" {
-		t.Fatalf("target proxy CONNECT = %q, want api.anthropic.com:443", capture.target)
+		t.Fatalf("target proxy CONNECT = %q, want api.anthropic.com:443 (production c6c3d3ab1 token host)", capture.target)
 	}
 	if got := globalSentinel.connects(); len(got) != 0 {
 		t.Fatalf("global proxy must not be used for a card re-auth exchange, got CONNECTs=%v", got)

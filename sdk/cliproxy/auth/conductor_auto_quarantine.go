@@ -129,6 +129,17 @@ func isTerminalAuthQuarantineResultError(err *Error) bool {
 	if err == nil {
 		return false
 	}
+	// ErrorCodeRequestScoped（stop / continue）与 ErrorCodeForceCooldown（stop-and-cooldown /
+	// continue-and-cooldown）都是 operator 配置的 request-scoped 401 动作
+	// （OAuthRequestScopedErrors / issue 6865）：operator 显式把该 401 归类为请求级故障，凭证本身
+	// 健康、不代表权限被吊销。两者都绝不能计入 terminal-auth 吊销 streak——否则重复的 request-scoped
+	// 401 会把一个健康账号误 auto-quarantine，（force_cooldown 的）模型冷却到期后仍被永久移出轮换
+	// （selector.go blockReasonDisabled），且 6865 的 "凭证保持可选、同号重试、不刷新" 语义被破坏。
+	// 仅豁免这两个 request-scoped Code：genuine invalid_grant / unauthorized 的 401（没有这两个 Code）
+	// 仍照常计入 streak 并在达到阈值时 quarantine，封号面终态分类不被弱化。
+	if err.Code == ErrorCodeForceCooldown || err.Code == ErrorCodeRequestScoped {
+		return false
+	}
 	// These failure classes already have their own dedicated recovery paths
 	// and must never be double-counted as a permission revocation, even
 	// though some of them can (rarely) surface alongside a 401-shaped error.

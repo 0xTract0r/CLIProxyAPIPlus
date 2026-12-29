@@ -3,7 +3,7 @@ package helps
 import (
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"github.com/tidwall/gjson"
 )
 
@@ -20,12 +20,12 @@ func (r *UsageReporter) SetCodexFastContext(client, outbound []byte, enabled boo
 	}
 	source := "unknown"
 	switch upstreamTier {
-	case "priority":
-		if enabled && clientTier == "priority" {
+	case "priority", "ultrafast":
+		if enabled && clientTier == upstreamTier {
 			source = "both"
 		} else if enabled {
 			source = "account"
-		} else if clientTier == "priority" {
+		} else if clientTier == upstreamTier {
 			source = "client"
 		}
 	case "default", "auto":
