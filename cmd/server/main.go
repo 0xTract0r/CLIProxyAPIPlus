@@ -170,6 +170,7 @@ func main() {
 	flag.BoolVar(&homeDisableClusterDiscovery, "home-disable-cluster-discovery", false, "Disable Home CLUSTER NODES discovery and keep using the configured -home-jwt address")
 	flag.BoolVar(&tuiMode, "tui", false, "Start with terminal management UI")
 	flag.BoolVar(&standalone, "standalone", false, "In TUI mode, start an embedded local server")
+	prepareCatalog := flag.String("prepare-model-catalog", "", "Ensure both catalog snapshots exist in this directory and exit")
 	flag.BoolVar(&localModel, "local-model", false, "Use embedded models.json and codex_client_models.json only, skip remote model catalog fetching")
 
 	flag.CommandLine.Usage = func() {
@@ -207,6 +208,17 @@ func main() {
 
 	// Parse the command-line flags.
 	flag.Parse()
+	if *prepareCatalog != "" {
+		if localModel {
+			log.Error("prepare-model-catalog is incompatible with local-model")
+			os.Exit(2)
+		}
+		if err := registry.PrepareModelCatalogs(context.Background(), *prepareCatalog); err != nil {
+			log.Errorf("model catalog preflight failed: %v", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	// Core application variables.
 	var err error
@@ -787,7 +799,7 @@ func main() {
 				managementasset.StartAutoUpdater(context.Background(), configFilePath)
 				registry.SetModelsFetchProxy(cfg.ProxyURL)
 				misc.StartAntigravityVersionUpdater(context.Background())
-				startModelCatalogUpdaters(localModel, cfg.Home.Enabled)
+				startModelCatalogUpdaters(localModel, cfg.Home.Enabled, configFilePath)
 				hook := tui.NewLogHook(2000)
 				hook.SetFormatter(&logging.LogFormatter{})
 				log.AddHook(hook)
@@ -862,7 +874,7 @@ func main() {
 			managementasset.StartAutoUpdater(context.Background(), configFilePath)
 			registry.SetModelsFetchProxy(cfg.ProxyURL)
 			misc.StartAntigravityVersionUpdater(context.Background())
-			startModelCatalogUpdaters(localModel, cfg.Home.Enabled)
+			startModelCatalogUpdaters(localModel, cfg.Home.Enabled, configFilePath)
 
 			if cfg.AuthDir != "" {
 				kiro.InitializeAndStart(cfg.AuthDir, cfg)
@@ -884,13 +896,17 @@ func modelCatalogUpdaterPlan(localModel, homeEnabled bool) (startModels, startCo
 	return !homeEnabled, true
 }
 
-func startModelCatalogUpdaters(localModel, homeEnabled bool) {
+func startModelCatalogUpdaters(localModel, homeEnabled bool, configFilePath string) {
+	var cacheDir string
+	if strings.TrimSpace(configFilePath) != "" {
+		cacheDir = filepath.Join(filepath.Dir(configFilePath), ".model-catalog")
+	}
 	startModels, startCodexClient := modelCatalogUpdaterPlan(localModel, homeEnabled)
 	if startCodexClient {
-		registry.StartCodexClientModelsUpdater(context.Background())
+		registry.StartCodexClientModelsUpdater(context.Background(), cacheDir)
 	}
 	if startModels {
-		registry.StartModelsUpdater(context.Background())
+		registry.StartModelsUpdater(context.Background(), cacheDir)
 	} else if homeEnabled {
 		log.Info("Home mode: remote models.json updates disabled; Codex client model list follows Home model IDs")
 	}
