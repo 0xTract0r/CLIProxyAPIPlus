@@ -39,6 +39,7 @@ var (
 // Public fields are separated from the credentials in storage. All routes
 // inherit the single, operator-provisioned caller scope.
 type routeFields struct {
+	ImageMode     string  `json:"image_mode,omitempty"`
 	BackupRouteID *string `json:"backup_route_id,omitempty"`
 	UseBackup     bool    `json:"use_backup,omitempty"`
 	VisionSource  string  `json:"vision_source,omitempty"`
@@ -81,6 +82,15 @@ type routeChange struct {
 }
 
 func (s routeFields) valid() bool {
+	switch s.ImageMode {
+	case "", "auto", "separate", "off":
+	case "native":
+		if !nativeTarget(s.BaseURL, s.Upstream) || s.UseBackup {
+			return false
+		}
+	default:
+		return false
+	}
 	if s.RecentTokens != nil && *s.RecentTokens != 0 && *s.RecentTokens != 80000 && *s.RecentTokens != 120000 {
 		return false
 	}
@@ -212,6 +222,9 @@ func (r *Route) applyChange(f *routeFile, p routeChange) error {
 	if err := r.prepareVision(f, &item, p); err != nil {
 		return err
 	}
+	if p.Fields.ImageMode == "" && p.Action == "update" {
+		p.Fields.ImageMode = item.ImageMode
+	}
 	if !p.Fields.valid() {
 		return errSettings
 	}
@@ -321,6 +334,10 @@ func (r *Route) ManageRoutes(c *gin.Context) {
 			return
 		}
 	}
+	if patch && change.Action == "test_text" {
+		r.testText(c, change)
+		return
+	}
 	if patch && change.Action == "test_vision" {
 		r.testVision(c, change)
 		return
@@ -366,11 +383,12 @@ func (r *Route) ManageRoutes(c *gin.Context) {
 	for _, item := range f.Routes {
 		view := item.routeView
 		view.visionDefaults()
+		view.ImageMode = item.imageMode()
 		view.VisionKeySet = new(item.VisionKey != "")
 		if supportsHandoff(item.ID, item.BaseURL, item.Upstream) && view.Mode == "" {
 			view.Mode = standardMode
 		}
 		views = append(views, view)
 	}
-	c.JSON(200, gin.H{"configured": true, "routes": views, "vision_models": registry.PrivateVisionModels(), "vision_sources": r.visionSources(), "timings": r.recentTimings(f), "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
+	c.JSON(200, gin.H{"configured": true, "routes": views, "text_probe": true, "native_targets": []gin.H{{"base_url": unlidURL, "upstream_model": unlidModel}}, "vision_models": registry.PrivateVisionModels(), "vision_sources": r.visionSources(), "timings": r.recentTimings(f), "revision": f.Revision, "key_public": base64.StdEncoding.EncodeToString(r.lock.public[:])})
 }

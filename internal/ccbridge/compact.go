@@ -54,7 +54,7 @@ func (b *Bridge) prepareCompaction(root map[string]any, compact bool) (bool, err
 				return false, err
 			}
 			restored := map[string]any{"type": "compaction_summary", "summary": summary}
-			if b.desktop1214() {
+			if b.replayImages() {
 				restored["verified"] = openedCheckpoint{}
 			}
 			items[i] = restored
