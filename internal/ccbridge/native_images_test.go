@@ -130,3 +130,31 @@ func TestUNNativeReplayStopsBeforeReupload(t *testing.T) {
 		t.Fatalf("unexpected replay %d calls %d", w.Code, calls)
 	}
 }
+
+func TestUNVerifiedImageBoundary(t *testing.T) {
+	calls := 0
+	b := unlidFixture(t, func(body []byte) {
+		calls++
+		if containsMedia(string(body)) {
+			t.Fatal("old images were forwarded")
+		}
+		if calls == 2 && strings.Count(string(body), "Observation unavailable") != 13 {
+			t.Fatal("lost history markers")
+		}
+	})
+	cp := checkpoint(t, b, "session", `{"role":"user","content":"before"}`)
+	old := strings.Repeat(`{"role":"user","content":[{"type":"input_image","image_url":"`+pngFixture(t, 2)+`"}]},`, 13)
+	run := func(boundary string, want int) {
+		t.Helper()
+		input := `{"model":"cc-1214-sol","input":[` + old + boundary + `,{"role":"user","content":"continue"}]}`
+		if w := request(t, b, input, "owner", "session", false, false); w.Code != want {
+			t.Fatalf("status %d, expected %d", w.Code, want)
+		}
+	}
+	run(cp, 200)
+	run(`{"type":"compaction_summary","summary":"manual","verified":{}}`, 413)
+	run(strings.Replace(cp, compactPrefix, "invalid.", 1), 400)
+	if calls != 2 {
+		t.Fatalf("unexpected calls %d", calls)
+	}
+}
