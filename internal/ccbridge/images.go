@@ -100,6 +100,7 @@ type picture struct {
 	digest   [32]byte
 	detailed bool
 	tool     bool
+	callID   string
 	batch    int
 	archived bool
 }
@@ -162,7 +163,7 @@ func cleanToolText(text string) string {
 // Only images at supported Responses input positions may trigger a
 // visual request. Never walk tool schemas, instructions or metadata for work.
 func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
-	optimized := b.desktop1214()
+	optimized := b.replayImages()
 	clean := func(text string) (string, bool) {
 		original := text
 		if optimized {
@@ -178,9 +179,10 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 	latestGroup, topStart := -1, -1
 	topDetailed, followup := false, false
 	var agents, tool bool
+	var callID string
 	var batch, toolCount, directCount, answered int
 	limit := maxPictures
-	if b.desktop1214() {
+	if optimized {
 		limit = maxReplayPictures
 	}
 	add := func(block map[string]any) error {
@@ -202,6 +204,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				return b.rejectInput("input_image", err)
 			}
 			p.detailed, p.tool, p.batch = detailed, tool, batch
+			p.callID = callID
 			pics = append(pics, p)
 			// Discard the image before checking the rest of the payload.
 			clear(block)
@@ -244,6 +247,9 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 			directCount = 0
 		}
 		if i == boundary {
+			if b.nativeImages() {
+				latestGroup = -1
+			}
 			answered = len(pics)
 			directCount = 0
 			taskDetailed, followup = false, false
@@ -265,6 +271,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 				toolCount = 0
 			}
 		}
+		callID, _ = item["call_id"].(string)
 		tool = item["type"] == "function_call_output" || item["type"] == "custom_tool_call_output"
 		top := item["type"] == "input_image" || item["type"] == "image" || item["type"] == "image_url" || item["type"] == "input_text"
 		if top {
@@ -372,6 +379,12 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 			if !ok {
 				return nil, errFormat
 			}
+			if b.nativeImages() && !tool && item["role"] != "user" {
+				switch block["type"] {
+				case "image", "image_url", "input_image":
+					return nil, errPicture
+				}
+			}
 			if err := add(block); err != nil {
 				return nil, err
 			}
@@ -387,7 +400,7 @@ func (b *Bridge) collectPictures(root map[string]any) ([]picture, error) {
 		// in a short replay or when the latest call returned text only.
 		pics[i].archived = i < answered || (optimized && p.tool && p.batch < batch)
 	}
-	if followup && latestGroup >= 0 {
+	if followup && latestGroup >= 0 && (!b.nativeImages() || !pics[latestGroup].archived) {
 		last := pics[latestGroup]
 		if optimized && last.tool {
 			// Parallel tools can return separate receipts in either order.
@@ -554,10 +567,13 @@ func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session stri
 	if err != nil || len(pics) == 0 {
 		return err
 	}
-	if b.vision == nil || b.model == "off" {
+	if b.imageMode == "off" || (!b.nativeImages() && (b.vision == nil || b.model == "off")) {
 		return b.rejectInput("vision_disabled", errVision)
 	}
-	optimized := b.desktop1214()
+	optimized := b.replayImages()
+	if b.nativeImages() {
+		refresh = false
+	}
 	if len(pics) > maxPictures && (!optimized || refresh) {
 		return b.rejectInput("image_count", errLimit)
 	}
@@ -572,6 +588,10 @@ func (b *Bridge) sanitize(ctx context.Context, root map[string]any, session stri
 		if err != nil {
 			return b.rejectInput("replay_count", err)
 		}
+	}
+	if b.nativeImages() {
+		b.stageImages(pics)
+		return nil
 	}
 	index := make(map[[32]byte]int)
 	var unique []picture

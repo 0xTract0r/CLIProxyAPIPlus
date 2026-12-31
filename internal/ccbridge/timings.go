@@ -339,7 +339,7 @@ func connectionError(err error) string {
 // Called during synchronous input processing, before the request is saved.
 // Use only fixed category labels, never the input that failed validation.
 func (b *Bridge) rejectInput(stage string, err error) error {
-	if b.timing != nil && b.desktop1214() && b.backup == nil && b.timing.InputFailure == "" {
+	if b.timing != nil && b.replayImages() && b.backup == nil && b.timing.InputFailure == "" {
 		b.timing.InputFailure = stage
 	}
 	return err

@@ -29,6 +29,8 @@ const (
 )
 
 type Bridge struct {
+	imageMode, providerName  string
+	media                    map[string]nativeImage
 	timings                  *timingHistory
 	timingKey                [32]byte
 	timing                   *requestTiming
@@ -88,6 +90,7 @@ func (r *Route) active(name string) *Bridge {
 				if target == nil {
 					return nil
 				}
+				b.providerName = target.Provider
 				b.backup = &textTarget{base: target.BaseURL, key: target.Key, model: target.Upstream}
 				b.client = providerClient(target.BaseURL)
 			}
@@ -106,6 +109,7 @@ func (r *Route) bridge(rec routeRecord, scope string) *Bridge {
 	if b.desktop1214() && !rec.UseBackup {
 		b.client.Transport = desktopTransport
 	}
+	b.imageMode, b.providerName = rec.imageMode(), rec.Provider
 	b.timings, b.timingKey = &r.timings, timingKey
 	b.visionMode = rec.VisionMode
 	b.visionTarget = strings.Join([]string{rec.VisionSource, rec.VisionBaseURL, rec.VisionTarget}, "\n")
@@ -206,7 +210,7 @@ func (r *Route) Models(c *gin.Context) []map[string]any {
 			continue
 		}
 		modalities := []string{"text"}
-		if rec.Vision != "off" {
+		if rec.imageMode() != "off" && (rec.Vision != "off" || (!rec.UseBackup && nativeTarget(rec.BaseURL, rec.Upstream) && rec.imageMode() != "separate")) {
 			modalities = append(modalities, "image")
 		}
 		base := rec.BaseURL
@@ -291,7 +295,7 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	if err == nil && b.enhanced() && b.mode == recentMode {
 		refs = markHistory(root, compact)
 	}
-	if err == nil && b.desktop1214() {
+	if err == nil && (b.desktop1214() || b.replayImages() && hasImageData(string(raw))) {
 		err = normalizeDesktopReceipts(root)
 		if err == errPicture {
 			b.rejectInput("desktop_receipt", err)
@@ -310,7 +314,7 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 		if sessionID == "" {
 			sessionID = strings.TrimSpace(c.GetHeader("X-Session-Id"))
 		}
-		if b.desktop1214() {
+		if b.replayImages() {
 			// A prompt cache key can be shared by unrelated agent threads.
 			sessionID = visionSession(c, root)
 		} else if sessionID == "" {
@@ -356,7 +360,13 @@ func (b *Bridge) handlePrivate(c *gin.Context, raw []byte, compact bool) bool {
 	case errUploadStalled:
 		fail(c, http.StatusGatewayTimeout, errUploadStalled.Error())
 	case errVision:
-		fail(c, 502, errVision.Error())
+		if b.imageMode == "off" || b.replayImages() && (b.unlidImages() || b.stopReplay(visionSession(c, root), raw, true)) {
+			fail(c, http.StatusUnprocessableEntity, "image inspection did not complete; check the image model before retrying")
+		} else {
+			fail(c, 502, errVision.Error())
+		}
+	case errImageRejected, errImageInterrupted:
+		fail(c, http.StatusUnprocessableEntity, err.Error())
 	case errLimit:
 		fail(c, 413, errLimit.Error())
 	case errPicture, errFormat:
