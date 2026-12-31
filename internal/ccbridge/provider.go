@@ -112,7 +112,9 @@ func providerClient(base string) *http.Client {
 	// Preserve the existing trusted CC connection policy. User-configurable
 	// destinations always use the restricted transport with no ambient proxy.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if base != defaultURL {
+	if base == unlidURL {
+		client.Transport = unlidTransport
+	} else if base != defaultURL {
 		client.Transport = providerTransport
 	}
 	return client
@@ -127,6 +129,9 @@ func (b *Bridge) baseURL() string {
 func (b *Bridge) source() string {
 	if b.textTarget().base == defaultURL {
 		return "compute-cheap"
+	}
+	if name := strings.TrimSpace(b.providerName); name != "" && len(name) <= 128 && !strings.ContainsAny(name, "@/?#\\:") && !strings.Contains(strings.ToLower(name), "cck_") && !strings.Contains(name, b.textTarget().key) {
+		return name
 	}
 	return "private-route"
 }

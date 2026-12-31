@@ -24,6 +24,8 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+var errImageInterrupted = errors.New("native image request did not complete; check upstream before retrying")
+var errImageRejected = errors.New("upstream rejected native image input; check the model or choose separate vision")
 var errUpstream = errors.New("CC request failed")
 
 func (b *Bridge) toChat(root map[string]any, compact bool, model string) (body, source []byte, err error) {
@@ -254,6 +256,10 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	if err := b.checkBackupBody(body); err != nil {
 		return err
 	}
+	body, err = b.attachImages(body)
+	if err != nil {
+		return err
+	}
 	target := b.textTarget()
 	model, alias := target.model, b.routeAlias()
 	ctx := c.Request.Context()
@@ -268,6 +274,15 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 		req = req.WithContext(context.WithValue(req.Context(), uploadKey{}, upload))
 		// Never give the transport a replayable POST after an ambiguous write.
 		req.GetBody = nil
+	}
+	if len(b.media) > 0 {
+		req.GetBody = nil
+		// A partially sent image request must never be replayed automatically.
+		defer func() {
+			if err == errUpstream && !c.Writer.Written() && ctx.Err() == nil {
+				err = errImageInterrupted
+			}
+		}()
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+target.key)
@@ -340,6 +355,9 @@ func (b *Bridge) sendAttempt(c *gin.Context, plan chatPlan) (err error) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		record.Fail.StatusCode = resp.StatusCode
+		if len(b.media) > 0 && (resp.StatusCode == 400 || resp.StatusCode == 415 || resp.StatusCode == 422) {
+			return errImageRejected
+		}
 		if resp.StatusCode == 413 {
 			return errLimit
 		}
