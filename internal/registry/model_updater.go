@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -85,71 +84,51 @@ func SetModelsFetchProxy(proxyURL string) {
 	modelsFetchConfig.mu.Unlock()
 }
 
-// StartModelsUpdater starts a background updater that fetches models
-// immediately on startup and then refreshes the model catalog every 3 hours.
-// Safe to call multiple times; only one updater will run.
-func StartModelsUpdater(ctx context.Context) {
+var modelCatalog = catalogUpdater{
+	filename: "models.json",
+	label:    "model refresh",
+	restore:  loadModelsFromBytes,
+	refresh:  tryRefreshModels,
+}
+
+// StartModelsUpdater restores the last validated catalog before auth registration.
+func StartModelsUpdater(ctx context.Context, cacheDir string) {
 	updaterOnce.Do(func() {
-		go runModelsUpdater(ctx)
+		modelCatalog.start(ctx, cacheDir)
 	})
 }
 
-func runModelsUpdater(ctx context.Context) {
-	tryStartupRefresh(ctx)
-	periodicRefresh(ctx)
-}
-
-func periodicRefresh(ctx context.Context) {
-	ticker := time.NewTicker(modelsRefreshInterval)
-	defer ticker.Stop()
-	log.Infof("periodic model refresh started (interval=%s)", modelsRefreshInterval)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			tryPeriodicRefresh(ctx)
-		}
-	}
-}
-
-// tryPeriodicRefresh fetches models from remote, compares with the current
-// catalog, and notifies the registered callback if any provider changed.
-func tryPeriodicRefresh(ctx context.Context) {
-	tryRefreshModels(ctx, "periodic model refresh")
-}
-
-// tryStartupRefresh fetches models from remote in the background during
-// process startup. It uses the same change detection as periodic refresh so
-// existing auth registrations can be updated after the callback is registered.
-func tryStartupRefresh(ctx context.Context) {
-	tryRefreshModels(ctx, "startup model refresh")
-}
-
-func tryRefreshModels(ctx context.Context, label string) {
+func tryRefreshModels(ctx context.Context, label string) []byte {
 	oldData := getModels()
-
 	parsed, url := fetchModelsFromRemote(ctx)
 	if parsed == nil {
 		log.Warnf("%s: fetch failed from all URLs, keeping current data", label)
-		return
+		return nil
 	}
 
-	// Detect changes before updating store.
+	// Persist the effective snapshot, including sections retained from earlier
+	// refreshes. Never replace it with a partial response from a mirror.
+	if err := validateModelsCatalog(parsed, true); err != nil {
+		log.Warnf("%s: refusing incomplete merged catalog: %v", label, err)
+		return nil
+	}
+	snapshot, err := json.Marshal(parsed)
+	if err != nil {
+		log.Warnf("%s: encoding snapshot failed: %v", label, err)
+		return nil
+	}
 	changed := detectChangedProviders(oldData, parsed)
-
-	// Update store with new data regardless.
 	modelsCatalogStore.mu.Lock()
 	modelsCatalogStore.data = parsed
 	modelsCatalogStore.mu.Unlock()
 
 	if len(changed) == 0 {
 		log.Infof("%s completed from %s, no changes detected", label, url)
-		return
+	} else {
+		log.Infof("%s completed from %s, changes detected for providers: %v", label, url, changed)
+		notifyModelRefresh(changed)
 	}
-
-	log.Infof("%s completed from %s, changes detected for providers: %v", label, url, changed)
-	notifyModelRefresh(changed)
+	return snapshot
 }
 
 // fetchModelsFromRemote tries all remote URLs and returns the parsed model catalog
@@ -168,42 +147,32 @@ func fetchModelsFromRemote(ctx context.Context) (*staticModelsJSON, string) {
 		resp, err := client.Do(req)
 		if err != nil {
 			cancel()
-			log.Debugf("models fetch failed from %s: %v", url, err)
+			logCatalogFailure(url, err)
 			continue
 		}
 
 		if resp.StatusCode != 200 {
 			resp.Body.Close()
 			cancel()
-			log.Debugf("models fetch returned %d from %s", resp.StatusCode, url)
+			log.Infof("models fetch returned %d from %s", resp.StatusCode, url)
 			continue
 		}
 
-		data, err := io.ReadAll(resp.Body)
+		data, err := readCatalog(resp.Body)
 		resp.Body.Close()
 		cancel()
 
 		if err != nil {
-			log.Debugf("models fetch read error from %s: %v", url, err)
+			logCatalogFailure(url, err)
 			continue
 		}
 
-		var parsed staticModelsJSON
-		if err := json.Unmarshal(data, &parsed); err != nil {
-			log.Warnf("models parse failed from %s: %v", url, err)
-			continue
-		}
-		merged := mergeMissingModelSections(&parsed, getModels())
-		if merged != nil {
-			parsed = *merged
-		}
-		applyCodexCatalogCompatibility(&parsed)
-		if err := validateModelsCatalog(&parsed); err != nil {
+		parsed, err := decodeModelsCatalog(data, getModels(), false)
+		if err != nil {
 			log.Warnf("models validate failed from %s: %v", url, err)
 			continue
 		}
-
-		return &parsed, url
+		return parsed, url
 	}
 	return nil, ""
 }
@@ -379,18 +348,27 @@ func mergeProviderNames(existing, incoming []string) []string {
 	return merged
 }
 
-func loadModelsFromBytes(data []byte, source string) error {
+func decodeModelsCatalog(data []byte, fallback *staticModelsJSON, complete bool) (*staticModelsJSON, error) {
 	var parsed staticModelsJSON
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return fmt.Errorf("%s: decode models catalog: %w", source, err)
+		return nil, fmt.Errorf("decode models catalog: %w", err)
 	}
-	applyCodexCatalogCompatibility(&parsed)
-	if err := validateModelsCatalog(&parsed); err != nil {
-		return fmt.Errorf("%s: validate models catalog: %w", source, err)
+	// Reject empty or unrelated JSON before filling gaps from the current store.
+	if err := validateModelsCatalog(&parsed, complete); err != nil {
+		return nil, fmt.Errorf("validate models catalog: %w", err)
 	}
+	merged := mergeMissingModelSections(&parsed, fallback)
+	applyCodexCatalogCompatibility(merged)
+	return merged, nil
+}
 
+func loadModelsFromBytes(data []byte, source string) error {
+	parsed, err := decodeModelsCatalog(data, nil, source == "cache")
+	if err != nil {
+		return fmt.Errorf("%s: %w", source, err)
+	}
 	modelsCatalogStore.mu.Lock()
-	modelsCatalogStore.data = &parsed
+	modelsCatalogStore.data = parsed
 	modelsCatalogStore.mu.Unlock()
 	return nil
 }
@@ -401,7 +379,7 @@ func getModels() *staticModelsJSON {
 	return modelsCatalogStore.data
 }
 
-func validateModelsCatalog(data *staticModelsJSON) error {
+func validateModelsCatalog(data *staticModelsJSON, complete bool) error {
 	if data == nil {
 		return fmt.Errorf("catalog is nil")
 	}
@@ -412,6 +390,7 @@ func validateModelsCatalog(data *staticModelsJSON) error {
 	}{
 		{name: "claude", models: data.Claude},
 		{name: "gemini", models: data.Gemini},
+		{name: "gemini-cli", models: data.GeminiCLI},
 		{name: "vertex", models: data.Vertex},
 		{name: "aistudio", models: data.AIStudio},
 		{name: "codex-free", models: data.CodexFree},
@@ -423,20 +402,23 @@ func validateModelsCatalog(data *staticModelsJSON) error {
 		{name: "xai", models: data.XAI},
 	}
 
+	count := 0
 	for _, section := range requiredSections {
+		if complete && len(section.models) == 0 {
+			return fmt.Errorf("incomplete model snapshot: missing %s", section.name)
+		}
+		count += len(section.models)
 		if err := validateModelSection(section.name, section.models); err != nil {
 			return err
 		}
+	}
+	if count == 0 {
+		return fmt.Errorf("catalog has no recognized models")
 	}
 	return nil
 }
 
 func validateModelSection(section string, models []*ModelInfo) error {
-	if len(models) == 0 {
-		log.Warnf("models catalog: %s section is empty, continuing without those model definitions", section)
-		return nil
-	}
-
 	seen := make(map[string]struct{}, len(models))
 	for i, model := range models {
 		if model == nil {
